@@ -35,7 +35,7 @@ const { t } = useI18n()
 import UnifiedTerminal from './UnifiedTerminal.vue'
 import { fromRawConnection } from '../../features/connections/protocol'
 import { useTerminal } from './useTerminal'
-import { formatReceivedData, recvDisplayText } from './useTerminalDisplayText'
+import { formatReceivedData, recvDisplayText, sendDisplayText } from './useTerminalDisplayText'
 
 const MAX_RETRY_COUNT = 1000
 const RETRY_INTERVAL_MS = 3000
@@ -87,6 +87,7 @@ const stopRetry = ref(false)
 let preventAutoReconnect = false
 let removeDataListener: (() => void) | null = null
 let removeCloseListener: (() => void) | null = null
+let removeMcpTxListener: (() => void) | null = null
 let connectGeneration = 0
 let connectAttemptQueue = Promise.resolve()
 
@@ -629,6 +630,10 @@ onBeforeUnmount(() => {
   preventAutoReconnect = true
   cancelConnectLifecycle()
   cleanup()
+  if (removeMcpTxListener) {
+    removeMcpTxListener()
+    removeMcpTxListener = null
+  }
   stopConnection().catch((error) => {
     console.error('Failed to disconnect on unmount:', error)
   })
@@ -638,6 +643,13 @@ onMounted(() => {
   // 连线前先应用终端模式偏好（SSH 默认进入终端模式），
   // 避免 xterm 挂载过晚导致首屏仍是日志视图、用户看到闪烁切换。
   loadTerminalModePreference()
+  if (removeMcpTxListener) removeMcpTxListener()
+  removeMcpTxListener = window.connectApi.onMcpTx?.((evt) => {
+    if (String(evt.sessionId) !== String(props.connection.sessionId)) return
+    terminal.totalTxSize += evt.byteLength
+    unifiedTerminalRef.value?.updateTxBytes(evt.byteLength)
+    unifiedTerminalRef.value?.appendToTerminal(`\n[${evt.timestamp}] [AI] ${sendDisplayText.value} ${evt.displayCommand}\n`)
+  }) ?? null
   if (props.autoConnect) {
     connect()
   }

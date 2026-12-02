@@ -24,6 +24,7 @@ export interface TabItem {
   port?: number
   connectionId?: number
   editorConnectionType?: string
+  externalSession?: boolean
   [key: string]: any
 }
 
@@ -221,12 +222,18 @@ export function useTabManager(
   }
 
   const connectToSerialPort = async (port: SerialPortInfo) => {
-    const existingTab = connectionTabs.value.find((t) => t.comName === port.path && t.connectionType === 'com')
+    const existingTab = connectionTabs.value.find(
+      (t) => t.connectionType === 'com' && t.comName?.toUpperCase() === port.path.toUpperCase()
+    )
     if (existingTab) {
       activeTabId.value = existingTab.id
-      setTimeout(() => {
-        comTerminalRefs[existingTab.id]?.reconnect?.()
-      }, 100)
+      if (!comTerminalRefs[existingTab.id]?.isConnected) {
+        setTimeout(() => {
+          if (!comTerminalRefs[existingTab.id]?.isConnected) {
+            comTerminalRefs[existingTab.id]?.reconnect?.()
+          }
+        }, 100)
+      }
       return
     }
     const sessionId = port.path
@@ -245,6 +252,47 @@ export function useTabManager(
     }
     connectionTabs.value.push(newTab)
     activeTabId.value = newTabId
+  }
+
+  /**
+   * 同步外部（MCP）建连的串口会话到工作区标签：
+   * 若对应串口已有标签则复用并绑定外部 sessionId，否则新建可见标签且不抢占当前活动焦点。
+   */
+  const ensureMcpSerialTab = (session: {
+    sessionId: string
+    comName: string
+    baudRate?: number
+    name?: string
+  }): TabItem => {
+    const existingTab = connectionTabs.value.find(
+      (t) => t.connectionType === 'com' && t.comName?.toUpperCase() === session.comName.toUpperCase()
+    )
+    if (existingTab) {
+      existingTab.sessionId = session.sessionId
+      if (session.baudRate) existingTab.baudRate = session.baudRate
+      existingTab.externalSession = true
+      if (!activeTabId.value) activeTabId.value = existingTab.id
+      return existingTab
+    }
+    const newTabId = `com-${session.comName}`
+    const newTab: TabItem = {
+      connectionType: 'com',
+      name: session.comName,
+      comName: session.comName,
+      baudRate: session.baudRate || 115200,
+      host: '',
+      port: 0,
+      username: '',
+      password: '',
+      sessionId: session.sessionId,
+      externalSession: true,
+      id: newTabId
+    }
+    connectionTabs.value.push(newTab)
+    if (!activeTabId.value) {
+      activeTabId.value = newTabId
+    }
+    return newTab
   }
 
   const openCommandEditorTab = (connectionType: string = 'telnet') => {
@@ -348,6 +396,7 @@ export function useTabManager(
     togglePinTab,
     connectToServer,
     connectToSerialPort,
+    ensureMcpSerialTab,
     openCommandEditorTab,
     openShortcutsTab,
     openSettingsTab,

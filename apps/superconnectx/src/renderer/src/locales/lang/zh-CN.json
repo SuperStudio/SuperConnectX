@@ -832,6 +832,8 @@
     "rotateToken": "Token 轮换",
     "rotateTokenDesc": "轮换后现有 MCP HTTP 会话会失效。",
     "rotateTokenButton": "轮换 Token",
+    "refreshTokenOnRestart": "重启时刷新 Token",
+    "refreshTokenOnRestartDesc": "开启时每次重启自动生成新 Token；关闭后将使用本机加密存储保留固定 Token。",
     "refresh": "刷新状态",
     "refreshDesc": "重新读取服务状态与接入信息。",
     "refreshButton": "刷新",

@@ -49,6 +49,9 @@ export default class IpcConnector {
     this.workerConnector = new WorkerConnector()
     this.directConnector = new DirectConnector(this.stateManager)
     this.ftpConnector = new FtpConnector(this.stateManager)
+    this.stateManager.onSessionClosed((sessionId) => {
+      this.mcpConnections.delete(sessionId)
+    })
   }
 
   static getInstance(): IpcConnector {
@@ -355,8 +358,28 @@ export default class IpcConnector {
     return this.stateManager.listSessions()
   }
 
+  hasMcpSession(sessionId: string): boolean {
+    return this.stateManager.hasSession(String(sessionId))
+  }
+
+  onMcpSessionClosed(listener: (sessionId: string) => void): () => void {
+    return this.stateManager.onSessionClosed(listener)
+  }
+
+  getMcpReceiveCursor(sessionId: string): number {
+    return this.stateManager.getReceiveCursor(String(sessionId))
+  }
+
   readMcpSession(sessionId: string, maxLines = 500): { sessionId: string; lines: string[]; truncated: boolean } {
     return this.stateManager.readSession(sessionId, maxLines)
+  }
+
+  readMcpSessionSince(
+    sessionId: string,
+    afterCursor: number,
+    maxLines = 500
+  ): { sessionId: string; lines: string[]; truncated: boolean; cursor: number } {
+    return this.stateManager.readSessionSince(sessionId, afterCursor, maxLines)
   }
 
   async getMcpLogFilePath(sessionId: string): Promise<{ success: boolean; filePath?: string; message?: string }> {
@@ -364,20 +387,57 @@ export default class IpcConnector {
     return this._logger.getLogFilePath(sessionId)
   }
 
-  async sendMcpSession(sessionId: string, command: string): Promise<object> {
-    const conn = this.mcpConnections.get(String(sessionId))
-    if (!conn || !this.stateManager.listSessions().some((session) => session.sessionId === String(sessionId))) {
-      this.mcpConnections.delete(String(sessionId))
+  async sendMcpSession(
+    sessionId: string,
+    command: string,
+    options?: {
+      raw?: boolean
+      source?: 'hex' | 'text'
+      displayCommand?: string
+      byteLength?: number
+      isHex?: boolean
+    }
+  ): Promise<object> {
+    const id = String(sessionId)
+    const conn = this.mcpConnections.get(id)
+    if (!conn || !this.stateManager.listSessions().some((session) => session.sessionId === id)) {
+      this.mcpConnections.delete(id)
       return { success: false, message: `Session not found: ${sessionId}` }
     }
-    return await this.routeSend(conn, command)
+    const sendOptions =
+      options?.raw !== undefined || options?.source !== undefined
+        ? { raw: options.raw, source: options.source }
+        : undefined
+    const result = await this.routeSend(conn, command, sendOptions)
+    if ((result as { success?: boolean } | undefined)?.success !== false) {
+      const wc = this.windows?.mainWindow?.webContents
+      if (wc && !wc.isDestroyed()) {
+        const now = new Date()
+        const timestamp =
+          this._logger?.getTimeStamp() ||
+          `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}.${String(now.getMilliseconds()).padStart(3, '0')}`
+        wc.send('on-mcp-tx', {
+          sessionId: id,
+          displayCommand: options?.displayCommand ?? command,
+          byteLength: options?.byteLength ?? Buffer.byteLength(command, 'utf8'),
+          timestamp,
+          isHex: Boolean(options?.isHex)
+        })
+      }
+    }
+    return result
   }
 
   async stopMcpSession(sessionId: string): Promise<object> {
-    const conn = this.mcpConnections.get(String(sessionId))
+    const id = String(sessionId)
+    const conn = this.mcpConnections.get(id)
     if (!conn) return { success: false, message: `Session not found: ${sessionId}` }
     const result = await this.routeStop(conn)
-    this.mcpConnections.delete(String(sessionId))
+    this.mcpConnections.delete(id)
+    // Telnet/SSH 主动断开前会移除 close 监听，这里补齐 stateManager 清理与 GUI 断开事件同步
+    if (this.stateManager.hasSession(id)) {
+      this.stateManager.cleanupOnClose(id)
+    }
     return result
   }
 
@@ -390,15 +450,40 @@ export default class IpcConnector {
 
   async startMcpSerialSession(port: string, baudRate = 115200, ownerId = 'mcp'): Promise<object> {
     const available = await IpcSerialPort.getInstance().listSerialPorts(false) as Array<{ path?: string }>
-    if (!available.some((item) => item.path === port)) return { success: false, message: `Serial port is not available: ${port}` }
+    const trimmedPort = port.trim()
+    const isWindowsCom = process.platform === 'win32' || /^com\d+$/i.test(trimmedPort)
+    const matched = available.find((item) =>
+      isWindowsCom
+        ? item.path?.toUpperCase() === trimmedPort.toUpperCase()
+        : item.path === trimmedPort
+    )
+    if (!matched?.path) return { success: false, message: `Serial port is not available: ${port}` }
+    const resolvedPort = matched.path
     if (!Number.isInteger(baudRate) || baudRate < 1 || baudRate > 4_000_000) return { success: false, message: 'Invalid baud rate' }
     const sessionId = `mcp-${randomUUID()}`
-    const conn = { sessionId, owner: 'ai', ownerId, name: `MCP ${port}`, connectionType: 'com', comName: port, baudRate, dataBits: 8, stopBits: 1, parity: 'none', encoding: 'utf8', receiveHex: false, logTimestamp: true }
+    const conn = { sessionId, owner: 'ai', ownerId, name: `MCP ${resolvedPort}`, connectionType: 'com', comName: resolvedPort, baudRate, dataBits: 8, stopBits: 1, parity: 'none', encoding: 'utf8', receiveHex: false, logTimestamp: true }
     this._logger?.createConnLogFile(sessionId, conn.name, '')
     this.initConnectionState(conn)
     this.mcpConnections.set(sessionId, conn)
     const result = await this.routeStart(conn)
+    const succeeded = (result as { success?: boolean } | undefined)?.success !== false
+    if (!succeeded) {
+      this.mcpConnections.delete(sessionId)
+      this.stateManager.removeFailedSession(sessionId)
+      return { ...result, sessionId }
+    }
     this.updateSessionStateFromResult(sessionId, result)
+    const wc = this.windows?.mainWindow?.webContents
+    if (wc && !wc.isDestroyed()) {
+      wc.send('on-mcp-session-started', {
+        sessionId,
+        connectionType: 'com',
+        comName: resolvedPort,
+        baudRate,
+        name: conn.name,
+        owner: 'ai'
+      })
+    }
     return { ...result, sessionId }
   }
 
@@ -411,6 +496,12 @@ export default class IpcConnector {
     this.initConnectionState(conn)
     this.mcpConnections.set(sessionId, conn)
     const result = await this.routeStart(conn)
+    const succeeded = (result as { success?: boolean } | undefined)?.success !== false
+    if (!succeeded) {
+      this.mcpConnections.delete(sessionId)
+      this.stateManager.removeFailedSession(sessionId)
+      return { ...result, sessionId }
+    }
     this.updateSessionStateFromResult(sessionId, result)
     return { ...result, sessionId }
   }

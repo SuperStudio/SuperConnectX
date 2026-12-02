@@ -175,6 +175,47 @@ describe('useTabManager', () => {
       expect(manager.activeTabId.value).toBe(firstId)
       expect(manager.connectionTabs.value).toHaveLength(2)
     })
+
+    it('should not call reconnect when existing COM tab is already connected', async () => {
+      vi.useFakeTimers()
+      try {
+        const manager = useTabManager(refs.com, refs.telnet)
+        const reconnect = vi.fn()
+        const tab = manager.ensureMcpSerialTab({ sessionId: 'mcp-1', comName: 'COM5', baudRate: 115200 })
+        refs.com[tab.id] = { isConnected: true, reconnect }
+
+        await manager.connectToSerialPort({ path: 'COM5' } as any)
+        vi.advanceTimersByTime(200)
+        expect(reconnect).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
+  describe('ensureMcpSerialTab', () => {
+    it('creates a visible external COM tab without stealing active tab focus', () => {
+      const manager = useTabManager(refs.com, refs.telnet)
+      manager.connectToServer({ id: 1, connectionType: 'telnet', host: '127.0.0.1', port: 23 })
+      const currentActive = manager.activeTabId.value
+
+      const tab = manager.ensureMcpSerialTab({ sessionId: 'mcp-abc', comName: 'COM7', baudRate: 115200 })
+      expect(tab.comName).toBe('COM7')
+      expect(tab.sessionId).toBe('mcp-abc')
+      expect(tab.externalSession).toBe(true)
+      expect(manager.activeTabId.value).toBe(currentActive)
+      expect(manager.connectionTabs.value).toHaveLength(2)
+    })
+
+    it('reuses existing COM tab case-insensitively and updates sessionId', () => {
+      const manager = useTabManager(refs.com, refs.telnet)
+      manager.connectToSerialPort({ path: 'COM7' } as any)
+      const tab = manager.ensureMcpSerialTab({ sessionId: 'mcp-xyz', comName: 'com7', baudRate: 921600 })
+      expect(manager.connectionTabs.value).toHaveLength(1)
+      expect(tab.sessionId).toBe('mcp-xyz')
+      expect(tab.baudRate).toBe(921600)
+      expect(tab.externalSession).toBe(true)
+    })
   })
 
   describe('switchTabById', () => {

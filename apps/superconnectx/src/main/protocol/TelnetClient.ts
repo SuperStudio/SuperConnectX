@@ -153,7 +153,7 @@ export default class TelnetClient extends BaseClient {
     }
   }
 
-  async send(connId: string, command: string, onComplete: any): Promise<object> {
+  async send(connId: string, command: string, onComplete: any, options?: { raw?: boolean; source?: 'hex' | 'text' }): Promise<object> {
     const connection = this.telnetConnections.get(connId)
     if (!connection) {
       return { success: false, message: 'Connection does not exist' }
@@ -162,16 +162,20 @@ export default class TelnetClient extends BaseClient {
     try {
       // 日志时间戳由主线程按 GUI 开关统一添加/省略
       // 脱敏：命令本身携带凭据或处于密码输入窗口内时只记掩码
-      const loggedCommand = this.sensitiveTracker.maskForLog(connId, command)
+      const loggedCommand = this.sensitiveTracker.maskForLog(connId, command, options?.raw === true)
       const dataStr = `SEND >>>>>>>>>> ${loggedCommand}`
       const encoding = this.connectionInfos.get(connId)?.encoding || 'utf8'
-      await connection.send(iconv.encode(command + '\n', encoding))
+      const payload =
+        options?.source === 'hex'
+          ? Buffer.from(command, 'latin1')
+          : iconv.encode(options?.raw ? command : command + '\n', encoding)
+      await connection.send(payload)
       onComplete?.(dataStr)
 
       this.logger.info(`send command: ${loggedCommand}`)
       return { success: true }
     } catch (error) {
-      this.logger.error('telnet send failed', { connId, command: this.sensitiveTracker.maskForLog(connId, command), error })
+      this.logger.error('telnet send failed', { connId, command: this.sensitiveTracker.maskForLog(connId, command, options?.raw === true), error })
       return {
         success: false,
         message: error instanceof Error ? error.message : '发送命令失败'

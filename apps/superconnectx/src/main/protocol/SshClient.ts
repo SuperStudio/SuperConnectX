@@ -337,7 +337,13 @@ export default class SshClient extends BaseClient {
       const loggedCommand = this.sensitiveTracker.maskForLog(connId, command, options?.raw === true)
       // 非终端模式：shell 会话以换行结束一条命令（等价交互式中敲回车）。
       // 终端模式（raw）：xterm 已给出按键本身的字节流，追加 \n 会破坏 Ctrl+C 等控制字符语义。
-      const payload = options?.raw ? command : `${command}\n`
+      // 二进制发送（source='hex'）：command 为 latin1 字节串，直接按原始字节写入。
+      const payload =
+        options?.source === 'hex'
+          ? Buffer.from(command, 'latin1')
+          : options?.raw
+            ? command
+            : `${command}\n`
       stream.write(payload)
       onComplete?.(loggedCommand)
 

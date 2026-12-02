@@ -80,6 +80,9 @@ test('write lease manager enforces exclusive ownership', () => {
   leases.assertOwner('s1', 'a')
   leases.release('s1', 'a')
   assert.throws(() => leases.assertOwner('s1', 'a'), /required/)
+  leases.acquire('s2', 'a', 10_000)
+  leases.clearAll()
+  assert.throws(() => leases.assertOwner('s2', 'a'), /required/)
 })
 
 test('template registry validates and skips invalid files', async () => {

@@ -89,6 +89,8 @@ declare global {
       updateConnect: (conn: any, config: any) => Promise<{ success: boolean; message?: string }>
       onRecvData: (callback: (data: { connId: number; data: string; timestamp?: string; isHex?: boolean }) => void) => () => void
       onConnectClose: (callback: (connId: number) => void) => () => void
+      onMcpSessionStarted: (callback: (data: { sessionId: string; connectionType: string; comName?: string; baudRate?: number; name?: string; owner: 'ai' | 'user' }) => void) => () => void
+      onMcpTx: (callback: (data: { sessionId: string; displayCommand: string; byteLength: number; timestamp: string; isHex: boolean }) => void) => () => void
       onLogSplit: (callback: (data: { connId: string; oldFileName: string; newFileName: string }) => void) => () => void
       openConnectLog: (sessionId: string, mode?: 'folder' | 'file') => Promise<{ success: boolean; message?: string; filePath?: string }>
       onCopyLogProgress: (callback: (data: { sessionId: string; percent: number }) => void) => () => void
@@ -116,8 +118,8 @@ declare global {
       getClientConfig: () => Promise<{ endpoint: string | null; token: string | null }>
       rotateToken: () => Promise<string | null>
       importTemplate: (filePath: string) => Promise<{ id: string; version: number; name: string }>
-      getSettings: () => Promise<{ enabled: boolean; port: number; accessMode: 'read-only' | 'read-write' | 'full'; allowExport: boolean }>
-      saveSettings: (settings: { enabled: boolean; port: number; accessMode: 'read-only' | 'read-write' | 'full'; allowExport: boolean }) => Promise<boolean>
+      getSettings: () => Promise<{ enabled: boolean; port: number; accessMode: 'read-only' | 'read-write' | 'full'; allowExport: boolean; refreshTokenOnRestart: boolean }>
+      saveSettings: (settings: { enabled: boolean; port: number; accessMode: 'read-only' | 'read-write' | 'full'; allowExport: boolean; refreshTokenOnRestart: boolean }) => Promise<boolean>
       start: () => Promise<boolean>
       stop: () => Promise<boolean>
       installSkill: () => Promise<{ source: string; installed: Array<{ id: string; path: string }> }>

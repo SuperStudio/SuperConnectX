@@ -216,7 +216,7 @@
                   }
                 "
                 :connection="tab"
-                :auto-connect="tab.wasConnected !== false"
+                :auto-connect="!tab.externalSession && tab.wasConnected !== false"
                 :show-bottom-panel="showBottomPanel"
                 class="terminal-component"
                 @on-close="handleTerminalClose(tab.id)"
@@ -250,7 +250,7 @@
                   }
                 "
                 :connection="tab"
-                :auto-connect="tab.wasConnected !== false"
+                :auto-connect="!tab.externalSession && tab.wasConnected !== false"
                 :show-bottom-panel="showBottomPanel"
                 class="terminal-component"
                 @on-close="handleTerminalClose(tab.id)"
@@ -462,6 +462,7 @@ const {
   togglePinTab,
   connectToServer,
   connectToSerialPort,
+  ensureMcpSerialTab,
   openCommandEditorTab,
   openShortcutsTab,
   openSettingsTab,
@@ -552,6 +553,7 @@ const sessionRestore = useSessionRestore({
   pinnedTabs,
   splitState,
   isConnected: wasConnectedForSession,
+  shouldPersistTab: (tab) => !tab.externalSession,
   connectionStateDependency: connectionChangeCounter
 })
 
@@ -859,6 +861,8 @@ window.updateApi.onUpdateStatus((data: { status: string; data?: any }) => {
 // 资源监视数据源：桥接基础层 ResourceMonitor 到 toolApi（主进程 CPU/内存采样）
 const fetchAppResource = () => window.toolApi.getAppResource()
 
+let removeMcpSessionStartedListener: (() => void) | null = null
+
 onMounted(async () => {
   // 主题初始化已下沉至基础层 ThemeSwitcher（内部 useTheme 在创建时应用持久化主题）
 
@@ -882,6 +886,18 @@ onMounted(async () => {
   }
 
   window.connectApi.onConnectClose(handleConnectClosed)
+
+  removeMcpSessionStartedListener = window.connectApi.onMcpSessionStarted?.((session) => {
+    if (session.connectionType === 'com' && session.comName) {
+      ensureMcpSerialTab({
+        sessionId: session.sessionId,
+        comName: session.comName,
+        baudRate: session.baudRate,
+        name: session.name
+      })
+      markSerialPortOccupied(session.comName)
+    }
+  }) ?? null
 
   window.connectApi.onLogSplit(
     (data: { connId: string; oldFileName: string; newFileName: string }) => {
@@ -914,6 +930,10 @@ onUnmounted(() => {
   stopConnectionStatePolling()
   stopResize()
   unbindTabMenuDismiss()
+  if (removeMcpSessionStartedListener) {
+    removeMcpSessionStartedListener()
+    removeMcpSessionStartedListener = null
+  }
   window.removeEventListener('shortcuts-updated', handleShortcutsUpdated)
   window.removeEventListener('settings-updated', handleSettingsUpdated)
   window.removeEventListener('terminal-text-cleared', handleTerminalTextCleared)

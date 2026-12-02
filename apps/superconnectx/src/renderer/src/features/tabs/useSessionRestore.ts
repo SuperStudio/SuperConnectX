@@ -76,6 +76,7 @@ export function useSessionRestore(options: {
   pinnedTabs: { has: (id: string) => boolean; add: (id: string) => void }
   splitState: SplitState
   isConnected: (tab: TabItem) => boolean
+  shouldPersistTab?: (tab: TabItem) => boolean
   connectionStateDependency?: { value: number }
 }): SessionRestoreController {
   const {
@@ -84,6 +85,7 @@ export function useSessionRestore(options: {
     pinnedTabs,
     splitState,
     isConnected,
+    shouldPersistTab,
     connectionStateDependency
   } = options
 
@@ -95,23 +97,32 @@ export function useSessionRestore(options: {
   const savedSplitDirection = ref<'horizontal' | 'vertical'>('horizontal')
   const savedSplitRatio = ref(0.5)
 
+  const getPersistableTabs = (): TabItem[] =>
+    shouldPersistTab ? connectionTabs.value.filter(shouldPersistTab) : connectionTabs.value
+
   /**
-   * 生成当前会话快照（不包含密码等敏感字段）
+   * 生成当前会话快照（不包含密码等敏感字段，跳过外部临时会话标签）
    */
   const buildSessionSnapshot = (): SessionState => {
+    const persistableTabs = getPersistableTabs()
+    const persistableIds = new Set(persistableTabs.map((t) => t.id))
+    const fallbackActiveId = persistableTabs[0]?.id || ''
     return {
-      tabs: connectionTabs.value.map((tab) => ({
+      tabs: persistableTabs.map((tab) => ({
         ...tab,
         password: undefined,
         wasConnected: isConnected(tab)
       })),
-      activeTabId: activeTabId.value,
-      pinnedTabIds: connectionTabs.value.filter((t) => pinnedTabs.has(t.id)).map((t) => t.id),
-      panels: splitState.panels.map((p) => ({
-        id: p.id,
-        activeTabId: p.activeTabId,
-        tabIds: [...p.tabIds]
-      })),
+      activeTabId: persistableIds.has(activeTabId.value) ? activeTabId.value : fallbackActiveId,
+      pinnedTabIds: persistableTabs.filter((t) => pinnedTabs.has(t.id)).map((t) => t.id),
+      panels: splitState.panels.map((p) => {
+        const filteredIds = p.tabIds.filter((id) => persistableIds.has(id))
+        return {
+          id: p.id,
+          activeTabId: persistableIds.has(p.activeTabId) ? p.activeTabId : (filteredIds[0] || ''),
+          tabIds: filteredIds
+        }
+      }),
       direction: splitState.direction,
       splitRatio: splitState.splitRatio
     }
@@ -120,9 +131,9 @@ export function useSessionRestore(options: {
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   const scheduleSave = (): void => {
     if (!isSessionRestoreEnabled() || !hasLoaded.value) return
-    // 所有选项卡已关闭：立即清除持久化会话（不走防抖，
+    // 所有可持久化选项卡已关闭：立即清除持久化会话（不走防抖，
     // 避免关掉最后一个选项卡后残留旧会话，或退出软件时防抖定时器未触发）
-    if (connectionTabs.value.length === 0) {
+    if (getPersistableTabs().length === 0) {
       if (saveTimer) {
         clearTimeout(saveTimer)
         saveTimer = null
@@ -132,7 +143,7 @@ export function useSessionRestore(options: {
     }
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(async () => {
-      if (connectionTabs.value.length === 0) {
+      if (getPersistableTabs().length === 0) {
         void clearSession()
         return
       }

@@ -590,6 +590,13 @@
                 {{ t('mcpSettings.rotateTokenButton') }}
               </el-button>
             </SettingItem>
+            <SettingItem id="mcp.refreshTokenOnRestart">
+              <div class="setting-label">
+                <span class="label-text">{{ t('mcpSettings.refreshTokenOnRestart') }}</span>
+                <span class="label-desc">{{ t('mcpSettings.refreshTokenOnRestartDesc') }}</span>
+              </div>
+              <el-switch class="terminal-switch" v-model="mcpSettings.refreshTokenOnRestart" @change="saveMcpSettings" />
+            </SettingItem>
             <SettingItem id="mcp.refresh">
               <div class="setting-label">
                 <span class="label-text">{{ t('mcpSettings.refresh') }}</span>
@@ -739,7 +746,13 @@ const logWriteIntervalSelection = ref<number>(10 * 1000)
 const commandHistoryMaxCountSelection = ref(10)
 const mcpStatus = ref({ enabled: false, port: null as number | null, endpoint: null as string | null })
 const mcpConfig = ref({ endpoint: null as string | null, token: null as string | null })
-const mcpSettings = ref({ enabled: false, port: 32180, accessMode: 'read-only' as 'read-only' | 'read-write' | 'full', allowExport: false })
+const mcpSettings = ref({
+  enabled: false,
+  port: 32180,
+  accessMode: 'read-only' as 'read-only' | 'read-write' | 'full',
+  allowExport: false,
+  refreshTokenOnRestart: true
+})
 const mcpSkillInfo = ref({
   targets: [] as Array<{ id: string; path: string }>,
   commands: { gitClone: '', cliInstall: '', symlink: '' }
@@ -760,7 +773,8 @@ const saveMcpSettings = async () => {
       enabled: Boolean(mcpSettings.value.enabled),
       port: Number(mcpSettings.value.port),
       accessMode: mcpSettings.value.accessMode,
-      allowExport: Boolean(mcpSettings.value.allowExport)
+      allowExport: Boolean(mcpSettings.value.allowExport),
+      refreshTokenOnRestart: mcpSettings.value.refreshTokenOnRestart !== false
     }
     await window.mcpApi.saveSettings(payload)
     await loadMcpConfig()
