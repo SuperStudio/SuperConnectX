@@ -832,9 +832,9 @@ const attachRecvDataListener = () => {
     if (String(data.connId) !== String(props.connection.sessionId)) return
     terminal.totalRxSize += data.data.length
     unifiedTerminalRef.value?.updateRxBytes(data.data.length)
-    // 终端模式：原始字节流交给 xterm 解析 ANSI，不做时间戳/标签加工
+    // 终端模式：原始字节流交给 xterm 解析 ANSI，同时传时间戳供日志视图同步使用
     if (terminalMode.value) {
-      unifiedTerminalRef.value?.writeToTerminal(data.data)
+      unifiedTerminalRef.value?.writeToTerminal(data.data, data.timestamp)
       return
     }
     const prefix = terminal.showTimestamp.value && data.timestamp ? `[${data.timestamp}] ` : ''

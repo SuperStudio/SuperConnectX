@@ -24,6 +24,7 @@
         class="terminal-xterm"
         :font-size="fontSize"
         :font-family="fontFamily"
+        :scrollback="xtermScrollback"
         :disabled="!isConnected"
         @data="handleTerminalInput"
         @resize="handleTerminalResize"
@@ -263,7 +264,7 @@ import { getMonacoTheme } from '../../utils/MonacoTheme'
 import { getDefaultTerminalFont } from '../../utils/FontDetector'
 import { TOOLTIP_SHOW_AFTER } from '../../utils/constants'
 import { calculateTerminalSplitRatio } from '../../utils/TerminalSplitLayout'
-import { sendDisplayText } from './useTerminalDisplayText'
+import { sendDisplayText, recvDisplayText } from './useTerminalDisplayText'
 import { useTerminalPanelLayout } from './useTerminalPanelLayout'
 import {
   isValidHex,
@@ -274,9 +275,11 @@ import {
   hexToBinaryString
 } from '../diagnostics/hex'
 import { migrateCrcMethod, loadCrcPlugins, requestCrcHex } from '../diagnostics/dataCheck'
+import { TerminalLogNormalizer, computeXtermScrollback } from '../../../../shared/terminal/TerminalLogNormalizer'
 import XtermTerminal from './XtermTerminal.vue'
 
 const maxClearSizeMB = ref(30)
+const xtermScrollback = computed(() => computeXtermScrollback(maxClearSizeMB.value))
 
 const props = withDefaults(defineProps<{
   connection: {
@@ -1122,14 +1125,11 @@ const handleScrollToTop = () => {
 }
 
 const clearTerminal = () => {
-  // 终端模式下清屏交给 xterm（含回滚区），Monaco 模型不再承载内容
-  if (terminalMode.value) {
-    xtermRef.value?.clear?.()
-    rxBytes.value = '0 B'
-    txBytes.value = '0 B'
-    totalRecvSize = 0
-    return
-  }
+  // 清屏同步清理 xterm 与日志视图两端缓存，避免切回另一视图时残留旧日志
+  clearTerminalSyncTimer()
+  terminalLogNormalizer.reset()
+  hasXtermContent = false
+  xtermRef.value?.clear?.()
   if (editorModel) {
     editorModel.setValue('')
   }
@@ -1527,6 +1527,33 @@ watch(
 )
 
 const xtermRef = ref<InstanceType<typeof XtermTerminal> | null>(null)
+const terminalLogNormalizer = new TerminalLogNormalizer()
+let terminalSyncTimer: ReturnType<typeof setTimeout> | null = null
+let lastTerminalTimestamp = ''
+let hasXtermContent = false
+const TERMINAL_SYNC_IDLE_FLUSH_MS = 120
+const XTERM_REPLAY_MAX_CHARS = 64 * 1024
+
+const clearTerminalSyncTimer = (): void => {
+  if (terminalSyncTimer) {
+    clearTimeout(terminalSyncTimer)
+    terminalSyncTimer = null
+  }
+}
+
+const formatNormalizedLogLine = (line: string, timestamp?: string): string => {
+  const prefix = showTimestamp.value && timestamp ? `[${timestamp}] ` : ''
+  const recvLabel = recvDisplayText.value ? `${recvDisplayText.value} ` : ''
+  return `${prefix}${recvLabel}${line}\n`
+}
+
+const flushTerminalLogSync = (): void => {
+  clearTerminalSyncTimer()
+  const pending = terminalLogNormalizer.flush()
+  if (pending !== null) {
+    appendToTerminal(formatNormalizedLogLine(pending, lastTerminalTimestamp))
+  }
+}
 
 /**
  * 把当前可视行列同步给远端 PTY。
@@ -1551,26 +1578,56 @@ const handleTerminalInput = (payload: string): void => {
 }
 
 /**
- * 写入远端原始数据：终端模式交给 xterm 解析 ANSI，日志模式沿用 Monaco 追加。
+ * 写入远端原始数据：
+ * 终端模式下实时交由 xterm 解析 ANSI，同时经 TerminalLogNormalizer 规整同步写入日志视图，
+ * 保证切回日志视图能看到完整历史且 RX 字节统计正常累加。
  */
-const writeToTerminal = (raw: string): void => {
+const writeToTerminal = (raw: string, timestamp?: string): void => {
   if (terminalMode.value) {
+    hasXtermContent = true
     xtermRef.value?.write?.(raw)
+    if (timestamp) lastTerminalTimestamp = timestamp
+    clearTerminalSyncTimer()
+    const lines = terminalLogNormalizer.push(raw)
+    if (lines.length > 0) {
+      const batch = lines.map((line) => formatNormalizedLogLine(line, timestamp)).join('')
+      appendToTerminal(batch)
+    }
+    if (terminalLogNormalizer.hasPending()) {
+      terminalSyncTimer = setTimeout(() => {
+        flushTerminalLogSync()
+      }, TERMINAL_SYNC_IDLE_FLUSH_MS)
+    }
     return
   }
   appendToTerminal(raw)
 }
 
-/** 切换终端模式，返回true时同步一次 PTY 尺寸让其对新可见宽度重排 */
+/** 切换终端模式：切回日志视图时刷出半行提示符并滚到底部；切入终端模式时回放已有日志尾部并同步 PTY 尺寸 */
 const setTerminalMode = (val: boolean): void => {
   if (terminalMode.value === val) return
+  if (!val) {
+    flushTerminalLogSync()
+  }
   terminalMode.value = val
   if (val) {
     // 等 DOM 切换为可见后再 fit，否则容器尺寸为 0 会算出行列为 0
     nextTick(() => {
       xtermRef.value?.fit?.()
+      if (!hasXtermContent && editorModel) {
+        const existing = editorModel.getValue()
+        if (existing) {
+          const tail = existing.length > XTERM_REPLAY_MAX_CHARS ? existing.slice(-XTERM_REPLAY_MAX_CHARS) : existing
+          hasXtermContent = true
+          xtermRef.value?.write?.(tail.replace(/\r?\n/g, '\r\n'))
+        }
+      }
       xtermRef.value?.focus?.()
       syncTerminalSizeToServer('mode-on')
+    })
+  } else {
+    nextTick(() => {
+      if (isAutoScroll.value) scrollToEnd()
     })
   }
 }
@@ -1757,6 +1814,8 @@ const startVerticalSplit = (e: MouseEvent) => {
 }
 
 onUnmounted(() => {
+  clearTerminalSyncTimer()
+  terminalLogNormalizer.reset()
   if (editorModel) {
     editorModel.dispose()
     editorModel = null

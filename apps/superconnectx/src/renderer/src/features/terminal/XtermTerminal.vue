@@ -49,12 +49,15 @@ const props = withDefaults(
     /** 初始欢迎/提示文本，连接建立前的占位 */
     initMessage?: string
     disabled?: boolean
+    /** 回滚区最大行数，由父组件复用「可显示最大文本」换算传入 */
+    scrollback?: number
   }>(),
   {
     fontSize: 14,
     fontFamily: '',
     initMessage: '',
-    disabled: false
+    disabled: false,
+    scrollback: 120000
   }
 )
 
@@ -129,7 +132,7 @@ onMounted(() => {
     // 不开启 convertEol：远端 PTY 已经输出 \r\n，再转换会产生空行
     cursorBlink: true,
     cursorStyle: 'bar',
-    scrollback: 10000,
+    scrollback: props.scrollback,
     fontSize: props.fontSize,
     fontFamily: props.fontFamily || undefined,
     theme: buildTheme(),
@@ -198,6 +201,14 @@ watch(
     if (!terminal || !family) return
     terminal.options.fontFamily = family
     refit()
+  }
+)
+
+watch(
+  () => props.scrollback,
+  (lines) => {
+    if (!terminal || !lines || lines <= 0) return
+    terminal.options.scrollback = lines
   }
 )
 

@@ -397,10 +397,9 @@ const registerConnectionListeners = (generation: number) => {
     if (generation !== connectGeneration || String(data.connId) !== sessionId) return
     terminal.totalRxSize += data.data.length
     unifiedTerminalRef.value?.updateRxBytes(data.data.length)
-    // 终端模式下必须由 xterm 自行解析 ANSI（光标移动/清屏），
-    // 不能套用日志视图的时间戳与标签加工，否则控制序列会被污染。
+    // 终端模式下必须由 xterm 自行解析 ANSI（光标移动/清屏），同时传时间戳供日志视图同步使用
     if (terminalMode.value) {
-      unifiedTerminalRef.value?.writeToTerminal?.(data.data)
+      unifiedTerminalRef.value?.writeToTerminal?.(data.data, data.timestamp)
       return
     }
     const recvLabel = recvDisplayText.value ? `${recvDisplayText.value} ` : ''

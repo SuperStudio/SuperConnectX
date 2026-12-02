@@ -4,6 +4,9 @@ import ConnectionInfo from './ConnectionInfo'
 import { BufferLineSplitter } from './BufferLineSplitter'
 import * as iconv from 'iconv-lite'
 import { SensitiveInputTracker } from '../utils/SensitiveInput'
+import { TerminalLogNormalizer } from '../../shared/terminal/TerminalLogNormalizer'
+
+const TERMINAL_LOG_IDLE_FLUSH_MS = 150
 
 const DEFAULT_BAUD_RATE = 9600
 const DEFAULT_DATA_BITS = 8
@@ -46,9 +49,56 @@ interface SerialConnection {
 export default class ComClient extends BaseClient {
   serialConnections = new Map<string, SerialConnection>()
   private readonly sensitiveTracker = new SensitiveInputTracker()
+  private readonly terminalLogStates = new Map<string, { normalizer: TerminalLogNormalizer; timer: NodeJS.Timeout | null }>()
 
   constructor(logger?: ILogger) {
     super(logger)
+  }
+
+  private getTerminalLogState(sessionId: string): { normalizer: TerminalLogNormalizer; timer: NodeJS.Timeout | null } {
+    let state = this.terminalLogStates.get(sessionId)
+    if (!state) {
+      state = { normalizer: new TerminalLogNormalizer(), timer: null }
+      this.terminalLogStates.set(sessionId, state)
+    }
+    return state
+  }
+
+  private emitTerminalLogChunk(connection: SerialConnection, text: string, timestamp: string): void {
+    const state = this.getTerminalLogState(connection.sessionId)
+    if (state.timer) {
+      clearTimeout(state.timer)
+      state.timer = null
+    }
+    const lines = state.normalizer.push(text)
+    for (const line of lines) {
+      connection.onLog?.(line, timestamp)
+    }
+    if (state.normalizer.hasPending()) {
+      state.timer = setTimeout(() => {
+        state.timer = null
+        const pending = state.normalizer.flush()
+        if (pending !== null) {
+          connection.onLog?.(pending, BufferLineSplitter.timestamp())
+        }
+      }, TERMINAL_LOG_IDLE_FLUSH_MS)
+    }
+  }
+
+  private flushTerminalLog(sessionId: string, onLog?: any, clearState = false): void {
+    const state = this.terminalLogStates.get(sessionId)
+    if (!state) return
+    if (state.timer) {
+      clearTimeout(state.timer)
+      state.timer = null
+    }
+    const pending = state.normalizer.flush()
+    if (pending !== null) {
+      onLog?.(pending, BufferLineSplitter.timestamp())
+    }
+    if (clearState) {
+      this.terminalLogStates.delete(sessionId)
+    }
   }
 
   /**
@@ -136,7 +186,11 @@ export default class ComClient extends BaseClient {
         this.sensitiveTracker.onReceive(connection.sessionId, data)
         const timestamp = BufferLineSplitter.timestamp()
         onData?.({ data, timestamp })
-        onLog?.(log, timestamp)
+        if (connection.terminalMode) {
+          this.emitTerminalLogChunk(connection, data, timestamp)
+        } else {
+          onLog?.(log, timestamp)
+        }
       }
 
       const now = Date.now()
@@ -304,9 +358,14 @@ export default class ComClient extends BaseClient {
               const remainingStr = connection.splitter.decodeFull(connection.buffer)
               this.sensitiveTracker.onReceive(connection.sessionId, remainingStr)
               connection.onData?.({ data: remainingStr, timestamp })
-              connection.onLog?.(connection.splitter.toLogLine(remainingStr), timestamp)
+              if (connection.terminalMode) {
+                this.emitTerminalLogChunk(connection, remainingStr, timestamp)
+              } else {
+                connection.onLog?.(connection.splitter.toLogLine(remainingStr), timestamp)
+              }
               connection.buffer = Buffer.alloc(0)
             }
+            this.flushTerminalLog(sessionId, connection.onLog, true)
             this.serialConnections.delete(sessionId)
             this.sensitiveTracker.clear(sessionId)
             connection.onClose?.()
@@ -441,9 +500,14 @@ export default class ComClient extends BaseClient {
         const timestamp = BufferLineSplitter.timestamp()
         const remainingStr = connection.splitter.decodeFull(connection.buffer)
         connection.onData?.({ data: remainingStr, timestamp })
-        connection.onLog?.(connection.splitter.toLogLine(remainingStr), timestamp)
+        if (connection.terminalMode) {
+          this.emitTerminalLogChunk(connection, remainingStr, timestamp)
+        } else {
+          connection.onLog?.(connection.splitter.toLogLine(remainingStr), timestamp)
+        }
         connection.buffer = Buffer.alloc(0)
       }
+      this.flushTerminalLog(connId, connection.onLog, true)
 
       // 先屏蔽主动关闭期间的上层回调；保留底层 close 监听器，
       // 以便超时后晚到的关闭事件仍能清理连接状态。
@@ -529,7 +593,11 @@ export default class ComClient extends BaseClient {
     if (config.terminalMode !== undefined) {
       const connection = this.serialConnections.get(connId)
       if (connection) {
-        connection.terminalMode = config.terminalMode === true
+        const nextMode = config.terminalMode === true
+        if (connection.terminalMode && !nextMode) {
+          this.flushTerminalLog(connId, connection.onLog, true)
+        }
+        connection.terminalMode = nextMode
         this.logger.info(`update serial terminalMode: ${connection.terminalMode}, sessionId: ${connId}`)
         return { success: true, message: 'Updated successfully' }
       }

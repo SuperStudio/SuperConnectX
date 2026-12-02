@@ -6,6 +6,9 @@ import ConnectionInfo from './ConnectionInfo'
 import { BufferLineSplitter } from './BufferLineSplitter'
 import SshKnownHostsStorage from '../storage/SshKnownHostsStorage'
 import { SensitiveInputTracker } from '../utils/SensitiveInput'
+import { TerminalLogNormalizer } from '../../shared/terminal/TerminalLogNormalizer'
+
+const TERMINAL_LOG_IDLE_FLUSH_MS = 150
 
 const DEFAULT_SSH_PORT = 22
 const DEFAULT_READY_TIMEOUT_MS = 15 * 1000
@@ -55,6 +58,53 @@ export default class SshClient extends BaseClient {
   sshConnectionData = new Map<string, SshConnection>()
   private readonly knownHosts: SshKnownHostsStorage
   private readonly sensitiveTracker = new SensitiveInputTracker()
+  private readonly terminalLogStates = new Map<string, { normalizer: TerminalLogNormalizer; timer: NodeJS.Timeout | null }>()
+
+  private getTerminalLogState(sessionId: string): { normalizer: TerminalLogNormalizer; timer: NodeJS.Timeout | null } {
+    let state = this.terminalLogStates.get(sessionId)
+    if (!state) {
+      state = { normalizer: new TerminalLogNormalizer(), timer: null }
+      this.terminalLogStates.set(sessionId, state)
+    }
+    return state
+  }
+
+  private emitNormalizedLog(sessionId: string, connData: SshConnection, text: string, timestamp: string): void {
+    const state = this.getTerminalLogState(sessionId)
+    if (state.timer) {
+      clearTimeout(state.timer)
+      state.timer = null
+    }
+    const lines = state.normalizer.push(text)
+    for (const line of lines) {
+      connData.onLog?.(line, timestamp)
+    }
+    if (state.normalizer.hasPending()) {
+      state.timer = setTimeout(() => {
+        state.timer = null
+        const pending = state.normalizer.flush()
+        if (pending !== null) {
+          connData.onLog?.(pending, BufferLineSplitter.timestamp())
+        }
+      }, TERMINAL_LOG_IDLE_FLUSH_MS)
+    }
+  }
+
+  private flushNormalizedLog(sessionId: string, onLog?: any, clearState = false): void {
+    const state = this.terminalLogStates.get(sessionId)
+    if (!state) return
+    if (state.timer) {
+      clearTimeout(state.timer)
+      state.timer = null
+    }
+    const pending = state.normalizer.flush()
+    if (pending !== null) {
+      onLog?.(pending, BufferLineSplitter.timestamp())
+    }
+    if (clearState) {
+      this.terminalLogStates.delete(sessionId)
+    }
+  }
 
   constructor(logger?: ILogger, options?: { knownHostsDir?: string }) {
     super(logger)
@@ -82,7 +132,7 @@ export default class SshClient extends BaseClient {
       const connData = this.sshConnectionData.get(sessionId)
       if (!connData) return
 
-      const { buffer, splitter, onData, onLog } = connData
+      const { buffer, splitter, onData } = connData
       if (!buffer || buffer.length === 0) return
 
       // decodeCompletePrefix 只解码完整字符（多字节截断部分留在 remainder），
@@ -94,7 +144,7 @@ export default class SshClient extends BaseClient {
         this.sensitiveTracker.onReceive(sessionId, flushed.text)
         const timestamp = BufferLineSplitter.timestamp()
         onData?.({ data: flushed.text, timestamp })
-        onLog?.(flushed.text, timestamp)
+        this.emitNormalizedLog(sessionId, connData, flushed.text, timestamp)
       }
     } catch (err: any) {
       this.logger.error(`processBuffer error: ${err?.message || err}`)
@@ -259,9 +309,10 @@ export default class SshClient extends BaseClient {
           const timestamp = BufferLineSplitter.timestamp()
           const remainingStr = connData.splitter.decodeFull(connData.buffer)
           connData.onData?.({ data: remainingStr, timestamp })
-          connData.onLog?.(remainingStr, timestamp)
+          this.emitNormalizedLog(sessionId, connData, remainingStr, timestamp)
           connData.buffer = Buffer.alloc(0)
         }
+        this.flushNormalizedLog(sessionId, connData.onLog, true)
         this.sshClients.delete(sessionId)
         this.connectionInfos.delete(sessionId)
         this.sshConnectionData.delete(sessionId)
@@ -397,6 +448,7 @@ export default class SshClient extends BaseClient {
         clearInterval(connData.timer)
         connData.timer = null
       }
+      this.flushNormalizedLog(connId, connData?.onLog, true)
 
       // 主动断开前移除 close 事件监听器，防止触发 onClose 回调导致重连
       client.removeAllListeners('close')

@@ -33,6 +33,8 @@ interface WorkerMessage {
   cols?: number
   /** 原样发送（不追加换行），终端模式下的按键字节/控制字符需要 */
   raw?: boolean
+  /** 载荷来源：'hex' 表示按原始字节发送 */
+  source?: 'hex' | 'text'
 }
 
 interface WorkerResponse {
@@ -194,9 +196,16 @@ async function handleSend(msg: WorkerMessage): Promise<void> {
   }
 
   try {
-    const result = await client.send(sessionId, command, (dataStr: string) => {
-      postResponse({ type: 'log', sessionId, logStr: dataStr })
-    }, { raw: msg.raw === true })
+    const result = await client.send(
+      sessionId,
+      command,
+      (dataStr: string) => {
+        // 终端模式下的交互按键由远端回显形成整洁日志，不单独写逐字 SEND 记录
+        if (msg.raw === true && msg.source !== 'hex') return
+        postResponse({ type: 'log', sessionId, logStr: dataStr })
+      },
+      { raw: msg.raw === true, source: msg.source }
+    )
 
     postResponse({
       type: 'send-result',

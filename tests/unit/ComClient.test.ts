@@ -446,4 +446,35 @@ describe('ComClient', () => {
       }
     })
   })
+
+  describe('terminal mode log normalization', () => {
+    it('passes raw ANSI stream to onData while writing clean assembled lines to onLog', async () => {
+      vi.useFakeTimers()
+      try {
+        const onData = vi.fn()
+        const onLog = vi.fn()
+        const startPromise = startConnection('term-log-1', onData, onLog, { terminalMode: true })
+        await vi.advanceTimersByTimeAsync(20)
+        await startPromise
+        const connection = client.serialConnections.get('term-log-1')!
+
+        connection.port.emit('data', Buffer.from('\x1b[32mhel'))
+        await vi.advanceTimersByTimeAsync(20)
+        expect(onData).toHaveBeenCalledWith(expect.objectContaining({ data: '\x1b[32mhel' }))
+        expect(onLog).not.toHaveBeenCalled()
+
+        connection.port.emit('data', Buffer.from('lo\x1b[0m\r\nroot@board:~# '))
+        await vi.advanceTimersByTimeAsync(20)
+        expect(onLog).toHaveBeenCalledTimes(1)
+        expect(onLog).toHaveBeenNthCalledWith(1, 'hello', expect.any(String))
+
+        // 空闲超时后刷出无换行提示符
+        await vi.advanceTimersByTimeAsync(200)
+        expect(onLog).toHaveBeenCalledTimes(2)
+        expect(onLog).toHaveBeenNthCalledWith(2, 'root@board:~# ', expect.any(String))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
 })
