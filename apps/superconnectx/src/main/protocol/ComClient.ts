@@ -36,6 +36,9 @@ interface SerialConnection {
   packetTimeout: number
   writeTimeout: number
   encoding: string
+  flowControl: 'none' | 'hardware' | 'software'
+  dtr: boolean
+  rts: boolean
   onData: any
   onClose: any
   onLog: any
@@ -58,6 +61,25 @@ export default class ComClient extends BaseClient {
 
   constructor(logger?: ILogger) {
     super(logger)
+  }
+
+  /**
+   * 通过 SerialPort.set() 显式置位 DTR/RTS 控制线。
+   * serialport v13 构造函数选项不包含 dtr/rts，必须在端口打开后调用 set() 才会下发控制线状态
+   * （Windows USB CDC 设备依赖 SET_CONTROL_LINE_STATE 激活通信端点）。
+   */
+  private applyControlSignals(port: SerialPort, dtr: boolean, rts: boolean): Promise<void> {
+    if (typeof (port as any).set !== 'function') {
+      return Promise.resolve()
+    }
+    return new Promise((resolve) => {
+      port.set({ dtr, rts }, (err?: Error | null) => {
+        if (err) {
+          this.logger.warn(`serial port set control signals failed (dtr=${dtr}, rts=${rts}): ${err.message}`)
+        }
+        resolve()
+      })
+    })
   }
 
   /**
@@ -275,6 +297,9 @@ export default class ComClient extends BaseClient {
             packetTimeout: packetTimeout,
             writeTimeout: writeTimeout,
             encoding: encoding,
+            flowControl: flowControl,
+            dtr: dtrInitial,
+            rts: rtsInitial,
             onData: onData,
             onClose: onClose,
             onLog: onLog,
@@ -335,7 +360,9 @@ export default class ComClient extends BaseClient {
             this.logger.error(`serial port error: ${err.message}`)
           })
 
-          resolve({ success: true, message: 'Connected successfully', connId: sessionId })
+          void this.applyControlSignals(port, dtrInitial, rtsInitial).finally(() => {
+            resolve({ success: true, message: 'Connected successfully', connId: sessionId })
+          })
         })
 
         port.once('error', (err: Error) => {
@@ -555,6 +582,29 @@ export default class ComClient extends BaseClient {
       return { success: false, message: 'Connection does not exist' }
     }
 
+    // 仅更新 DTR/RTS 控制线时直接通过 port.set() 热生效，不重开端口
+    const hasReopenParam =
+      config.baudRate !== undefined ||
+      config.dataBits !== undefined ||
+      config.stopBits !== undefined ||
+      config.parity !== undefined ||
+      config.encoding !== undefined ||
+      config.readTimeout !== undefined ||
+      config.writeTimeout !== undefined ||
+      config.flowControl !== undefined
+
+    if (!hasReopenParam && (config.dtr !== undefined || config.rts !== undefined)) {
+      const connection = this.serialConnections.get(connId)
+      if (!connection) {
+        return { success: false, message: 'Connection does not exist' }
+      }
+      if (config.dtr !== undefined) connection.dtr = config.dtr
+      if (config.rts !== undefined) connection.rts = config.rts
+      await this.applyControlSignals(connection.port, connection.dtr, connection.rts)
+      this.logger.info(`update serial control signals: dtr=${connection.dtr}, rts=${connection.rts}, sessionId: ${connId}`)
+      return { success: true, message: 'Updated successfully' }
+    }
+
     const connection = this.serialConnections.get(connId)
     if (!connection) {
       return { success: false, message: 'Connection does not exist' }
@@ -569,9 +619,9 @@ export default class ComClient extends BaseClient {
     const newStopBits = config.stopBits || DEFAULT_STOP_BITS
     const newParity = config.parity || DEFAULT_PARITY
     const newEncoding = config.encoding || connection.encoding || DEFAULT_ENCODING
-    const newFlowControl = config.flowControl || 'none'
-    const newRts = config.rts !== undefined ? config.rts : true
-    const newDtr = config.dtr !== undefined ? config.dtr : true
+    const newFlowControl = config.flowControl || connection.flowControl || 'none'
+    const newRts = config.rts !== undefined ? config.rts : connection.rts
+    const newDtr = config.dtr !== undefined ? config.dtr : connection.dtr
 
     this.logger.info(`update serial config: ${comName} @ ${newBaudRate}, dataBits: ${newDataBits}, stopBits: ${newStopBits}, parity: ${newParity}, encoding: ${newEncoding}, flowControl: ${newFlowControl}, rts: ${newRts}, dtr: ${newDtr}`)
 
@@ -634,6 +684,9 @@ export default class ComClient extends BaseClient {
                 : connection.packetTimeout,
             writeTimeout: config.writeTimeout ?? connection.writeTimeout,
             encoding: newEncoding,
+            flowControl: newFlowControl,
+            dtr: newDtr,
+            rts: newRts,
             onData: savedOnData,
             onClose: savedOnClose,
             onLog: connection.onLog,
@@ -684,7 +737,9 @@ export default class ComClient extends BaseClient {
             this.logger.error(`serial port error after update: ${err.message}`)
           })
 
-          resolve({ success: true, message: 'Configuration updated successfully' })
+          void this.applyControlSignals(newPort, newDtr, newRts).finally(() => {
+            resolve({ success: true, message: 'Configuration updated successfully' })
+          })
         })
 
         newPort.once('error', (err: Error) => {
@@ -717,7 +772,11 @@ export default class ComClient extends BaseClient {
       dataBits: 8,
       stopBits: 1,
       parity: 'none',
-      autoOpen: false
+      autoOpen: false,
+      rtscts: oldConnection.flowControl === 'hardware',
+      dsrdtr: oldConnection.flowControl === 'hardware',
+      xon: oldConnection.flowControl === 'software',
+      xoff: oldConnection.flowControl === 'software'
     })
 
     recoveryPort.open((err: Error | null) => {
@@ -735,6 +794,9 @@ export default class ComClient extends BaseClient {
           packetTimeout: oldConnection.packetTimeout,
           writeTimeout: oldConnection.writeTimeout,
           encoding: encoding,
+          flowControl: oldConnection.flowControl,
+          dtr: oldConnection.dtr,
+          rts: oldConnection.rts,
           onData: oldConnection.onData,
           onClose: oldConnection.onClose,
           onLog: oldConnection.onLog,
@@ -744,6 +806,7 @@ export default class ComClient extends BaseClient {
           splitter: new BufferLineSplitter(encoding, oldConnection.receiveHex)
         }
         this.serialConnections.set(connId, newConnection)
+        void this.applyControlSignals(recoveryPort, oldConnection.dtr, oldConnection.rts)
 
         // 收集数据到缓冲区（Buffer 累积，避免多字节字符被分割）
         recoveryPort.on('data', (data: Buffer) => {

@@ -263,7 +263,7 @@ let removeDataListener: (() => void) | null = null
 let connectGeneration = 0
 let isDisposed = false
 let retryTimer: ReturnType<typeof setTimeout> | null = null
-let isLoadingComSettings = false
+let isLoadingComSettings = true
 
 const cancelPendingConnect = () => {
   connectGeneration++
@@ -299,6 +299,7 @@ const { openLogFolder, openLogFile, saveLogFileAs, rotateLogFile, cleanup: termi
 
 // 监听波特率变化
 watch(baudRate, (newVal) => {
+  if (isLoadingComSettings) return
   if (newVal === '__add__' as any) {
     showAddBaudRateDialog.value = true
     nextTick(() => {
@@ -314,17 +315,28 @@ watch(baudRate, (newVal) => {
   }
 })
 
-// 监听串口设置变化，自动保存
-watch([dataBits, stopBits, parity, encoding, readTimeout, writeTimeout, flowControl, dtr, rts], () => {
+// 监听串口硬件参数变化，自动保存并在已连接时重新应用配置
+watch([dataBits, stopBits, parity, encoding, readTimeout, writeTimeout, flowControl], () => {
+  if (isLoadingComSettings) return
   saveComSettings()
   if (isConnected.value) {
     applyComConfig()
   }
 })
 
+// DTR/RTS 变化时保存并热更新控制线，避免重开端口复位设备
+watch([dtr, rts], () => {
+  if (isLoadingComSettings) return
+  saveComSettings()
+  if (isConnected.value) {
+    updateControlSignals()
+  }
+})
+
 // 分包超时只影响无换行数据的显示节奏，与端口硬件参数无关，
 // 单独保存并热更新，避免像其他参数那样重开端口（重开会复位设备）
 watch(packetTimeout, () => {
+  if (isLoadingComSettings) return
   saveComSettings()
   if (isConnected.value) {
     updatePacketTimeout()
@@ -333,6 +345,7 @@ watch(packetTimeout, () => {
 
 // 监听字体大小变化，仅保存设置（不重连串口）
 watch(terminal.fontSize, () => {
+  if (isLoadingComSettings) return
   saveComSettings()
 })
 
@@ -353,12 +366,14 @@ watch(hexDisplayMode, (newVal) => {
 
 // 监听 CRLF 模式变化
 watch(autoNewline, (newVal) => {
+  if (isLoadingComSettings) return
   saveComSettings()
   unifiedTerminalRef.value?.setAutoNewline?.(newVal)
 })
 
 // 监听自定义换行符样式变化
 watch(lineEnding, (newVal) => {
+  if (isLoadingComSettings) return
   saveComSettings()
   unifiedTerminalRef.value?.setLineEnding?.(newVal)
 })
@@ -370,42 +385,49 @@ const onLineEndingChange = (val: 'CRLF' | 'CR' | 'LF') => {
 
 // 监听 HEX 发送模式变化
 watch(hexMode, (newVal) => {
+  if (isLoadingComSettings) return
   saveComSettings()
   unifiedTerminalRef.value?.setHexMode?.(newVal)
 })
 
 // 监听 CRC 启用状态变化
 watch(crcEnabled, (newVal) => {
+  if (isLoadingComSettings) return
   saveComSettings()
   unifiedTerminalRef.value?.setCrcEnabled?.(newVal)
 })
 
 // 监听 CRC 计算方式变化
 watch(crcMethod, (newVal) => {
+  if (isLoadingComSettings) return
   saveComSettings()
   unifiedTerminalRef.value?.setCrcMethod?.(newVal)
 })
 
 // 监听 UnifiedTerminal 的状态变化
 watch(() => unifiedTerminalRef.value?.getAutoNewline?.(), (newVal) => {
+  if (isLoadingComSettings) return
   if (newVal !== undefined && newVal !== autoNewline.value) {
     autoNewline.value = newVal
   }
 }, { immediate: true })
 
 watch(() => unifiedTerminalRef.value?.getHexMode?.(), (newVal) => {
+  if (isLoadingComSettings) return
   if (newVal !== undefined && newVal !== hexMode.value) {
     hexMode.value = newVal
   }
 }, { immediate: true })
 
 watch(() => unifiedTerminalRef.value?.getCrcEnabled?.(), (newVal) => {
+  if (isLoadingComSettings) return
   if (newVal !== undefined && newVal !== crcEnabled.value) {
     crcEnabled.value = newVal
   }
 }, { immediate: true })
 
 watch(() => unifiedTerminalRef.value?.getCrcMethod?.(), (newVal) => {
+  if (isLoadingComSettings) return
   if (newVal !== undefined && newVal !== crcMethod.value) {
     crcMethod.value = newVal
   }
@@ -438,6 +460,26 @@ const applyComConfig = async () => {
     }
   } catch (error) {
     console.error('applyComConfig error:', error)
+    ElMessage.error(t('comTerminal.updateConfigFailed2'))
+  }
+}
+
+// 动态更新 DTR/RTS 控制线（不重开端口）
+const updateControlSignals = async (): Promise<void> => {
+  try {
+    const result = await window.connectApi.updateConnect(
+      {
+        connectionType: 'com',
+        comName: props.connection.comName,
+        sessionId: props.connection.sessionId
+      },
+      { dtr: dtr.value, rts: rts.value }
+    )
+    if (!result.success) {
+      ElMessage.error(result.message || t('comTerminal.updateConfigFailed'))
+    }
+  } catch (error) {
+    console.error('updateControlSignals error:', error)
     ElMessage.error(t('comTerminal.updateConfigFailed2'))
   }
 }
@@ -644,6 +686,7 @@ const loadComSettings = async () => {
 
 // 保存串口设置
 const saveComSettings = async () => {
+  if (isLoadingComSettings) return
   try {
     if (!props.connection.comName) return
     const settings = {
@@ -795,6 +838,9 @@ const handleConnect = async () => {
     readTimeout: readTimeout.value,
     writeTimeout: writeTimeout.value,
     packetTimeout: packetTimeout.value,
+    flowControl: flowControl.value,
+    dtr: dtr.value,
+    rts: rts.value,
     terminalMode: terminalMode.value,
     receiveHex: terminalMode.value ? false : hexDisplayMode.value,
     // 连接建立前就带上时间戳开关状态，避免设备立即回传的头部数据在开关关闭时仍被写入时间戳
