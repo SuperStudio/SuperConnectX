@@ -62,6 +62,13 @@ vi.mock('@/main/storage/ConnectionStorage', () => ({
   }
 }))
 
+vi.mock('@/main/storage/ComSettingsStorage', () => ({
+  default: class {
+    getSettings() { return null }
+    saveSettings() {}
+  }
+}))
+
 vi.mock('@/main/pool/WorkerPool', () => ({
   default: {
     getInstance() {

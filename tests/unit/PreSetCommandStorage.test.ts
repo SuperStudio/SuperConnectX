@@ -88,6 +88,31 @@ describe('PreSetCommandStorage', () => {
       expect(cmd.seqNum).toBe(2)
       expect(cmd.groupId).toBe(3)
     })
+
+    it('add / update 保留可选发送选项字段（hexMode / appendNewline / appendCrc）', () => {
+      const added = cmdStorage.add({
+        name: 'SwitchOff',
+        command: 'A0 01 02 A3',
+        groupId: 1,
+        hexMode: true,
+        appendNewline: false,
+        appendCrc: false
+      })
+      expect(added.hexMode).toBe(true)
+      expect(added.appendNewline).toBe(false)
+      expect(added.appendCrc).toBe(false)
+
+      const updated = cmdStorage.update({
+        id: added.id,
+        name: 'SwitchOff',
+        command: 'A0 01 02 A3',
+        groupId: 1,
+        hexMode: true,
+        appendNewline: false,
+        appendCrc: true
+      })
+      expect(updated.appendCrc).toBe(true)
+    })
   })
 
   describe('update', () => {

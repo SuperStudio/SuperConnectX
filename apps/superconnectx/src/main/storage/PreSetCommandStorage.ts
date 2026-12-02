@@ -17,7 +17,7 @@ export default class PreSetCommandStorage extends BaseStorage {
       const pureCmd = JSON.parse(JSON.stringify(cmd))
       const commands = this.getAll()
       const newId = commands.length ? Math.max(...commands.map((c) => Number(c.id) || 0)) + 1 : 1
-      const newCmd = {
+      const newCmd: Record<string, any> = {
         id: newId,
         name: pureCmd.name || '',
         command: pureCmd.command || '',
@@ -25,6 +25,9 @@ export default class PreSetCommandStorage extends BaseStorage {
         seqNum: Number(pureCmd.seqNum) || 1,
         groupId: Number(pureCmd.groupId) || 0
       }
+      if (typeof pureCmd.hexMode === 'boolean') newCmd.hexMode = pureCmd.hexMode
+      if (typeof pureCmd.appendNewline === 'boolean') newCmd.appendNewline = pureCmd.appendNewline
+      if (typeof pureCmd.appendCrc === 'boolean') newCmd.appendCrc = pureCmd.appendCrc
 
       commands.push(newCmd)
       this.saveAll(commands)
@@ -43,7 +46,7 @@ export default class PreSetCommandStorage extends BaseStorage {
       const index = commands.findIndex((c) => c.id === Number(pureCmd.id))
 
       if (index !== -1) {
-        commands[index] = {
+        const updatedCmd: Record<string, any> = {
           id: Number(pureCmd.id),
           name: pureCmd.name || '',
           command: pureCmd.command || '',
@@ -51,6 +54,10 @@ export default class PreSetCommandStorage extends BaseStorage {
           seqNum: Number(pureCmd.seqNum) || 1,
           groupId: Number(pureCmd.groupId) || 0
         }
+        if (typeof pureCmd.hexMode === 'boolean') updatedCmd.hexMode = pureCmd.hexMode
+        if (typeof pureCmd.appendNewline === 'boolean') updatedCmd.appendNewline = pureCmd.appendNewline
+        if (typeof pureCmd.appendCrc === 'boolean') updatedCmd.appendCrc = pureCmd.appendCrc
+        commands[index] = updatedCmd
         this.saveAll(commands)
         logger.info(`update preset command: ${JSON.stringify(commands[index])}`)
         return commands[index]
@@ -179,7 +186,10 @@ export default class PreSetCommandStorage extends BaseStorage {
           command: cmd.command,
           delay: cmd.delay,
           seqNum: cmd.seqNum || 1,
-          groupId: targetGroup.groupId
+          groupId: targetGroup.groupId,
+          ...(typeof cmd.hexMode === 'boolean' ? { hexMode: cmd.hexMode } : {}),
+          ...(typeof cmd.appendNewline === 'boolean' ? { appendNewline: cmd.appendNewline } : {}),
+          ...(typeof cmd.appendCrc === 'boolean' ? { appendCrc: cmd.appendCrc } : {})
         })
 
         importedCount++

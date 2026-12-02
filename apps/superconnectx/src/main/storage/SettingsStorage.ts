@@ -30,6 +30,8 @@ interface Settings extends Record<string, any> {
   mcpPort?: number
   mcpAccessMode?: 'read-only' | 'read-write' | 'full'
   mcpAllowExport?: boolean
+  mcpRefreshTokenOnRestart?: boolean
+  mcpPersistedToken?: string
   // 基本设置
   minimizeToTray?: boolean
   confirmCloseWithActiveConnections?: boolean
@@ -86,6 +88,8 @@ const defaultSettings: Settings = {
   mcpPort: 32180,
   mcpAccessMode: 'read-only',
   mcpAllowExport: false,
+  mcpRefreshTokenOnRestart: true,
+  mcpPersistedToken: '',
   // 基本设置
   minimizeToTray: false,
   confirmCloseWithActiveConnections: true,

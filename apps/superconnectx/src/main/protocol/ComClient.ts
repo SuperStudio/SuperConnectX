@@ -3,13 +3,10 @@ import BaseClient, { ILogger } from './BaseClient'
 import ConnectionInfo from './ConnectionInfo'
 import { BufferLineSplitter } from './BufferLineSplitter'
 import * as iconv from 'iconv-lite'
-import {
-  looksLikeCredential,
-  looksLikeCredentialPrefix,
-  looksLikePasswordPrompt,
-  SENSITIVE_MASK,
-  SENSITIVE_WINDOW_MS
-} from '../utils/SensitiveInput'
+import { SensitiveInputTracker } from '../utils/SensitiveInput'
+import { TerminalLogNormalizer } from '../../shared/terminal/TerminalLogNormalizer'
+
+const TERMINAL_LOG_IDLE_FLUSH_MS = 150
 
 const DEFAULT_BAUD_RATE = 9600
 const DEFAULT_DATA_BITS = 8
@@ -21,7 +18,6 @@ const FLUSH_TIMEOUT_MS = 100 // 空闲超时：buffer 中有数据但超过此�
 const DEFAULT_PACKET_TIMEOUT_MS = 50 // 默认分包超时：无换行数据停留超过该时长即强制输出
 const MAX_PACKET_TIMEOUT_MS = 60000 // 分包超时上限，防止误填超大值导致长时间无输出
 const MAX_BUFFER_BYTES = 1024 * 1024 // 无换行输出也必须有上限，避免接收缓冲区无限增长
-const RECEIVE_TAIL_MAX = 128 // 跨块密码提示检测的接收尾部上限（字节）
 const CLOSE_TIMEOUT_MS = 5000
 
 interface SerialConnection {
@@ -36,6 +32,9 @@ interface SerialConnection {
   packetTimeout: number
   writeTimeout: number
   encoding: string
+  flowControl: 'none' | 'hardware' | 'software'
+  dtr: boolean
+  rts: boolean
   onData: any
   onClose: any
   onLog: any
@@ -49,15 +48,76 @@ interface SerialConnection {
 
 export default class ComClient extends BaseClient {
   serialConnections = new Map<string, SerialConnection>()
-  /** 密码输入敏感窗口：远端打印密码提示后，窗口内的输入日志只记掩码 */
-  private sensitiveWindowUntil = new Map<string, number>()
-  /** 终端逐字输入的行缓冲：累积本行内容以匹配凭据特征（单字符无法匹配） */
-  private inputLineBuffer = new Map<string, string>()
-  /** 接收尾部：跨块拼接检测密码提示（避免 `Pass`+`word: ` 漏检） */
-  private receiveTail = new Map<string, string>()
+  private readonly sensitiveTracker = new SensitiveInputTracker()
+  private readonly terminalLogStates = new Map<string, { normalizer: TerminalLogNormalizer; timer: NodeJS.Timeout | null }>()
 
   constructor(logger?: ILogger) {
     super(logger)
+  }
+
+  private getTerminalLogState(sessionId: string): { normalizer: TerminalLogNormalizer; timer: NodeJS.Timeout | null } {
+    let state = this.terminalLogStates.get(sessionId)
+    if (!state) {
+      state = { normalizer: new TerminalLogNormalizer(), timer: null }
+      this.terminalLogStates.set(sessionId, state)
+    }
+    return state
+  }
+
+  private emitTerminalLogChunk(connection: SerialConnection, text: string, timestamp: string): void {
+    const state = this.getTerminalLogState(connection.sessionId)
+    if (state.timer) {
+      clearTimeout(state.timer)
+      state.timer = null
+    }
+    const lines = state.normalizer.push(text)
+    for (const line of lines) {
+      connection.onLog?.(line, timestamp)
+    }
+    if (state.normalizer.hasPending()) {
+      state.timer = setTimeout(() => {
+        state.timer = null
+        const pending = state.normalizer.flush()
+        if (pending !== null) {
+          connection.onLog?.(pending, BufferLineSplitter.timestamp())
+        }
+      }, TERMINAL_LOG_IDLE_FLUSH_MS)
+    }
+  }
+
+  private flushTerminalLog(sessionId: string, onLog?: any, clearState = false): void {
+    const state = this.terminalLogStates.get(sessionId)
+    if (!state) return
+    if (state.timer) {
+      clearTimeout(state.timer)
+      state.timer = null
+    }
+    const pending = state.normalizer.flush()
+    if (pending !== null) {
+      onLog?.(pending, BufferLineSplitter.timestamp())
+    }
+    if (clearState) {
+      this.terminalLogStates.delete(sessionId)
+    }
+  }
+
+  /**
+   * 通过 SerialPort.set() 显式置位 DTR/RTS 控制线。
+   * serialport v13 构造函数选项不包含 dtr/rts，必须在端口打开后调用 set() 才会下发控制线状态
+   * （Windows USB CDC 设备依赖 SET_CONTROL_LINE_STATE 激活通信端点）。
+   */
+  private applyControlSignals(port: SerialPort, dtr: boolean, rts: boolean): Promise<void> {
+    if (typeof (port as any).set !== 'function') {
+      return Promise.resolve()
+    }
+    return new Promise((resolve) => {
+      port.set({ dtr, rts }, (err?: Error | null) => {
+        if (err) {
+          this.logger.warn(`serial port set control signals failed (dtr=${dtr}, rts=${rts}): ${err.message}`)
+        }
+        resolve()
+      })
+    })
   }
 
   /**
@@ -85,42 +145,13 @@ export default class ComClient extends BaseClient {
     const flushed = splitter.decodeCompletePrefix(buffer)
     connection.buffer = flushed.remainder
     if (flushed.text) {
-      this.detectPasswordPrompt(flushed.text, connection)
+      this.sensitiveTracker.onReceive(connection.sessionId, flushed.text)
       const timestamp = BufferLineSplitter.timestamp()
       onData?.({ data: flushed.text, timestamp })
       onLog?.(splitter.toLogLine(flushed.text), timestamp)
     }
     this.logger.info(`serial ${reason} flush: ${flushed.text.length} chars`)
     return flushed.remainder
-  }
-
-  /** 检测远端密码提示并开窗（所有输出路径共用）。拼接有界 receive tail，跨块提示也能命中 */
-  private detectPasswordPrompt(text: string, connection: SerialConnection): void {
-    if (!text) return
-    const tail = this.receiveTail.get(connection.sessionId) ?? ''
-    const combined = tail + text
-    if (looksLikePasswordPrompt(combined)) {
-      this.sensitiveWindowUntil.set(connection.sessionId, Date.now() + SENSITIVE_WINDOW_MS)
-    }
-    this.receiveTail.set(connection.sessionId, combined.slice(-RECEIVE_TAIL_MAX))
-  }
-
-  /**
-   * 日志用的输入脱敏：命中凭据特征或处于密码输入窗口内时返回掩码。
-   * 终端逐字发送时把本行已输入内容累积，避免密码被拆成单字符绕过特征匹配。
-   */
-  private maskForLog(connId: string, command: string, raw = false): string {
-    const until = this.sensitiveWindowUntil.get(connId)
-    if (until !== undefined) {
-      if (Date.now() <= until) return SENSITIVE_MASK
-      this.sensitiveWindowUntil.delete(connId)
-    }
-
-    const cumulative = (this.inputLineBuffer.get(connId) ?? '') + command
-    const lineEnded = raw ? /[\r\n]/.test(command) : true
-    this.inputLineBuffer.set(connId, lineEnded ? '' : cumulative)
-
-    return looksLikeCredential(cumulative) || looksLikeCredentialPrefix(cumulative) ? SENSITIVE_MASK : command
   }
 
   // 处理缓冲区数据，按行分割并添加时间戳
@@ -152,11 +183,14 @@ export default class ComClient extends BaseClient {
       }
 
       if (count > 0) {
-        // 远端打印密码提示 -> 打开敏感窗口，窗口内输入日志只记掩码
-        this.detectPasswordPrompt(data, connection)
+        this.sensitiveTracker.onReceive(connection.sessionId, data)
         const timestamp = BufferLineSplitter.timestamp()
         onData?.({ data, timestamp })
-        onLog?.(log, timestamp)
+        if (connection.terminalMode) {
+          this.emitTerminalLogChunk(connection, data, timestamp)
+        } else {
+          onLog?.(log, timestamp)
+        }
       }
 
       const now = Date.now()
@@ -210,7 +244,7 @@ export default class ComClient extends BaseClient {
     connection.lastDataTime = Date.now()
     connection.pendingSince = 0
 
-    this.detectPasswordPrompt(remainingStr, connection)
+    this.sensitiveTracker.onReceive(connection.sessionId, remainingStr)
     this.logger.info(`serial idle flush: ${buffer.length} bytes after ${elapsed}ms idle`)
     onData?.({ data: remainingStr, timestamp })
     onLog?.(splitter.toLogLine(remainingStr), timestamp)
@@ -275,6 +309,9 @@ export default class ComClient extends BaseClient {
             packetTimeout: packetTimeout,
             writeTimeout: writeTimeout,
             encoding: encoding,
+            flowControl: flowControl,
+            dtr: dtrInitial,
+            rts: rtsInitial,
             onData: onData,
             onClose: onClose,
             onLog: onLog,
@@ -319,15 +356,18 @@ export default class ComClient extends BaseClient {
             if (connection.buffer && connection.buffer.length > 0) {
               const timestamp = BufferLineSplitter.timestamp()
               const remainingStr = connection.splitter.decodeFull(connection.buffer)
-              this.detectPasswordPrompt(remainingStr, connection)
+              this.sensitiveTracker.onReceive(connection.sessionId, remainingStr)
               connection.onData?.({ data: remainingStr, timestamp })
-              connection.onLog?.(connection.splitter.toLogLine(remainingStr), timestamp)
+              if (connection.terminalMode) {
+                this.emitTerminalLogChunk(connection, remainingStr, timestamp)
+              } else {
+                connection.onLog?.(connection.splitter.toLogLine(remainingStr), timestamp)
+              }
               connection.buffer = Buffer.alloc(0)
             }
+            this.flushTerminalLog(sessionId, connection.onLog, true)
             this.serialConnections.delete(sessionId)
-            this.sensitiveWindowUntil.delete(sessionId)
-            this.inputLineBuffer.delete(sessionId)
-            this.receiveTail.delete(sessionId)
+            this.sensitiveTracker.clear(sessionId)
             connection.onClose?.()
           })
 
@@ -335,7 +375,9 @@ export default class ComClient extends BaseClient {
             this.logger.error(`serial port error: ${err.message}`)
           })
 
-          resolve({ success: true, message: 'Connected successfully', connId: sessionId })
+          void this.applyControlSignals(port, dtrInitial, rtsInitial).finally(() => {
+            resolve({ success: true, message: 'Connected successfully', connId: sessionId })
+          })
         })
 
         port.once('error', (err: Error) => {
@@ -381,7 +423,7 @@ export default class ComClient extends BaseClient {
       const isHexPayload = options?.source === 'hex'
       const logCommand = isHexPayload
         ? Array.from({ length: command.length }, (_, i) => command.charCodeAt(i).toString(16).padStart(2, '0')).join(' ').toUpperCase()
-        : this.maskForLog(connId, command, options?.raw === true)
+        : this.sensitiveTracker.maskForLog(connId, command, options?.raw === true)
       // 日志时间戳由主线程按 GUI 开关统一添加/省略，这里不再写死（旧实现带 UTC 时间，易误解）
       const dataStr = `SEND >>>>>>>>>> ${logCommand}`
 
@@ -430,7 +472,7 @@ export default class ComClient extends BaseClient {
         })
       })
     } catch (error) {
-      this.logger.error('serial send failed', { connId, command: this.maskForLog(connId, command, options?.raw === true), error })
+      this.logger.error('serial send failed', { connId, command: this.sensitiveTracker.maskForLog(connId, command, options?.raw === true), error })
       return {
         success: false,
         message: error instanceof Error ? error.message : '发送命令失败'
@@ -458,9 +500,14 @@ export default class ComClient extends BaseClient {
         const timestamp = BufferLineSplitter.timestamp()
         const remainingStr = connection.splitter.decodeFull(connection.buffer)
         connection.onData?.({ data: remainingStr, timestamp })
-        connection.onLog?.(connection.splitter.toLogLine(remainingStr), timestamp)
+        if (connection.terminalMode) {
+          this.emitTerminalLogChunk(connection, remainingStr, timestamp)
+        } else {
+          connection.onLog?.(connection.splitter.toLogLine(remainingStr), timestamp)
+        }
         connection.buffer = Buffer.alloc(0)
       }
+      this.flushTerminalLog(connId, connection.onLog, true)
 
       // 先屏蔽主动关闭期间的上层回调；保留底层 close 监听器，
       // 以便超时后晚到的关闭事件仍能清理连接状态。
@@ -493,9 +540,7 @@ export default class ComClient extends BaseClient {
       }
 
       this.serialConnections.delete(connId)
-      this.sensitiveWindowUntil.delete(connId)
-      this.inputLineBuffer.delete(connId)
-      this.receiveTail.delete(connId)
+      this.sensitiveTracker.clear(connId)
       // close 回调完成后锁和文件描述符才真正释放，此时再通知上层。
       savedOnClose?.()
     } else {
@@ -548,11 +593,38 @@ export default class ComClient extends BaseClient {
     if (config.terminalMode !== undefined) {
       const connection = this.serialConnections.get(connId)
       if (connection) {
-        connection.terminalMode = config.terminalMode === true
+        const nextMode = config.terminalMode === true
+        if (connection.terminalMode && !nextMode) {
+          this.flushTerminalLog(connId, connection.onLog, true)
+        }
+        connection.terminalMode = nextMode
         this.logger.info(`update serial terminalMode: ${connection.terminalMode}, sessionId: ${connId}`)
         return { success: true, message: 'Updated successfully' }
       }
       return { success: false, message: 'Connection does not exist' }
+    }
+
+    // 仅更新 DTR/RTS 控制线时直接通过 port.set() 热生效，不重开端口
+    const hasReopenParam =
+      config.baudRate !== undefined ||
+      config.dataBits !== undefined ||
+      config.stopBits !== undefined ||
+      config.parity !== undefined ||
+      config.encoding !== undefined ||
+      config.readTimeout !== undefined ||
+      config.writeTimeout !== undefined ||
+      config.flowControl !== undefined
+
+    if (!hasReopenParam && (config.dtr !== undefined || config.rts !== undefined)) {
+      const connection = this.serialConnections.get(connId)
+      if (!connection) {
+        return { success: false, message: 'Connection does not exist' }
+      }
+      if (config.dtr !== undefined) connection.dtr = config.dtr
+      if (config.rts !== undefined) connection.rts = config.rts
+      await this.applyControlSignals(connection.port, connection.dtr, connection.rts)
+      this.logger.info(`update serial control signals: dtr=${connection.dtr}, rts=${connection.rts}, sessionId: ${connId}`)
+      return { success: true, message: 'Updated successfully' }
     }
 
     const connection = this.serialConnections.get(connId)
@@ -569,9 +641,9 @@ export default class ComClient extends BaseClient {
     const newStopBits = config.stopBits || DEFAULT_STOP_BITS
     const newParity = config.parity || DEFAULT_PARITY
     const newEncoding = config.encoding || connection.encoding || DEFAULT_ENCODING
-    const newFlowControl = config.flowControl || 'none'
-    const newRts = config.rts !== undefined ? config.rts : true
-    const newDtr = config.dtr !== undefined ? config.dtr : true
+    const newFlowControl = config.flowControl || connection.flowControl || 'none'
+    const newRts = config.rts !== undefined ? config.rts : connection.rts
+    const newDtr = config.dtr !== undefined ? config.dtr : connection.dtr
 
     this.logger.info(`update serial config: ${comName} @ ${newBaudRate}, dataBits: ${newDataBits}, stopBits: ${newStopBits}, parity: ${newParity}, encoding: ${newEncoding}, flowControl: ${newFlowControl}, rts: ${newRts}, dtr: ${newDtr}`)
 
@@ -634,6 +706,9 @@ export default class ComClient extends BaseClient {
                 : connection.packetTimeout,
             writeTimeout: config.writeTimeout ?? connection.writeTimeout,
             encoding: newEncoding,
+            flowControl: newFlowControl,
+            dtr: newDtr,
+            rts: newRts,
             onData: savedOnData,
             onClose: savedOnClose,
             onLog: connection.onLog,
@@ -675,16 +750,16 @@ export default class ComClient extends BaseClient {
               newConnection.flushTimer = null
             }
             this.serialConnections.delete(connId)
-            this.sensitiveWindowUntil.delete(connId)
-            this.inputLineBuffer.delete(connId)
-            this.receiveTail.delete(connId)
+            this.sensitiveTracker.clear(connId)
           })
 
           newPort.on('error', (err: Error) => {
             this.logger.error(`serial port error after update: ${err.message}`)
           })
 
-          resolve({ success: true, message: 'Configuration updated successfully' })
+          void this.applyControlSignals(newPort, newDtr, newRts).finally(() => {
+            resolve({ success: true, message: 'Configuration updated successfully' })
+          })
         })
 
         newPort.once('error', (err: Error) => {
@@ -717,7 +792,11 @@ export default class ComClient extends BaseClient {
       dataBits: 8,
       stopBits: 1,
       parity: 'none',
-      autoOpen: false
+      autoOpen: false,
+      rtscts: oldConnection.flowControl === 'hardware',
+      dsrdtr: oldConnection.flowControl === 'hardware',
+      xon: oldConnection.flowControl === 'software',
+      xoff: oldConnection.flowControl === 'software'
     })
 
     recoveryPort.open((err: Error | null) => {
@@ -735,6 +814,9 @@ export default class ComClient extends BaseClient {
           packetTimeout: oldConnection.packetTimeout,
           writeTimeout: oldConnection.writeTimeout,
           encoding: encoding,
+          flowControl: oldConnection.flowControl,
+          dtr: oldConnection.dtr,
+          rts: oldConnection.rts,
           onData: oldConnection.onData,
           onClose: oldConnection.onClose,
           onLog: oldConnection.onLog,
@@ -744,6 +826,7 @@ export default class ComClient extends BaseClient {
           splitter: new BufferLineSplitter(encoding, oldConnection.receiveHex)
         }
         this.serialConnections.set(connId, newConnection)
+        void this.applyControlSignals(recoveryPort, oldConnection.dtr, oldConnection.rts)
 
         // 收集数据到缓冲区（Buffer 累积，避免多字节字符被分割）
         recoveryPort.on('data', (data: Buffer) => {
@@ -774,9 +857,7 @@ export default class ComClient extends BaseClient {
             newConnection.flushTimer = null
           }
           this.serialConnections.delete(connId)
-          this.sensitiveWindowUntil.delete(connId)
-          this.inputLineBuffer.delete(connId)
-          this.receiveTail.delete(connId)
+          this.sensitiveTracker.clear(connId)
         })
 
         this.logger.info(`serial port recovered: ${comName} @ ${baudRate}`)

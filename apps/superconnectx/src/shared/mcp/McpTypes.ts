@@ -1,4 +1,5 @@
 export type McpPermission = 'read' | 'write' | 'destructive' | 'export'
+export type McpSendEncoding = 'utf8' | 'hex' | 'base64'
 
 export interface McpPermissionPolicy {
   read: boolean
@@ -80,10 +81,20 @@ export interface McpFacade {
   compareLogs?(leftSessionId: string, rightSessionId: string, options?: { maxBytes?: number }): Promise<unknown>
   listTemplates?(): Promise<Array<{ id: string; version: number; name: string; description?: string }>>
   getTemplate?(id: string): Promise<import('./McpTemplateTypes').McpDeviceTemplate | undefined>
-  sendSession?(sessionId: string, command: string): Promise<unknown>
-  sendSessionAndWait?(sessionId: string, command: string, wait: { type: 'literal' | 'regex'; pattern: string; timeoutMs: number }): Promise<unknown>
+  sendSession?(sessionId: string, command: string, options?: { encoding?: McpSendEncoding }): Promise<unknown>
+  sendSessionAndWait?(
+    sessionId: string,
+    command: string,
+    wait: { type: 'literal' | 'regex'; pattern: string; timeoutMs: number },
+    options?: { encoding?: McpSendEncoding }
+  ): Promise<unknown>
   runTemplateCommand?(sessionId: string, templateId: string, commandId: string, ownerId: string): Promise<unknown>
-  startSessionPort?(port: string, baudRate?: number, ownerId?: string): Promise<unknown>
+  startSessionPort?(
+    port: string,
+    baudRate?: number,
+    ownerId?: string,
+    options?: { receiveHex?: boolean }
+  ): Promise<unknown>
   startSavedSession?(connectionId: number, ownerId?: string): Promise<unknown>
   uploadSessionFile?(sessionId: string, localFilePath: string, remoteFileName: string, ownerId: string): Promise<unknown>
   stopSession?(sessionId: string): Promise<unknown>

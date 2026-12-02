@@ -281,15 +281,16 @@ export function createMcpServer(
     'session_start_port',
     {
       title: 'Start serial session',
-      description: 'Start an AI-owned serial session.',
+      description: 'Start a serial session (inherits saved port settings by default).',
       inputSchema: {
         port: z.string().min(1).max(255),
         baudRate: z.number().int().min(1).max(4000000).optional(),
+        receiveHex: z.boolean().optional(),
         ownerId: z.string().min(1)
       }
     },
-    wrapTool('session_start_port', audit, async ({ port, baudRate, ownerId }) =>
-      facade.startSessionPort?.(port, baudRate, ownerId)
+    wrapTool('session_start_port', audit, async ({ port, baudRate, receiveHex, ownerId }) =>
+      facade.startSessionPort?.(port, baudRate, ownerId, receiveHex !== undefined ? { receiveHex } : undefined)
     )
   )
   server.registerTool(
@@ -340,27 +341,29 @@ export function createMcpServer(
     'session_send',
     {
       title: 'Send command',
-      description: 'Send a command with a write lease.',
+      description: 'Send a command or binary payload (utf8/hex/base64) with a write lease.',
       inputSchema: {
         sessionId: z.string().min(1),
         command: z.string().min(1).max(4096),
-        ownerId: z.string().min(1)
+        ownerId: z.string().min(1),
+        encoding: z.enum(['utf8', 'hex', 'base64']).optional()
       }
     },
-    wrapTool('session_send', audit, async ({ sessionId, command, ownerId }) => {
+    wrapTool('session_send', audit, async ({ sessionId, command, ownerId, encoding }) => {
       lease(facade, sessionId, ownerId)
-      return facade.sendSession?.(sessionId, command)
+      return facade.sendSession?.(sessionId, command, encoding ? { encoding } : undefined)
     })
   )
   server.registerTool(
     'session_send_and_wait',
     {
       title: 'Send and wait',
-      description: 'Send a command and wait for bounded literal or regex evidence.',
+      description: 'Send a command or binary payload and wait for bounded literal or regex evidence.',
       inputSchema: {
         sessionId: z.string().min(1),
         command: z.string().min(1).max(4096),
         ownerId: z.string().min(1),
+        encoding: z.enum(['utf8', 'hex', 'base64']).optional(),
         wait: z.object({
           type: z.enum(['literal', 'regex']),
           pattern: z.string().min(1).max(512),
@@ -368,9 +371,9 @@ export function createMcpServer(
         })
       }
     },
-    wrapTool('session_send_and_wait', audit, async ({ sessionId, command, ownerId, wait }) => {
+    wrapTool('session_send_and_wait', audit, async ({ sessionId, command, ownerId, encoding, wait }) => {
       lease(facade, sessionId, ownerId)
-      return facade.sendSessionAndWait?.(sessionId, command, wait)
+      return facade.sendSessionAndWait?.(sessionId, command, wait, encoding ? { encoding } : undefined)
     })
   )
   server.registerTool(

@@ -496,6 +496,16 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     control: 'action'
   },
   {
+    id: 'mcp.refreshTokenOnRestart',
+    category: 'mcp',
+    group: 'mcp.access',
+    labelKey: 'mcpSettings.refreshTokenOnRestart',
+    descKey: 'mcpSettings.refreshTokenOnRestartDesc',
+    keywords: ['重启刷新', '固定令牌', '持久化', 'token', 'restart', 'refresh', 'persist'],
+    control: 'switch',
+    settingKey: 'mcpRefreshTokenOnRestart'
+  },
+  {
     id: 'mcp.refresh',
     category: 'mcp',
     group: 'mcp.access',

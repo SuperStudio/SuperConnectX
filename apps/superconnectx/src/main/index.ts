@@ -1,8 +1,10 @@
 import { BrowserWindow, app, ipcMain } from 'electron'
+import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { CallbackAuditSink } from '@superx/mcp/audit'
 import ProtocolLogger from './utils/ProtocolLogger'
+import SafeStorageString from './utils/SafeStorageString'
 import IpcStorage from './ipc/IpcStorage'
 import IpcConnector from './ipc/IpcConnector'
 import IpcWindow from './ipc/IpcWindow'
@@ -55,10 +57,37 @@ const getMcpPolicy = (): McpPermissionPolicy => {
     export: Boolean(settings.mcpAllowExport) && mode === 'full'
   }
 }
+const persistMcpToken = (token: string): void => {
+  if (!token) return
+  const encrypted = SafeStorageString.getInstance().encrypt(token)
+  settingsStorage.saveSettings({ mcpPersistedToken: encrypted })
+}
+const clearPersistedMcpToken = (): void => {
+  settingsStorage.saveSettings({ mcpPersistedToken: '' })
+}
+const resolveMcpToken = (): string => {
+  if (process.env.SCX_MCP_TOKEN) return process.env.SCX_MCP_TOKEN
+  const settings = settingsStorage.getSettings()
+  const refreshOnRestart = settings.mcpRefreshTokenOnRestart !== false
+  if (!refreshOnRestart) {
+    const stored = typeof settings.mcpPersistedToken === 'string' ? settings.mcpPersistedToken : ''
+    if (stored) {
+      const safe = SafeStorageString.getInstance()
+      const decrypted = safe.decrypt(stored)
+      if (decrypted && !safe.isEncrypted(decrypted)) {
+        return decrypted
+      }
+    }
+    const generated = randomBytes(32).toString('hex')
+    persistMcpToken(generated)
+    return generated
+  }
+  return randomBytes(32).toString('hex')
+}
 const startMcpRuntime = async (): Promise<boolean> => {
   const settings = settingsStorage.getSettings()
   if (!settings.mcpEnabled) return false
-  if (!mcpHttpServer) mcpHttpServer = new McpHttpServer(mcpFacade, process.env.SCX_MCP_TOKEN, getMcpPolicy(), mcpAudit, mcpComponents)
+  if (!mcpHttpServer) mcpHttpServer = new McpHttpServer(mcpFacade, resolveMcpToken(), getMcpPolicy(), mcpAudit, mcpComponents)
   if (mcpHttpServer.status.enabled) return true
   await mcpHttpServer.start(Number(settings.mcpPort ?? 32180))
   logger.info(`[MCP] enabled at ${mcpHttpServer.endpoint}`)
@@ -71,14 +100,24 @@ const stopMcpRuntime = async (): Promise<boolean> => {
 }
 ipcMain.handle('mcp:get-status', () => mcpHttpServer?.status ?? { enabled: false, port: null, endpoint: null })
 ipcMain.handle('mcp:get-client-config', () => mcpHttpServer?.getClientConfig() ?? { endpoint: null, token: null })
-ipcMain.handle('mcp:rotate-token', () => mcpHttpServer?.rotateToken() ?? null)
+ipcMain.handle('mcp:rotate-token', () => {
+  if (!mcpHttpServer) return null
+  const token = mcpHttpServer.rotateToken()
+  mcpFacade.clearAllLeases()
+  const settings = settingsStorage.getSettings()
+  if (settings.mcpRefreshTokenOnRestart === false) {
+    persistMcpToken(token)
+  }
+  return token
+})
 ipcMain.handle('mcp:get-settings', () => {
   const settings = settingsStorage.getSettings()
   return {
     enabled: Boolean(settings.mcpEnabled),
     port: Number(settings.mcpPort ?? 32180),
     accessMode: settings.mcpAccessMode ?? 'read-only',
-    allowExport: Boolean(settings.mcpAllowExport)
+    allowExport: Boolean(settings.mcpAllowExport),
+    refreshTokenOnRestart: settings.mcpRefreshTokenOnRestart !== false
   }
 })
 ipcMain.handle('mcp:save-settings', async (_, input) => {
@@ -87,12 +126,19 @@ ipcMain.handle('mcp:save-settings', async (_, input) => {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('端口必须在 1024-65535 之间')
   const accessMode = value.accessMode === 'read-write' || value.accessMode === 'full' ? value.accessMode : 'read-only'
   const enabled = value.enabled === true
+  const refreshTokenOnRestart = value.refreshTokenOnRestart !== false
   settingsStorage.saveSettings({
     mcpEnabled: enabled,
     mcpPort: port,
     mcpAccessMode: accessMode,
-    mcpAllowExport: value.allowExport === true
+    mcpAllowExport: value.allowExport === true,
+    mcpRefreshTokenOnRestart: refreshTokenOnRestart
   })
+  if (refreshTokenOnRestart) {
+    clearPersistedMcpToken()
+  } else if (mcpHttpServer) {
+    persistMcpToken(mcpHttpServer.getClientConfig().token)
+  }
   const wasRunning = Boolean(mcpHttpServer?.status.enabled)
   const oldPort = mcpHttpServer?.status.port
   if (mcpHttpServer) mcpHttpServer.setPermissionPolicy(getMcpPolicy())
@@ -175,10 +221,10 @@ const mcpPortArgument = process.argv.find((argument) => argument.startsWith('--m
 const mcpPortValue = mcpPortArgument ?? process.env.SCX_MCP_PORT
 if (mcpPortValue) {
   const mcpPort = Number.parseInt(mcpPortValue, 10)
-  mcpHttpServer = new McpHttpServer(mcpFacade, process.env.SCX_MCP_TOKEN, getMcpPolicy(), mcpAudit, mcpComponents)
   app.whenReady().then(async () => {
     try {
-      const info = await mcpHttpServer!.start(mcpPort)
+      mcpHttpServer = new McpHttpServer(mcpFacade, resolveMcpToken(), getMcpPolicy(), mcpAudit, mcpComponents)
+      const info = await mcpHttpServer.start(mcpPort)
       logger.info(`[MCP] enabled at ${info.endpoint}`)
     } catch (error) {
       logger.error(`[MCP] failed to start: ${error instanceof Error ? error.message : error}`)

@@ -211,6 +211,7 @@ const props = withDefaults(defineProps<{
     password?: string
     sessionId: string | number
     remark?: string
+    externalSession?: boolean
   }
   autoConnect?: boolean
   showBottomPanel?: boolean
@@ -260,10 +261,11 @@ const crcMethod = ref<string>('CRC-16/MODBUS')
 
 let removeMountedCloseListener: (() => void) | null = null
 let removeDataListener: (() => void) | null = null
+let removeMcpTxListener: (() => void) | null = null
 let connectGeneration = 0
 let isDisposed = false
 let retryTimer: ReturnType<typeof setTimeout> | null = null
-let isLoadingComSettings = false
+let isLoadingComSettings = true
 
 const cancelPendingConnect = () => {
   connectGeneration++
@@ -299,6 +301,7 @@ const { openLogFolder, openLogFile, saveLogFileAs, rotateLogFile, cleanup: termi
 
 // 监听波特率变化
 watch(baudRate, (newVal) => {
+  if (isLoadingComSettings) return
   if (newVal === '__add__' as any) {
     showAddBaudRateDialog.value = true
     nextTick(() => {
@@ -314,17 +317,28 @@ watch(baudRate, (newVal) => {
   }
 })
 
-// 监听串口设置变化，自动保存
-watch([dataBits, stopBits, parity, encoding, readTimeout, writeTimeout, flowControl, dtr, rts], () => {
+// 监听串口硬件参数变化，自动保存并在已连接时重新应用配置
+watch([dataBits, stopBits, parity, encoding, readTimeout, writeTimeout, flowControl], () => {
+  if (isLoadingComSettings) return
   saveComSettings()
   if (isConnected.value) {
     applyComConfig()
   }
 })
 
+// DTR/RTS 变化时保存并热更新控制线，避免重开端口复位设备
+watch([dtr, rts], () => {
+  if (isLoadingComSettings) return
+  saveComSettings()
+  if (isConnected.value) {
+    updateControlSignals()
+  }
+})
+
 // 分包超时只影响无换行数据的显示节奏，与端口硬件参数无关，
 // 单独保存并热更新，避免像其他参数那样重开端口（重开会复位设备）
 watch(packetTimeout, () => {
+  if (isLoadingComSettings) return
   saveComSettings()
   if (isConnected.value) {
     updatePacketTimeout()
@@ -333,6 +347,7 @@ watch(packetTimeout, () => {
 
 // 监听字体大小变化，仅保存设置（不重连串口）
 watch(terminal.fontSize, () => {
+  if (isLoadingComSettings) return
   saveComSettings()
 })
 
@@ -353,12 +368,14 @@ watch(hexDisplayMode, (newVal) => {
 
 // 监听 CRLF 模式变化
 watch(autoNewline, (newVal) => {
+  if (isLoadingComSettings) return
   saveComSettings()
   unifiedTerminalRef.value?.setAutoNewline?.(newVal)
 })
 
 // 监听自定义换行符样式变化
 watch(lineEnding, (newVal) => {
+  if (isLoadingComSettings) return
   saveComSettings()
   unifiedTerminalRef.value?.setLineEnding?.(newVal)
 })
@@ -370,42 +387,49 @@ const onLineEndingChange = (val: 'CRLF' | 'CR' | 'LF') => {
 
 // 监听 HEX 发送模式变化
 watch(hexMode, (newVal) => {
+  if (isLoadingComSettings) return
   saveComSettings()
   unifiedTerminalRef.value?.setHexMode?.(newVal)
 })
 
 // 监听 CRC 启用状态变化
 watch(crcEnabled, (newVal) => {
+  if (isLoadingComSettings) return
   saveComSettings()
   unifiedTerminalRef.value?.setCrcEnabled?.(newVal)
 })
 
 // 监听 CRC 计算方式变化
 watch(crcMethod, (newVal) => {
+  if (isLoadingComSettings) return
   saveComSettings()
   unifiedTerminalRef.value?.setCrcMethod?.(newVal)
 })
 
 // 监听 UnifiedTerminal 的状态变化
 watch(() => unifiedTerminalRef.value?.getAutoNewline?.(), (newVal) => {
+  if (isLoadingComSettings) return
   if (newVal !== undefined && newVal !== autoNewline.value) {
     autoNewline.value = newVal
   }
 }, { immediate: true })
 
 watch(() => unifiedTerminalRef.value?.getHexMode?.(), (newVal) => {
+  if (isLoadingComSettings) return
   if (newVal !== undefined && newVal !== hexMode.value) {
     hexMode.value = newVal
   }
 }, { immediate: true })
 
 watch(() => unifiedTerminalRef.value?.getCrcEnabled?.(), (newVal) => {
+  if (isLoadingComSettings) return
   if (newVal !== undefined && newVal !== crcEnabled.value) {
     crcEnabled.value = newVal
   }
 }, { immediate: true })
 
 watch(() => unifiedTerminalRef.value?.getCrcMethod?.(), (newVal) => {
+  if (isLoadingComSettings) return
   if (newVal !== undefined && newVal !== crcMethod.value) {
     crcMethod.value = newVal
   }
@@ -438,6 +462,26 @@ const applyComConfig = async () => {
     }
   } catch (error) {
     console.error('applyComConfig error:', error)
+    ElMessage.error(t('comTerminal.updateConfigFailed2'))
+  }
+}
+
+// 动态更新 DTR/RTS 控制线（不重开端口）
+const updateControlSignals = async (): Promise<void> => {
+  try {
+    const result = await window.connectApi.updateConnect(
+      {
+        connectionType: 'com',
+        comName: props.connection.comName,
+        sessionId: props.connection.sessionId
+      },
+      { dtr: dtr.value, rts: rts.value }
+    )
+    if (!result.success) {
+      ElMessage.error(result.message || t('comTerminal.updateConfigFailed'))
+    }
+  } catch (error) {
+    console.error('updateControlSignals error:', error)
     ElMessage.error(t('comTerminal.updateConfigFailed2'))
   }
 }
@@ -597,7 +641,7 @@ const loadComSettings = async () => {
       }
       const effectiveTerminalMode = savedTerminalMode && !savedHexDisplay && !savedUtf16
 
-      baudRate.value = settings.baudRate || 9600
+      baudRate.value = (props.connection.externalSession && props.connection.baudRate) ? props.connection.baudRate : (settings.baudRate || 9600)
       dataBits.value = settings.dataBits || 8
       stopBits.value = settings.stopBits || 1
       parity.value = settings.parity || 'none'
@@ -644,6 +688,7 @@ const loadComSettings = async () => {
 
 // 保存串口设置
 const saveComSettings = async () => {
+  if (isLoadingComSettings) return
   try {
     if (!props.connection.comName) return
     const settings = {
@@ -778,9 +823,82 @@ const deleteBaudRate = async (rate: number) => {
   }
 }
 
+const attachRecvDataListener = () => {
+  if (removeDataListener) {
+    removeDataListener()
+    removeDataListener = null
+  }
+  removeDataListener = window.connectApi.onRecvData((data) => {
+    if (String(data.connId) !== String(props.connection.sessionId)) return
+    terminal.totalRxSize += data.data.length
+    unifiedTerminalRef.value?.updateRxBytes(data.data.length)
+    // 终端模式：原始字节流交给 xterm 解析 ANSI，同时传时间戳供日志视图同步使用
+    if (terminalMode.value) {
+      unifiedTerminalRef.value?.writeToTerminal(data.data, data.timestamp)
+      return
+    }
+    const prefix = terminal.showTimestamp.value && data.timestamp ? `[${data.timestamp}] ` : ''
+    const recvLabel = recvDisplayText.value ? `${recvDisplayText.value} ` : ''
+    const displayText = `${prefix}${recvLabel}${data.data}\n`
+    unifiedTerminalRef.value?.appendToTerminal(displayText)
+  })
+}
+
+const ensureCloseListener = () => {
+  if (removeMountedCloseListener) {
+    removeMountedCloseListener()
+    removeMountedCloseListener = null
+  }
+  removeMountedCloseListener = window.connectApi.onConnectClose((sessionId: number | string) => {
+    if (String(sessionId) === String(props.connection.sessionId)) {
+      if (preventAutoReconnect.value) return
+      isConnected.value = false
+      if (removeDataListener) {
+        removeDataListener()
+        removeDataListener = null
+      }
+      unifiedTerminalRef.value?.appendToTerminal(`\n${t('comTerminal.disconnected')}\n`)
+      // 终端模式下 Monaco 隐藏，append 看不到；补一条全局提示（R11）
+      ElMessage.warning(t('comTerminal.disconnected'))
+      emit('onDisconnect', sessionId)
+    }
+  })
+}
+
+/** 接入已由主进程 MCP 打开的串口会话，不重复发起 startConnect */
+const attachExternalSession = () => {
+  if (isDisposed) return
+  preventAutoReconnect.value = false
+  currentSessionId.value = String(props.connection.sessionId)
+  isConnected.value = true
+  isConnecting.value = false
+  ensureCloseListener()
+  attachRecvDataListener()
+  unifiedTerminalRef.value?.appendToTerminal(`\n[MCP] ${t('comTerminal.connectSuccess')}\n`)
+  emit('onConnect', props.connection.sessionId)
+}
+
+watch(
+  () => [props.connection.sessionId, props.connection.externalSession, props.connection.baudRate] as const,
+  ([newSessionId, isExternal, newBaudRate]) => {
+    if (!isExternal || isDisposed) return
+    if (newBaudRate && newBaudRate !== baudRate.value) {
+      isLoadingComSettings = true
+      baudRate.value = newBaudRate
+      void nextTick(() => {
+        isLoadingComSettings = false
+      })
+    }
+    if (!isConnected.value || currentSessionId.value !== String(newSessionId)) {
+      attachExternalSession()
+    }
+  }
+)
+
 const handleConnect = async () => {
   if (isDisposed || isConnecting.value || isConnected.value) return
 
+  preventAutoReconnect.value = false
   const generation = ++connectGeneration
   const connection = {
     connectionType: 'com',
@@ -795,6 +913,9 @@ const handleConnect = async () => {
     readTimeout: readTimeout.value,
     writeTimeout: writeTimeout.value,
     packetTimeout: packetTimeout.value,
+    flowControl: flowControl.value,
+    dtr: dtr.value,
+    rts: rts.value,
     terminalMode: terminalMode.value,
     receiveHex: terminalMode.value ? false : hexDisplayMode.value,
     // 连接建立前就带上时间戳开关状态，避免设备立即回传的头部数据在开关关闭时仍被写入时间戳
@@ -803,25 +924,9 @@ const handleConnect = async () => {
   isConnecting.value = true
   unifiedTerminalRef.value?.appendToTerminal(`\n${t('comTerminal.connecting', { port: props.connection.comName })}\n`)
 
-  // 先注册接收监听器，再等待建连——避免等待期间设备数据（banner / 密码提示）丢失
-  if (removeDataListener) {
-    removeDataListener()
-    removeDataListener = null
-  }
-  removeDataListener = window.connectApi.onRecvData((data) => {
-    if (String(data.connId) !== String(props.connection.sessionId)) return
-    terminal.totalRxSize += data.data.length
-    unifiedTerminalRef.value?.updateRxBytes(data.data.length)
-    // 终端模式：原始字节流交给 xterm 解析 ANSI，不做时间戳/标签加工
-    if (terminalMode.value) {
-      unifiedTerminalRef.value?.writeToTerminal(data.data)
-      return
-    }
-    const prefix = terminal.showTimestamp.value && data.timestamp ? `[${data.timestamp}] ` : ''
-    const recvLabel = recvDisplayText.value ? `${recvDisplayText.value} ` : ''
-    const displayText = `${prefix}${recvLabel}${data.data}\n`
-    unifiedTerminalRef.value?.appendToTerminal(displayText)
-  })
+  // 先注册关闭与接收监听器，再等待建连——避免等待期间设备数据丢失或重连后丢失断开同步
+  ensureCloseListener()
+  attachRecvDataListener()
 
   try {
     const result = await window.connectApi.startConnect(connection)
@@ -1022,22 +1127,22 @@ onMounted(async () => {
     unifiedTerminalRef.value?.setCrcMethod?.(crcMethod.value)
   })
 
-  if (removeMountedCloseListener) removeMountedCloseListener()
-  removeMountedCloseListener = window.connectApi.onConnectClose((sessionId: number | string) => {
-    if (String(sessionId) === String(props.connection.sessionId)) {
-      if (preventAutoReconnect.value) return
-      isConnected.value = false
-      unifiedTerminalRef.value?.appendToTerminal(`\n${t('comTerminal.disconnected')}\n`)
-      // 终端模式下 Monaco 隐藏，append 看不到；补一条全局提示（R11）
-      ElMessage.warning(t('comTerminal.disconnected'))
-      emit('onDisconnect', sessionId)
-    }
-  })
+  ensureCloseListener()
+
+  if (removeMcpTxListener) removeMcpTxListener()
+  removeMcpTxListener = window.connectApi.onMcpTx?.((evt) => {
+    if (String(evt.sessionId) !== String(props.connection.sessionId)) return
+    terminal.totalTxSize += evt.byteLength
+    unifiedTerminalRef.value?.updateTxBytes(evt.byteLength)
+    unifiedTerminalRef.value?.appendToTerminal(`\n[${evt.timestamp}] [MCP] ${sendDisplayText.value} ${evt.displayCommand}\n`)
+  }) ?? null
 
   // 监听设置更新事件（波特率列表变化时刷新）
   window.addEventListener('settings-updated', handleSettingsUpdated)
 
-  if (props.autoConnect) {
+  if (props.connection.externalSession) {
+    attachExternalSession()
+  } else if (props.autoConnect) {
     handleConnect()
   }
 })
@@ -1055,6 +1160,10 @@ onUnmounted(() => {
   if (removeMountedCloseListener) {
     removeMountedCloseListener()
     removeMountedCloseListener = null
+  }
+  if (removeMcpTxListener) {
+    removeMcpTxListener()
+    removeMcpTxListener = null
   }
 
   if (shouldStopConnection) {

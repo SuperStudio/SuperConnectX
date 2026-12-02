@@ -179,6 +179,19 @@
             :placeholder="t('presetCommands.seqNumPlaceholder')"
           />
         </el-form-item>
+        <el-form-item v-if="props.connection?.connectionType === 'com'" :label="t('presetCommands.sendOptions')">
+          <div class="preset-send-options">
+            <el-checkbox v-model="presetForm.hexMode" @change="onPresetHexModeChange">
+              {{ t('presetCommands.sendAsHex') }}
+            </el-checkbox>
+            <el-checkbox v-model="presetForm.appendNewline">
+              {{ t('presetCommands.appendNewline') }}
+            </el-checkbox>
+            <el-checkbox v-model="presetForm.appendCrc" :disabled="!presetForm.hexMode">
+              {{ t('presetCommands.appendCrc') }}
+            </el-checkbox>
+          </div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button class="btn-cancel" style="width: auto !important" @click="isPresetDialogOpen = false">{{ t('common.cancel') }}</el-button>
@@ -224,7 +237,17 @@ import { Plus, Edit, Delete, ArrowDown } from '@element-plus/icons-vue'
 import FormUtils from '../../utils/FormUtils'
 import eventBus from '../../utils/EventBus'
 import { TOOLTIP_SHOW_AFTER } from '../../utils/constants'
-import { stripWhitespace, isValidHex, hexToBinaryString } from '../diagnostics/hex'
+import {
+  stripWhitespace,
+  isValidHex,
+  hexToBinaryString,
+  binaryStringToSpacedHex,
+  lineEndingToChars,
+  lineEndingToHex,
+  resolvePresetEditOptions,
+  resolvePresetSendOptions,
+  type SerialLineEnding
+} from '../diagnostics/hex'
 import { requestCrcBinary } from '../diagnostics/dataCheck'
 
 // 组相关状态
@@ -266,19 +289,34 @@ const presetForm = ref<{
   delay: number
   seqNum: number
   groupId: number | null
+  hexMode: boolean
+  appendNewline: boolean
+  appendCrc: boolean
 }>({
   name: '',
   command: '',
   delay: 0,
   seqNum: 1,
-  groupId: null
+  groupId: null,
+  hexMode: false,
+  appendNewline: true,
+  appendCrc: false
 })
+
+const onPresetHexModeChange = (enabled: boolean | string | number) => {
+  if (enabled) {
+    presetForm.value.appendNewline = false
+  } else {
+    presetForm.value.appendCrc = false
+  }
+}
 
 // 定义属性
 const props = defineProps<{
   isConnected: boolean
   hexMode?: boolean
   autoNewline?: boolean
+  lineEnding?: SerialLineEnding
   crcEnabled?: boolean
   crcMethod?: string
   connection: {
@@ -657,12 +695,16 @@ const openAddPresetDialog = () => {
   const currentCmdCount = presetCommands.value.filter(
     (cmd) => cmd.groupId === selectedGroupId.value
   ).length
+  const defaultHex = props.connection?.connectionType === 'com' && props.hexMode === true
   presetForm.value = {
     name: '',
     command: '',
     delay: 0,
     seqNum: currentCmdCount + 1,
-    groupId: selectedGroupId.value
+    groupId: selectedGroupId.value,
+    hexMode: defaultHex,
+    appendNewline: defaultHex ? false : props.autoNewline !== false,
+    appendCrc: false
   }
   isPresetDialogOpen.value = true
   focusInput()
@@ -672,12 +714,15 @@ const editPresetCommand = (cmd: any) => {
   contextMenuVisible.value = false
   isEditing.value = true
   currentEditingCmd.value = cmd
-  console.log('Edit command seqNum:', cmd.seqNum, 'type:', typeof cmd.seqNum)
+  const resolved = resolvePresetEditOptions(cmd)
   presetForm.value.name = cmd.name
   presetForm.value.command = cmd.command
   presetForm.value.delay = cmd.delay ?? 0
   presetForm.value.seqNum = Number(cmd.seqNum) || 1
   presetForm.value.groupId = cmd.groupId
+  presetForm.value.hexMode = resolved.hexMode
+  presetForm.value.appendNewline = resolved.appendNewline
+  presetForm.value.appendCrc = resolved.appendCrc
   isPresetDialogOpen.value = true
   nextTick(() => {
     focusInput()
@@ -690,15 +735,17 @@ const savePresetCommand = async () => {
   try {
     await presetFormRef.value.validate()
 
-    console.log('Save command - presetForm:', presetForm.value)
-    console.log('Save command - seqNum value:', presetForm.value.seqNum, 'type:', typeof presetForm.value.seqNum)
-
-    const pureFormData = {
+    const pureFormData: Record<string, any> = {
       name: presetForm.value.name.trim(),
       command: presetForm.value.command.trim(),
       delay: Number(presetForm.value.delay) || 0,
       seqNum: Number(presetForm.value.seqNum) || 1,
       groupId: selectedGroupId.value
+    }
+    if (props.connection?.connectionType === 'com') {
+      pureFormData.hexMode = presetForm.value.hexMode
+      pureFormData.appendNewline = presetForm.value.appendNewline
+      pureFormData.appendCrc = presetForm.value.hexMode ? presetForm.value.appendCrc : false
     }
 
     console.log('Save command - pureFormData:', pureFormData)
@@ -778,9 +825,10 @@ const parseHexString = (hex: string): string | null => {
 }
 
 // 计算 CRC 校验字节（异步，通过主进程 DataCheckEngine）
-const computeCrcBytes = async (hexInput: string): Promise<string | null> => {
-  if (!props.crcEnabled || !props.crcMethod || !hexInput) return null
-  const binary = await requestCrcBinary(props.crcMethod, hexInput)
+const computeCrcBytes = async (hexInput: string, crcMethod?: string): Promise<string | null> => {
+  const method = crcMethod || props.crcMethod || 'CRC-16/MODBUS'
+  if (!method || !hexInput) return null
+  const binary = await requestCrcBinary(method, hexInput)
   if (binary === null) console.error('CRC compute error')
   return binary
 }
@@ -792,8 +840,14 @@ const sendPresetCommand = async (cmd: any) => {
   }
 
   try {
-    // 首个 await 前快照 HEX 模式：CRC 计算期间用户可能切换，避免二进制载荷按文本发出
-    const source: 'hex' | 'text' = props.hexMode ? 'hex' : 'text'
+    // 首个 await 前快照命令发送选项，脱离底部手动输入框的 CRLF/CRC 意外牵连
+    const sendOptions = resolvePresetSendOptions(cmd, {
+      hexMode: props.hexMode,
+      autoNewline: props.autoNewline,
+      crcEnabled: props.crcEnabled
+    })
+    const source: 'hex' | 'text' = sendOptions.hexMode ? 'hex' : 'text'
+    const lineEnding: SerialLineEnding = props.lineEnding || 'CRLF'
     let sendData: string = cmd.command.trim()
     const displayContent: string = cmd.command
 
@@ -806,39 +860,25 @@ const sendPresetCommand = async (cmd: any) => {
       }
       sendData = parsed
 
-      // 先附加回车换行（CRLF属于原始数据的一部分）
-      if (props.autoNewline) {
-        sendData = sendData + '\r\n'
+      if (sendOptions.appendNewline) {
+        sendData = sendData + lineEndingToChars(lineEnding)
       }
 
-      // 附加CRC（如果启用，CRC计算的数据已包含CRLF）
-      if (props.crcEnabled && props.crcMethod) {
-        // 需要计算CRC的输入数据：原始HEX命令 + CRLF（如果启用）
-        const cleaned = cmd.command.trim().replace(/[\s\n\r]+/g, '')
-        let crcInputHex = cleaned
-        if (props.autoNewline) {
-          crcInputHex += '0D0A' // CRLF 的 HEX
-        }
-        const crcBytes = await computeCrcBytes(crcInputHex)
+      if (sendOptions.appendCrc) {
+        const cleaned = stripWhitespace(cmd.command.trim())
+        const crcInputHex = sendOptions.appendNewline ? cleaned + lineEndingToHex(lineEnding) : cleaned
+        const crcBytes = await computeCrcBytes(crcInputHex, props.crcMethod)
         if (crcBytes) {
           sendData = sendData + crcBytes
         }
       }
-    } else {
-      // 追加CRLF
-      if (props.autoNewline) {
-        sendData = sendData + '\r\n'
-      }
+    } else if (sendOptions.appendNewline) {
+      sendData = sendData + lineEndingToChars(lineEnding)
     }
 
     emit('commandSent', cmd.name.trim())
-    // HEX 模式下将实际发送的二进制数据转成 HEX 显示（包含 CRLF 和 CRC 字节）
     if (source === 'hex') {
-      const hexBytes: string[] = []
-      for (let i = 0; i < sendData.length; i++) {
-        hexBytes.push(sendData.charCodeAt(i).toString(16).padStart(2, '0').toUpperCase())
-      }
-      emit('commandSentContent', hexBytes.join(' '), sendData.length)
+      emit('commandSentContent', binaryStringToSpacedHex(sendData), sendData.length)
     } else {
       emit('commandSentContent', displayContent)
     }
@@ -1381,5 +1421,12 @@ const handlePresetCommandsChanged = (connectionType: string) => {
   font-size: 12px;
   color: var(--text-muted);
   line-height: 1.4;
+}
+
+.preset-send-options {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
 }
 </style>

@@ -91,6 +91,18 @@ contextBridge.exposeInMainWorld('connectApi', {
     ipcRenderer.on('on-connect-close', listener)
     return () => ipcRenderer.removeListener('on-connect-close', listener)
   },
+  onMcpSessionStarted: (callback: (data: { sessionId: string; connectionType: string; comName?: string; baudRate?: number; name?: string; owner: 'ai' | 'user' }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: { sessionId: string; connectionType: string; comName?: string; baudRate?: number; name?: string; owner: 'ai' | 'user' }) =>
+      callback(data)
+    ipcRenderer.on('on-mcp-session-started', listener)
+    return () => ipcRenderer.removeListener('on-mcp-session-started', listener)
+  },
+  onMcpTx: (callback: (data: { sessionId: string; displayCommand: string; byteLength: number; timestamp: string; isHex: boolean }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: { sessionId: string; displayCommand: string; byteLength: number; timestamp: string; isHex: boolean }) =>
+      callback(data)
+    ipcRenderer.on('on-mcp-tx', listener)
+    return () => ipcRenderer.removeListener('on-mcp-tx', listener)
+  },
   onLogSplit: (callback: (data: { connId: string; oldFileName: string; newFileName: string }) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, data: { connId: string; oldFileName: string; newFileName: string }) =>
       callback(data)
