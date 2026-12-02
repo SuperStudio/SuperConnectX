@@ -281,15 +281,16 @@ export function createMcpServer(
     'session_start_port',
     {
       title: 'Start serial session',
-      description: 'Start an AI-owned serial session.',
+      description: 'Start a serial session (inherits saved port settings by default).',
       inputSchema: {
         port: z.string().min(1).max(255),
         baudRate: z.number().int().min(1).max(4000000).optional(),
+        receiveHex: z.boolean().optional(),
         ownerId: z.string().min(1)
       }
     },
-    wrapTool('session_start_port', audit, async ({ port, baudRate, ownerId }) =>
-      facade.startSessionPort?.(port, baudRate, ownerId)
+    wrapTool('session_start_port', audit, async ({ port, baudRate, receiveHex, ownerId }) =>
+      facade.startSessionPort?.(port, baudRate, ownerId, receiveHex !== undefined ? { receiveHex } : undefined)
     )
   )
   server.registerTool(

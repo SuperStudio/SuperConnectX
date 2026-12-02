@@ -203,11 +203,12 @@ describe('useTabManager', () => {
       expect(tab.comName).toBe('COM7')
       expect(tab.sessionId).toBe('mcp-abc')
       expect(tab.externalSession).toBe(true)
+      expect(tab.createdByMcp).toBe(true)
       expect(manager.activeTabId.value).toBe(currentActive)
       expect(manager.connectionTabs.value).toHaveLength(2)
     })
 
-    it('reuses existing COM tab case-insensitively and updates sessionId', () => {
+    it('reuses existing COM tab case-insensitively without marking user tab as createdByMcp', () => {
       const manager = useTabManager(refs.com, refs.telnet)
       manager.connectToSerialPort({ path: 'COM7' } as any)
       const tab = manager.ensureMcpSerialTab({ sessionId: 'mcp-xyz', comName: 'com7', baudRate: 921600 })
@@ -215,6 +216,7 @@ describe('useTabManager', () => {
       expect(tab.sessionId).toBe('mcp-xyz')
       expect(tab.baudRate).toBe(921600)
       expect(tab.externalSession).toBe(true)
+      expect(tab.createdByMcp).toBeUndefined()
     })
   })
 

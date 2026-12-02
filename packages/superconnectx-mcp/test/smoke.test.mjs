@@ -57,6 +57,8 @@ test('write tools emit audit events with command summary only', async () => {
   assert.equal(event.ownerId, 'ai-1')
   assert.equal(mapErrorToMcp(new Error('Write lease required: s1')).code, 'SESSION_WRITE_LOCKED')
   assert.equal(mapErrorToMcp(new Error('Cannot stop user-owned session: s1')).code, 'PERMISSION_DENIED')
+  assert.equal(mapErrorToMcp(new Error('Invalid hex payload: odd length')).code, 'INVALID_INPUT')
+  assert.equal(mapErrorToMcp(new Error('Invalid base64 payload')).code, 'INVALID_INPUT')
 
   const audit = new MemoryAuditSink()
   audit.write(event)

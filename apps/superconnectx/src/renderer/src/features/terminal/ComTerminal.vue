@@ -844,6 +844,27 @@ const attachRecvDataListener = () => {
   })
 }
 
+const ensureCloseListener = () => {
+  if (removeMountedCloseListener) {
+    removeMountedCloseListener()
+    removeMountedCloseListener = null
+  }
+  removeMountedCloseListener = window.connectApi.onConnectClose((sessionId: number | string) => {
+    if (String(sessionId) === String(props.connection.sessionId)) {
+      if (preventAutoReconnect.value) return
+      isConnected.value = false
+      if (removeDataListener) {
+        removeDataListener()
+        removeDataListener = null
+      }
+      unifiedTerminalRef.value?.appendToTerminal(`\n${t('comTerminal.disconnected')}\n`)
+      // 终端模式下 Monaco 隐藏，append 看不到；补一条全局提示（R11）
+      ElMessage.warning(t('comTerminal.disconnected'))
+      emit('onDisconnect', sessionId)
+    }
+  })
+}
+
 /** 接入已由主进程 MCP 打开的串口会话，不重复发起 startConnect */
 const attachExternalSession = () => {
   if (isDisposed) return
@@ -851,6 +872,7 @@ const attachExternalSession = () => {
   currentSessionId.value = String(props.connection.sessionId)
   isConnected.value = true
   isConnecting.value = false
+  ensureCloseListener()
   attachRecvDataListener()
   unifiedTerminalRef.value?.appendToTerminal(`\n[MCP] ${t('comTerminal.connectSuccess')}\n`)
   emit('onConnect', props.connection.sessionId)
@@ -876,6 +898,7 @@ watch(
 const handleConnect = async () => {
   if (isDisposed || isConnecting.value || isConnected.value) return
 
+  preventAutoReconnect.value = false
   const generation = ++connectGeneration
   const connection = {
     connectionType: 'com',
@@ -901,7 +924,8 @@ const handleConnect = async () => {
   isConnecting.value = true
   unifiedTerminalRef.value?.appendToTerminal(`\n${t('comTerminal.connecting', { port: props.connection.comName })}\n`)
 
-  // 先注册接收监听器，再等待建连——避免等待期间设备数据（banner / 密码提示）丢失
+  // 先注册关闭与接收监听器，再等待建连——避免等待期间设备数据丢失或重连后丢失断开同步
+  ensureCloseListener()
   attachRecvDataListener()
 
   try {
@@ -1103,28 +1127,14 @@ onMounted(async () => {
     unifiedTerminalRef.value?.setCrcMethod?.(crcMethod.value)
   })
 
-  if (removeMountedCloseListener) removeMountedCloseListener()
-  removeMountedCloseListener = window.connectApi.onConnectClose((sessionId: number | string) => {
-    if (String(sessionId) === String(props.connection.sessionId)) {
-      if (preventAutoReconnect.value) return
-      isConnected.value = false
-      if (removeDataListener) {
-        removeDataListener()
-        removeDataListener = null
-      }
-      unifiedTerminalRef.value?.appendToTerminal(`\n${t('comTerminal.disconnected')}\n`)
-      // 终端模式下 Monaco 隐藏，append 看不到；补一条全局提示（R11）
-      ElMessage.warning(t('comTerminal.disconnected'))
-      emit('onDisconnect', sessionId)
-    }
-  })
+  ensureCloseListener()
 
   if (removeMcpTxListener) removeMcpTxListener()
   removeMcpTxListener = window.connectApi.onMcpTx?.((evt) => {
     if (String(evt.sessionId) !== String(props.connection.sessionId)) return
     terminal.totalTxSize += evt.byteLength
     unifiedTerminalRef.value?.updateTxBytes(evt.byteLength)
-    unifiedTerminalRef.value?.appendToTerminal(`\n[${evt.timestamp}] [AI] ${sendDisplayText.value} ${evt.displayCommand}\n`)
+    unifiedTerminalRef.value?.appendToTerminal(`\n[${evt.timestamp}] [MCP] ${sendDisplayText.value} ${evt.displayCommand}\n`)
   }) ?? null
 
   // 监听设置更新事件（波特率列表变化时刷新）

@@ -553,7 +553,7 @@ const sessionRestore = useSessionRestore({
   pinnedTabs,
   splitState,
   isConnected: wasConnectedForSession,
-  shouldPersistTab: (tab) => !tab.externalSession,
+  shouldPersistTab: (tab) => !tab.createdByMcp,
   connectionStateDependency: connectionChangeCounter
 })
 

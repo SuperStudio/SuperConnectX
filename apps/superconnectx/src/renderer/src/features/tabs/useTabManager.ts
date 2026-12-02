@@ -25,6 +25,7 @@ export interface TabItem {
   connectionId?: number
   editorConnectionType?: string
   externalSession?: boolean
+  createdByMcp?: boolean
   [key: string]: any
 }
 
@@ -286,6 +287,7 @@ export function useTabManager(
       password: '',
       sessionId: session.sessionId,
       externalSession: true,
+      createdByMcp: true,
       id: newTabId
     }
     connectionTabs.value.push(newTab)

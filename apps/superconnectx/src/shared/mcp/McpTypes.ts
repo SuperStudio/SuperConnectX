@@ -89,7 +89,12 @@ export interface McpFacade {
     options?: { encoding?: McpSendEncoding }
   ): Promise<unknown>
   runTemplateCommand?(sessionId: string, templateId: string, commandId: string, ownerId: string): Promise<unknown>
-  startSessionPort?(port: string, baudRate?: number, ownerId?: string): Promise<unknown>
+  startSessionPort?(
+    port: string,
+    baudRate?: number,
+    ownerId?: string,
+    options?: { receiveHex?: boolean }
+  ): Promise<unknown>
   startSavedSession?(connectionId: number, ownerId?: string): Promise<unknown>
   uploadSessionFile?(sessionId: string, localFilePath: string, remoteFileName: string, ownerId: string): Promise<unknown>
   stopSession?(sessionId: string): Promise<unknown>

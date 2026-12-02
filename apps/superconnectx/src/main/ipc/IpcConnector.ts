@@ -12,6 +12,7 @@ import logger from './IpcAppLogger'
 import ProtocolLogger from '../utils/ProtocolLogger'
 import SettingsStorage from '../storage/SettingsStorage'
 import ConnectionStorage from '../storage/ConnectionStorage'
+import ComSettingsStorage from '../storage/ComSettingsStorage'
 import WorkerConnector from './connectors/WorkerConnector'
 import DirectConnector from './connectors/DirectConnector'
 import FtpConnector from './connectors/FtpConnector'
@@ -32,6 +33,7 @@ export default class IpcConnector {
 
   private settingsStorage: SettingsStorage
   private connectionStorage: ConnectionStorage
+  private comSettingsStorage: ComSettingsStorage
   private windows!: { mainWindow?: BrowserWindow | null }
   private _logger: ProtocolLogger | null = null
   private logSplitEnabled = true
@@ -44,6 +46,7 @@ export default class IpcConnector {
   constructor() {
     this.settingsStorage = new SettingsStorage()
     this.connectionStorage = new ConnectionStorage()
+    this.comSettingsStorage = new ComSettingsStorage()
 
     this.stateManager = new ConnectionStateManager()
     this.workerConnector = new WorkerConnector()
@@ -448,7 +451,12 @@ export default class IpcConnector {
     return this.ftpConnector.uploadFile(conn, localFilePath, remoteFileName)
   }
 
-  async startMcpSerialSession(port: string, baudRate = 115200, ownerId = 'mcp'): Promise<object> {
+  async startMcpSerialSession(
+    port: string,
+    baudRate?: number,
+    ownerId = 'mcp',
+    options?: { receiveHex?: boolean }
+  ): Promise<object> {
     const available = await IpcSerialPort.getInstance().listSerialPorts(false) as Array<{ path?: string }>
     const trimmedPort = port.trim()
     const isWindowsCom = process.platform === 'win32' || /^com\d+$/i.test(trimmedPort)
@@ -459,10 +467,47 @@ export default class IpcConnector {
     )
     if (!matched?.path) return { success: false, message: `Serial port is not available: ${port}` }
     const resolvedPort = matched.path
-    if (!Number.isInteger(baudRate) || baudRate < 1 || baudRate > 4_000_000) return { success: false, message: 'Invalid baud rate' }
+    const saved = this.comSettingsStorage.getSettings(resolvedPort)
+    const effectiveBaudRate = baudRate ?? saved?.baudRate ?? 115200
+    if (!Number.isInteger(effectiveBaudRate) || effectiveBaudRate < 1 || effectiveBaudRate > 4_000_000) {
+      return { success: false, message: 'Invalid baud rate' }
+    }
+    const effectiveEncoding = saved?.encoding || 'utf8'
+    const effectiveReceiveHex =
+      options?.receiveHex !== undefined ? options.receiveHex : saved?.hexDisplayMode === true
+    const effectiveTerminalMode =
+      !effectiveReceiveHex &&
+      saved?.terminalMode === true &&
+      effectiveEncoding !== 'utf16le' &&
+      effectiveEncoding !== 'utf16be'
+    const effectiveLogTimestamp = saved?.showTimestamp !== undefined ? saved.showTimestamp : true
+    const effectiveRemark = saved?.remark || ''
+
     const sessionId = `mcp-${randomUUID()}`
-    const conn = { sessionId, owner: 'ai', ownerId, name: `MCP ${resolvedPort}`, connectionType: 'com', comName: resolvedPort, baudRate, dataBits: 8, stopBits: 1, parity: 'none', encoding: 'utf8', receiveHex: false, logTimestamp: true }
-    this._logger?.createConnLogFile(sessionId, conn.name, '')
+    const conn = {
+      sessionId,
+      owner: 'ai',
+      ownerId,
+      name: resolvedPort,
+      remark: effectiveRemark,
+      connectionType: 'com',
+      comName: resolvedPort,
+      baudRate: effectiveBaudRate,
+      dataBits: saved?.dataBits ?? 8,
+      stopBits: saved?.stopBits ?? 1,
+      parity: saved?.parity ?? 'none',
+      encoding: effectiveEncoding,
+      readTimeout: saved?.readTimeout ?? 0,
+      writeTimeout: saved?.writeTimeout ?? 0,
+      ...(saved?.packetTimeout !== undefined ? { packetTimeout: saved.packetTimeout } : {}),
+      flowControl: saved?.flowControl ?? 'none',
+      ...(saved?.dtr !== undefined ? { dtr: saved.dtr } : {}),
+      ...(saved?.rts !== undefined ? { rts: saved.rts } : {}),
+      receiveHex: effectiveReceiveHex,
+      terminalMode: effectiveTerminalMode,
+      logTimestamp: effectiveLogTimestamp
+    }
+    this._logger?.createConnLogFile(sessionId, resolvedPort, effectiveRemark)
     this.initConnectionState(conn)
     this.mcpConnections.set(sessionId, conn)
     const result = await this.routeStart(conn)
@@ -479,8 +524,8 @@ export default class IpcConnector {
         sessionId,
         connectionType: 'com',
         comName: resolvedPort,
-        baudRate,
-        name: conn.name,
+        baudRate: effectiveBaudRate,
+        name: resolvedPort,
         owner: 'ai'
       })
     }

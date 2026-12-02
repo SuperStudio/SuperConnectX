@@ -647,7 +647,7 @@ onMounted(() => {
     if (String(evt.sessionId) !== String(props.connection.sessionId)) return
     terminal.totalTxSize += evt.byteLength
     unifiedTerminalRef.value?.updateTxBytes(evt.byteLength)
-    unifiedTerminalRef.value?.appendToTerminal(`\n[${evt.timestamp}] [AI] ${sendDisplayText.value} ${evt.displayCommand}\n`)
+    unifiedTerminalRef.value?.appendToTerminal(`\n[${evt.timestamp}] [MCP] ${sendDisplayText.value} ${evt.displayCommand}\n`)
   }) ?? null
   if (props.autoConnect) {
     connect()

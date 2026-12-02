@@ -103,11 +103,11 @@ describe('SuperConnectXMcpFacade', () => {
     await expect(facade.stopSession('mcp-1')).resolves.toEqual({ success: true })
     expect(stopMcpSession).toHaveBeenCalledWith('mcp-1')
 
-    await expect(facade.startSessionPort('com9', 115200, 'agent-a')).resolves.toEqual({
+    await expect(facade.startSessionPort('com9', 115200, 'agent-a', { receiveHex: true })).resolves.toEqual({
       success: true,
       sessionId: 'mcp-new'
     })
-    expect(startMcpSerialSession).toHaveBeenCalledWith('COM9', 115200, 'agent-a')
+    expect(startMcpSerialSession).toHaveBeenCalledWith('COM9', 115200, 'agent-a', { receiveHex: true })
   })
 
   it('decodes hex and base64 payloads and rejects malformed binary inputs', async () => {

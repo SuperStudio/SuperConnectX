@@ -392,7 +392,12 @@ export default class SuperConnectXMcpFacade implements McpFacade {
     return result
   }
 
-  async startSessionPort(port: string, baudRate?: number, ownerId?: string) {
+  async startSessionPort(
+    port: string,
+    baudRate?: number,
+    ownerId?: string,
+    options?: { receiveHex?: boolean }
+  ) {
     const normalizedPort = normalizeComPortName(port)
     const existing = (await this.listSessions()).find(
       (session) =>
@@ -403,7 +408,7 @@ export default class SuperConnectXMcpFacade implements McpFacade {
     if (existing) {
       throw new Error(`Port already in use by session ${existing.sessionId} (owner=${existing.owner})`)
     }
-    return IpcConnector.getInstance().startMcpSerialSession(normalizedPort, baudRate, ownerId)
+    return IpcConnector.getInstance().startMcpSerialSession(normalizedPort, baudRate, ownerId, options)
   }
 
   async startSavedSession(connectionId: number, ownerId?: string) {
