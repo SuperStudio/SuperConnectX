@@ -1,6 +1,83 @@
 <template>
   <!-- 必须保持单根节点：父组件用 v-show 控制显隐，多根（fragment）会让指令被 Vue 静默丢弃 -->
-  <div ref="containerEl" class="xterm-host" @contextmenu.prevent="openContextMenu">
+  <div class="xterm-host" @contextmenu.prevent="openContextMenu">
+    <div ref="containerEl" class="xterm-mount"></div>
+
+    <!-- 终端内查找浮条（Ctrl+F 触发，基于 @xterm/addon-search） -->
+    <div
+      v-if="search.visible"
+      class="xterm-search-bar"
+      @mousedown.stop
+      @contextmenu.stop
+    >
+      <input
+        ref="searchInputRef"
+        v-model="search.query"
+        class="xterm-search-input"
+        type="text"
+        :placeholder="t('terminal.searchPlaceholder')"
+        :spellcheck="false"
+        @input="onSearchQueryChange"
+        @keydown="onSearchInputKeyDown"
+      />
+      <span class="xterm-search-count" :class="{ empty: search.query && search.resultCount === 0 }">
+        {{ searchCountLabel }}
+      </span>
+      <button
+        type="button"
+        class="xterm-search-btn"
+        :class="{ active: search.caseSensitive }"
+        :title="t('terminal.searchCaseSensitive')"
+        @click="toggleSearchOption('caseSensitive')"
+      >
+        Aa
+      </button>
+      <button
+        type="button"
+        class="xterm-search-btn"
+        :class="{ active: search.wholeWord }"
+        :title="t('terminal.searchWholeWord')"
+        @click="toggleSearchOption('wholeWord')"
+      >
+        Ab
+      </button>
+      <button
+        type="button"
+        class="xterm-search-btn"
+        :class="{ active: search.regex }"
+        :title="t('terminal.searchRegex')"
+        @click="toggleSearchOption('regex')"
+      >
+        .*
+      </button>
+      <button
+        type="button"
+        class="xterm-search-btn"
+        :title="t('terminal.searchPrev')"
+        :disabled="!search.query"
+        @click="findPrevious"
+      >
+        ↑
+      </button>
+      <button
+        type="button"
+        class="xterm-search-btn"
+        :title="t('terminal.searchNext')"
+        :disabled="!search.query"
+        @click="findNext"
+      >
+        ↓
+      </button>
+      <button
+        type="button"
+        class="xterm-search-btn close-btn"
+        :title="t('terminal.searchClose')"
+        @click="closeSearch"
+      >
+        ×
+      </button>
+    </div>
+
     <!-- 右键菜单：teleport 到 body，避免被终端容器的 overflow 裁剪 -->
     <Teleport to="body">
       <div
@@ -18,6 +95,7 @@
           {{ t('terminal.paste') }}
         </div>
         <div class="menu-item" @click="selectAll">{{ t('terminal.selectAll') }}</div>
+        <div class="menu-item" @click="openSearchFromMenu">{{ t('terminal.find') }}</div>
         <div class="menu-item" @click="clearScreen">{{ t('terminal.clear') }}</div>
       </div>
     </Teleport>
@@ -25,10 +103,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
 
@@ -69,11 +148,238 @@ const emit = defineEmits<{
 }>()
 
 const containerEl = ref<HTMLElement | null>(null)
+const searchInputRef = ref<HTMLInputElement | null>(null)
 let terminal: Terminal | null = null
 let fitAddon: FitAddon | null = null
+let searchAddon: SearchAddon | null = null
+let searchResultDisposable: { dispose: () => void } | null = null
+let selectionChangeDisposable: { dispose: () => void } | null = null
+let isUserSearching = false
+let isSearchAddonMutatingSelection = false
+let isMouseDragging = false
+let userHasCustomSelection = false
+let lastSearchSelectionPos: ReturnType<Terminal['getSelectionPosition']> = undefined
 let resizeObserver: ResizeObserver | null = null
 let lastRows = 0
 let lastCols = 0
+
+const SEARCH_HIGHLIGHT_LIMIT = 2000
+const SEARCH_DECORATIONS: NonNullable<ISearchOptions['decorations']> = {
+  matchBackground: '#613214',
+  matchBorder: '#8c4c24',
+  matchOverviewRuler: '#d18616',
+  activeMatchBackground: '#9e6a03',
+  activeMatchBorder: '#f0b72f',
+  activeMatchColorOverviewRuler: '#f0b72f'
+}
+
+const search = reactive({
+  visible: false,
+  query: '',
+  caseSensitive: false,
+  wholeWord: false,
+  regex: false,
+  resultIndex: -1,
+  resultCount: 0
+})
+
+const searchCountLabel = computed(() => {
+  if (!search.query) return ''
+  if (search.resultCount <= 0) return t('terminal.searchNoResults')
+  if (search.resultIndex < 0) return `${search.resultCount}+`
+  return `${search.resultIndex + 1} / ${search.resultCount}`
+})
+
+const buildSearchOptions = (incremental = false): ISearchOptions => ({
+  caseSensitive: search.caseSensitive,
+  wholeWord: search.wholeWord,
+  regex: search.regex,
+  incremental,
+  decorations: SEARCH_DECORATIONS
+})
+
+/**
+ * 为 SearchAddon 提供受保护的 Terminal 代理：
+ * - 保留 onWriteParsed 实时重算全部命中高亮与计数（新日志可实时高亮、0→1 自动命中）；
+ * - 当后台自动刷新触发且用户正在鼠标拖选或持有自定义鼠标选区时，屏蔽 select/clearSelection，
+ *   避免抢占用户选区或打断长按拖动。
+ */
+const createSearchTerminalProxy = (term: Terminal): Terminal =>
+  new Proxy(term, {
+    get(target, prop) {
+      const protectUserSelection =
+        !isUserSearching && (isMouseDragging || userHasCustomSelection)
+
+      if (prop === 'select') {
+        return (column: number, row: number, length: number) => {
+          if (protectUserSelection) return
+          isSearchAddonMutatingSelection = true
+          try {
+            target.select(column, row, length)
+            lastSearchSelectionPos = target.getSelectionPosition()
+          } finally {
+            isSearchAddonMutatingSelection = false
+          }
+        }
+      }
+
+      if (prop === 'clearSelection') {
+        return () => {
+          if (protectUserSelection) return
+          isSearchAddonMutatingSelection = true
+          try {
+            target.clearSelection()
+            lastSearchSelectionPos = undefined
+          } finally {
+            isSearchAddonMutatingSelection = false
+          }
+        }
+      }
+
+      if (prop === 'getSelectionPosition') {
+        return () => (protectUserSelection ? lastSearchSelectionPos : target.getSelectionPosition())
+      }
+
+      const value = Reflect.get(target, prop, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    }
+  })
+
+const ensureSearchAddon = (): SearchAddon | null => {
+  if (searchAddon) return searchAddon
+  if (!terminal) return null
+  const addon = new SearchAddon({ highlightLimit: SEARCH_HIGHLIGHT_LIMIT })
+  addon.activate(createSearchTerminalProxy(terminal))
+  searchResultDisposable = addon.onDidChangeResults(({ resultIndex, resultCount }) => {
+    search.resultIndex = resultIndex
+    search.resultCount = resultCount
+  })
+  searchAddon = addon
+  return addon
+}
+
+const disposeSearchAddon = (): void => {
+  lastSearchSelectionPos = undefined
+  userHasCustomSelection = false
+  searchResultDisposable?.dispose()
+  searchResultDisposable = null
+  if (searchAddon) {
+    try {
+      searchAddon.dispose()
+    } catch {
+      /* ignore */
+    }
+    searchAddon = null
+  }
+}
+
+const runUserSearch = (fn: (addon: SearchAddon) => void): void => {
+  const addon = ensureSearchAddon()
+  if (!addon) return
+  isUserSearching = true
+  userHasCustomSelection = false
+  try {
+    fn(addon)
+  } finally {
+    isUserSearching = false
+  }
+}
+
+const openSearch = (): void => {
+  const selected = terminal?.getSelection()?.trim()
+  if (selected && !selected.includes('\n') && selected.length <= 200) {
+    search.query = selected
+  }
+  search.visible = true
+  ensureSearchAddon()
+  nextTick(() => {
+    searchInputRef.value?.focus()
+    searchInputRef.value?.select()
+    if (search.query) {
+      runUserSearch((addon) => {
+        addon.clearDecorations()
+        addon.findNext(search.query, buildSearchOptions(false))
+      })
+    }
+  })
+}
+
+const closeSearch = (): void => {
+  search.visible = false
+  search.resultIndex = -1
+  search.resultCount = 0
+  disposeSearchAddon()
+  terminal?.focus()
+}
+
+const onSearchQueryChange = (): void => {
+  if (!search.query) {
+    search.resultIndex = -1
+    search.resultCount = 0
+    lastSearchSelectionPos = undefined
+    userHasCustomSelection = false
+    searchAddon?.clearDecorations()
+    return
+  }
+  runUserSearch((addon) => {
+    addon.findNext(search.query, buildSearchOptions(true))
+  })
+}
+
+const findNext = (): void => {
+  if (!search.query) return
+  runUserSearch((addon) => {
+    addon.findNext(search.query, buildSearchOptions(false))
+  })
+}
+
+const findPrevious = (): void => {
+  if (!search.query) return
+  runUserSearch((addon) => {
+    addon.findPrevious(search.query, buildSearchOptions(false))
+  })
+}
+
+const toggleSearchOption = (key: 'caseSensitive' | 'wholeWord' | 'regex'): void => {
+  search[key] = !search[key]
+  if (search.query) {
+    runUserSearch((addon) => {
+      addon.findNext(search.query, buildSearchOptions(false))
+    })
+  }
+  searchInputRef.value?.focus()
+}
+
+const onContainerMouseDown = (e: MouseEvent): void => {
+  if (e.button === 0) {
+    isMouseDragging = true
+  }
+}
+
+const clearMouseDragging = (): void => {
+  isMouseDragging = false
+}
+
+const onSearchInputKeyDown = (e: KeyboardEvent): void => {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    closeSearch()
+    return
+  }
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    if (e.shiftKey) {
+      findPrevious()
+    } else {
+      findNext()
+    }
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault()
+    searchInputRef.value?.select()
+  }
+}
 
 /** 主题：跟随应用 CSS 变量，避免两种模式割裂 */
 const buildTheme = () => {
@@ -145,6 +451,28 @@ onMounted(() => {
   terminal.loadAddon(fitAddon)
   terminal.loadAddon(new WebLinksAddon())
 
+  selectionChangeDisposable = terminal.onSelectionChange(() => {
+    if (isUserSearching || isSearchAddonMutatingSelection) return
+    userHasCustomSelection = terminal?.hasSelection() ?? false
+  })
+
+  // 拦截 Ctrl+F 打开终端查找（保留 Ctrl+D 等标准 Shell 控制键透传远端）
+  terminal.attachCustomKeyEventHandler((ev: KeyboardEvent) => {
+    if (ev.type !== 'keydown') return true
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'f') {
+      ev.preventDefault()
+      ev.stopPropagation()
+      openSearch()
+      return false
+    }
+    if (search.visible && ev.key === 'Escape') {
+      ev.preventDefault()
+      closeSearch()
+      return false
+    }
+    return true
+  })
+
   terminal.open(containerEl.value)
 
   if (props.initMessage) {
@@ -164,19 +492,28 @@ onMounted(() => {
   // 首帧布局完成后再 fit 一次，拿到真实行列并同步给服务端
   requestAnimationFrame(() => refit())
 
-  // 右键菜单的关闭触发器（捕获阶段，保证先于 xterm 自身处理）
+  // 右键菜单与鼠标拖选状态监听（捕获阶段，保证先于 xterm 自身处理）
+  containerEl.value.addEventListener('mousedown', onContainerMouseDown, true)
+  window.addEventListener('mouseup', clearMouseDragging, true)
+  window.addEventListener('blur', clearMouseDragging)
   document.addEventListener('mousedown', onDocumentMouseDown, true)
   document.addEventListener('keydown', onDocumentKeyDown, true)
   window.addEventListener('blur', closeMenu)
 })
 
 onBeforeUnmount(() => {
+  containerEl.value?.removeEventListener('mousedown', onContainerMouseDown, true)
+  window.removeEventListener('mouseup', clearMouseDragging, true)
+  window.removeEventListener('blur', clearMouseDragging)
   document.removeEventListener('mousedown', onDocumentMouseDown, true)
   document.removeEventListener('keydown', onDocumentKeyDown, true)
   window.removeEventListener('blur', closeMenu)
   closeMenu()
   resizeObserver?.disconnect()
   resizeObserver = null
+  selectionChangeDisposable?.dispose()
+  selectionChangeDisposable = null
+  disposeSearchAddon()
   try {
     terminal?.dispose()
   } catch {
@@ -219,8 +556,26 @@ const write = (data: string | Uint8Array): void => {
 
 /** 清空终端屏（含回滚区） */
 const clear = (): void => {
+  search.resultIndex = -1
+  search.resultCount = 0
+  lastSearchSelectionPos = undefined
+  userHasCustomSelection = false
+  searchAddon?.clearDecorations()
   terminal?.clear()
 }
+
+/** 滚动到回滚区顶部 */
+const scrollToTop = (): void => {
+  terminal?.scrollToTop()
+}
+
+/** 滚动到终端底部 */
+const scrollToBottom = (): void => {
+  terminal?.scrollToBottom()
+}
+
+/** 判断当前是否处于全屏 TUI 备用缓冲区（如 vi/top/less） */
+const isAlternateScreen = (): boolean => terminal?.buffer.active.type === 'alternate'
 
 /** 主动贴合容器（父容器由隐藏变为可见后调用） */
 const fit = (): void => {
@@ -299,9 +654,14 @@ const selectAll = () => {
   terminal?.selectAll()
 }
 
+const openSearchFromMenu = () => {
+  closeMenu()
+  openSearch()
+}
+
 const clearScreen = () => {
   closeMenu()
-  terminal?.clear()
+  clear()
 }
 
 /** 点击别处 / 滚动 / 失焦 / Esc 关闭菜单 */
@@ -320,14 +680,109 @@ const getDimensions = (): { rows: number; cols: number } => ({
   cols: terminal?.cols || 80
 })
 
-defineExpose({ write, clear, fit, focus, getDimensions })
+defineExpose({
+  write,
+  clear,
+  fit,
+  focus,
+  scrollToTop,
+  scrollToBottom,
+  isAlternateScreen,
+  openSearch,
+  getDimensions
+})
 </script>
 
 <style scoped>
 .xterm-host {
+  position: relative;
   width: 100%;
   height: 100%;
   overflow: hidden;
+}
+
+.xterm-mount {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.xterm-search-bar {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--menu-border-color, #454545);
+  background-color: var(--menu-bg-color, #252526);
+  box-shadow: var(--menu-box-shadow, 0 4px 12px rgba(0, 0, 0, 0.35));
+}
+
+.xterm-search-input {
+  width: 180px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--menu-border-color, #454545);
+  border-radius: 4px;
+  background-color: var(--bg-editor, #1e1e1e);
+  color: var(--text-primary, #d4d4d4);
+  font-size: 12px;
+  outline: none;
+}
+
+.xterm-search-input:focus {
+  border-color: var(--el-color-primary, #409eff);
+}
+
+.xterm-search-count {
+  min-width: 44px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-secondary, #909399);
+  user-select: none;
+}
+
+.xterm-search-count.empty {
+  color: var(--el-color-danger, #f56c6c);
+}
+
+.xterm-search-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary, #d4d4d4);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.xterm-search-btn:hover:not(:disabled) {
+  background-color: var(--menu-item-hover-bg, rgba(255, 255, 255, 0.1));
+}
+
+.xterm-search-btn.active {
+  border-color: var(--el-color-primary, #409eff);
+  color: var(--el-color-primary, #409eff);
+  background-color: rgba(64, 158, 255, 0.15);
+}
+
+.xterm-search-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.xterm-search-btn.close-btn {
+  font-size: 15px;
 }
 
 /* xterm 默认无内边距，文字会顶到容器四边；与日志视图 .terminal-output 的 15px 对齐，

@@ -3,32 +3,35 @@
 
     <!-- 终端输出区域（+ 日志过滤面板） -->
     <div class="output-area" :style="terminalOutputStyle">
-      <!-- 日志视图：Monaco 只读 + 自研 ANSI 着色（原行为） -->
-      <div v-show="!terminalMode" ref="editorContainer" class="terminal-output" :class="{ 'show-scrollbar': showScrollbar }">
-        <!-- 滚动按钮 -->
+      <div class="output-viewport">
+        <!-- 日志视图：Monaco 只读 + 自研 ANSI 着色（原行为） -->
+        <div v-show="!terminalMode" ref="editorContainer" class="terminal-output" :class="{ 'show-scrollbar': showScrollbar }"></div>
+
+        <!-- 终端模式：xterm 真终端（占据同一输出区） -->
+        <XtermTerminal
+          v-show="terminalMode"
+          ref="xtermRef"
+          class="terminal-xterm"
+          :font-size="fontSize"
+          :font-family="fontFamily"
+          :scrollback="xtermScrollback"
+          :disabled="!isConnected"
+          @data="handleTerminalInput"
+          @resize="handleTerminalResize"
+        />
+
+        <!-- 滚动按钮（日志视图与终端模式共用） -->
         <div class="scroll-wrapper">
           <el-button icon="ArrowUp" size="mini" circle @click="handleScrollToTop" class="scroll-btn up-btn" />
           <el-button icon="ArrowDown" size="mini" circle @click="handleScrollToBottom" class="scroll-btn down-btn" />
         </div>
-        <!-- RX/TX 信息 -->
+        <!-- RX/TX 信息（日志视图与终端模式共用） -->
         <div class="rx-tx-overlay">
           <span class="rx">RX: {{ rxBytes }}</span>
           <span class="tx">TX: {{ txBytes }}</span>
         </div>
       </div>
 
-      <!-- 终端模式：xterm 真终端（占据同一输出区） -->
-      <XtermTerminal
-        v-show="terminalMode"
-        ref="xtermRef"
-        class="terminal-xterm"
-        :font-size="fontSize"
-        :font-family="fontFamily"
-        :scrollback="xtermScrollback"
-        :disabled="!isConnected"
-        @data="handleTerminalInput"
-        @resize="handleTerminalResize"
-      />
       <LogFilterPanel
         v-if="showLogFilter"
         v-model:visible="showLogFilter"
@@ -276,6 +279,7 @@ import {
 } from '../diagnostics/hex'
 import { migrateCrcMethod, loadCrcPlugins, requestCrcHex } from '../diagnostics/dataCheck'
 import { TerminalLogNormalizer, computeXtermScrollback } from '../../../../shared/terminal/TerminalLogNormalizer'
+import { TerminalSyntaxHighlighter } from './terminalSyntaxHighlighter'
 import XtermTerminal from './XtermTerminal.vue'
 
 const maxClearSizeMB = ref(30)
@@ -973,7 +977,20 @@ const regexCache = new Map<string, RegExp | null>()
 // 每个实例的唯一标识，避免多选项卡之间的样式冲突
 const syntaxInstanceId = `syntax-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
+const terminalSyntaxHighlighter = new TerminalSyntaxHighlighter()
+
+/** 将当前选中的语法高亮规则组同步到终端模式流式着色器 */
+const syncTerminalSyntaxRules = (): void => {
+  if (!enableSyntaxHighlight || activeSyntaxGroupId.value === undefined) {
+    terminalSyntaxHighlighter.setRules([])
+    return
+  }
+  const activeGroup = syntaxRuleGroups.find((g) => g.id === activeSyntaxGroupId.value)
+  terminalSyntaxHighlighter.setRules(activeGroup?.subRules ?? [])
+}
+
 const applySyntaxWithClasses = () => {
+  syncTerminalSyntaxRules()
   if (!editor || !editorModel) return
 
   if (!enableSyntaxHighlight || !syntaxRuleGroups || syntaxRuleGroups.length === 0) {
@@ -1110,16 +1127,23 @@ const scrollToStart = () => {
 
 // 点击滚动到底部按钮：滚动到底部，并开启自动滚动（取消屏幕固定）
 const handleScrollToBottom = () => {
-  // 先滚动到底部
-  scrollToEnd()
-  // 开启自动滚动：新数据到达时自动滚动到底部
+  if (terminalMode.value) {
+    xtermRef.value?.scrollToBottom?.()
+    xtermRef.value?.focus?.()
+  } else {
+    scrollToEnd()
+  }
   isInternalChange = true
   isAutoScroll.value = true
 }
 
 // 点击滚动到顶部按钮：滚动到顶部，然后取消自动滚动
 const handleScrollToTop = () => {
-  scrollToStart()
+  if (terminalMode.value) {
+    xtermRef.value?.scrollToTop?.()
+  } else {
+    scrollToStart()
+  }
   isInternalChange = true
   isAutoScroll.value = false
 }
@@ -1128,6 +1152,7 @@ const clearTerminal = () => {
   // 清屏同步清理 xterm 与日志视图两端缓存，避免切回另一视图时残留旧日志
   clearTerminalSyncTimer()
   terminalLogNormalizer.reset()
+  terminalSyntaxHighlighter.reset()
   hasXtermContent = false
   xtermRef.value?.clear?.()
   if (editorModel) {
@@ -1577,6 +1602,14 @@ const handleTerminalInput = (payload: string): void => {
   emit('onTerminalInput', payload)
 }
 
+/** 终端模式展示前套用语法高亮；处于全屏 TUI（Alternate Screen）时仅追踪状态不改写输出 */
+const renderXtermPayload = (raw: string): string => {
+  if (xtermRef.value?.isAlternateScreen?.()) {
+    return terminalSyntaxHighlighter.observeOnly(raw)
+  }
+  return terminalSyntaxHighlighter.transform(raw)
+}
+
 /**
  * 写入远端原始数据：
  * 终端模式下实时交由 xterm 解析 ANSI，同时经 TerminalLogNormalizer 规整同步写入日志视图，
@@ -1585,7 +1618,7 @@ const handleTerminalInput = (payload: string): void => {
 const writeToTerminal = (raw: string, timestamp?: string): void => {
   if (terminalMode.value) {
     hasXtermContent = true
-    xtermRef.value?.write?.(raw)
+    xtermRef.value?.write?.(renderXtermPayload(raw))
     if (timestamp) lastTerminalTimestamp = timestamp
     clearTerminalSyncTimer()
     const lines = terminalLogNormalizer.push(raw)
@@ -1619,7 +1652,8 @@ const setTerminalMode = (val: boolean): void => {
         if (existing) {
           const tail = existing.length > XTERM_REPLAY_MAX_CHARS ? existing.slice(-XTERM_REPLAY_MAX_CHARS) : existing
           hasXtermContent = true
-          xtermRef.value?.write?.(tail.replace(/\r?\n/g, '\r\n'))
+          terminalSyntaxHighlighter.reset()
+          xtermRef.value?.write?.(renderXtermPayload(tail.replace(/\r?\n/g, '\r\n')))
         }
       }
       xtermRef.value?.focus?.()
@@ -1950,6 +1984,20 @@ watch(() => props.showBottomPanel, () => {
   display: flex;
   flex-direction: row;
   min-height: 60px;
+  min-width: 0;
+}
+
+.output-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+
+.terminal-xterm {
+  flex: 1 1 auto;
+  min-height: 0;
   min-width: 0;
 }
 
