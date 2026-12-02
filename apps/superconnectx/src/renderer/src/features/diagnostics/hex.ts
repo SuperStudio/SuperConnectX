@@ -57,3 +57,59 @@ export function uint8ArrayToBinaryString(bytes: Uint8Array): string {
 export function hexToBinaryString(hex: string): string {
   return uint8ArrayToBinaryString(hexToUint8Array(hex))
 }
+
+/** 二进制字符串 → 按字节以空格分隔的大写 HEX 文本 */
+export function binaryStringToSpacedHex(value: string): string {
+  const parts: string[] = []
+  for (let i = 0; i < value.length; i++) {
+    parts.push((value.charCodeAt(i) & 0xff).toString(16).padStart(2, '0').toUpperCase())
+  }
+  return parts.join(' ')
+}
+
+export type SerialLineEnding = 'CRLF' | 'CR' | 'LF'
+
+export function lineEndingToChars(ending: SerialLineEnding = 'CRLF'): string {
+  if (ending === 'CR') return '\r'
+  if (ending === 'LF') return '\n'
+  return '\r\n'
+}
+
+export function lineEndingToHex(ending: SerialLineEnding = 'CRLF'): string {
+  if (ending === 'CR') return '0D'
+  if (ending === 'LF') return '0A'
+  return '0D0A'
+}
+
+export interface PresetSendFlags {
+  hexMode?: boolean
+  appendNewline?: boolean
+  appendCrc?: boolean
+}
+
+export interface ResolvedPresetSendOptions {
+  hexMode: boolean
+  appendNewline: boolean
+  appendCrc: boolean
+}
+
+/**
+ * 解析预置命令最终生效的发送选项：
+ * - 命令显式配置了 hexMode / appendNewline / appendCrc 时优先采用命令自身配置；
+ * - 历史命令未配置时：hexMode 沿用底部输入栏状态；HEX 模式下默认裸发（不附换行和 CRC），
+ *   文本模式下 appendNewline 沿用底部 autoNewline，避免底部开关污染二进制裸帧。
+ */
+export function resolvePresetSendOptions(
+  cmd: PresetSendFlags,
+  fallback: { hexMode?: boolean; autoNewline?: boolean; crcEnabled?: boolean }
+): ResolvedPresetSendOptions {
+  const hexMode = cmd.hexMode !== undefined ? cmd.hexMode === true : fallback.hexMode === true
+  const appendNewline =
+    cmd.appendNewline !== undefined
+      ? cmd.appendNewline === true
+      : hexMode
+        ? false
+        : fallback.autoNewline === true
+  const appendCrc = cmd.appendCrc !== undefined ? cmd.appendCrc === true : false
+  return { hexMode, appendNewline, appendCrc }
+}

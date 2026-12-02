@@ -6,7 +6,11 @@ import {
   uint8ArrayToHex,
   hexToSpacedHex,
   uint8ArrayToBinaryString,
-  hexToBinaryString
+  hexToBinaryString,
+  binaryStringToSpacedHex,
+  lineEndingToChars,
+  lineEndingToHex,
+  resolvePresetSendOptions
 } from '@/renderer/src/features/diagnostics/hex'
 
 describe('diagnostics/hex 纯工具', () => {
@@ -56,5 +60,51 @@ describe('diagnostics/hex 纯工具', () => {
     const hex = '0102FF'
     expect(hexToBinaryString(hex)).toBe(uint8ArrayToBinaryString(hexToUint8Array(hex)))
     expect(hexToBinaryString('414243')).toBe('ABC')
+  })
+
+  it('binaryStringToSpacedHex 转为大写空格分隔 HEX', () => {
+    expect(binaryStringToSpacedHex('\xa0\x01\x05\xa6')).toBe('A0 01 05 A6')
+  })
+
+  it('lineEndingToChars 与 lineEndingToHex 映射三种换行样式', () => {
+    expect(lineEndingToChars('CRLF')).toBe('\r\n')
+    expect(lineEndingToChars('CR')).toBe('\r')
+    expect(lineEndingToChars('LF')).toBe('\n')
+    expect(lineEndingToHex('CRLF')).toBe('0D0A')
+    expect(lineEndingToHex('CR')).toBe('0D')
+    expect(lineEndingToHex('LF')).toBe('0A')
+  })
+
+  it('resolvePresetSendOptions：历史 HEX 预置命令不受底部 CRLF/CRC 污染', () => {
+    expect(
+      resolvePresetSendOptions({}, { hexMode: true, autoNewline: true, crcEnabled: true })
+    ).toEqual({
+      hexMode: true,
+      appendNewline: false,
+      appendCrc: false
+    })
+  })
+
+  it('resolvePresetSendOptions：历史文本预置命令沿用底部 autoNewline', () => {
+    expect(
+      resolvePresetSendOptions({}, { hexMode: false, autoNewline: true, crcEnabled: true })
+    ).toEqual({
+      hexMode: false,
+      appendNewline: true,
+      appendCrc: false
+    })
+  })
+
+  it('resolvePresetSendOptions：命令显式配置优先于底部手动栏开关', () => {
+    expect(
+      resolvePresetSendOptions(
+        { hexMode: true, appendNewline: false, appendCrc: true },
+        { hexMode: false, autoNewline: true, crcEnabled: false }
+      )
+    ).toEqual({
+      hexMode: true,
+      appendNewline: false,
+      appendCrc: true
+    })
   })
 })

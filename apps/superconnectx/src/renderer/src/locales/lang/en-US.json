@@ -548,7 +548,12 @@
     "deleteGroupConfirm": "Confirm delete {name} and all its commands?",
     "deleteGroupTitle": "Delete Group",
     "commandSendFailed": "Failed to send command",
-    "invalidHexFormat": "Invalid HEX format"
+    "invalidHexFormat": "Invalid HEX format",
+    "sendOptions": "Send Options",
+    "sendAsHex": "HEX Send",
+    "appendNewline": "Append Newline",
+    "appendCrc": "Append CRC",
+    "hexCrlfWarning": "Newline is enabled in HEX mode; line ending bytes will be appended"
   },
   "commandEditor": {
     "title": "Command Editor",
@@ -563,6 +568,9 @@
     "columnName": "Name",
     "columnDelay": "Delay (ms)",
     "columnContent": "Command Content",
+    "columnHex": "HEX",
+    "columnNewline": "CRLF",
+    "columnCrc": "CRC",
     "deleteCommand": "Delete Command",
     "editGroupTitle": "Edit Group",
     "newGroupTitle": "New Group",

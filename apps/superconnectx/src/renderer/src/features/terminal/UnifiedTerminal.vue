@@ -110,6 +110,7 @@
         :connection="connection"
         :hex-mode="hexMode"
         :auto-newline="autoNewline"
+        :line-ending="lineEnding"
         :crc-enabled="crcEnabled"
         :crc-method="crcMethod"
         ref="presetCommandsRef"
@@ -125,16 +126,25 @@
       <!-- 第一行：输入栏 -->
       <div class="input-row">
         <div class="input-controls terminal-switch" v-if="connection?.connectionType === 'com'">
-          <el-switch
-            width="50"
-            v-model="autoNewline"
-            :active-text="lineEnding"
-            :inactive-text="lineEnding"
-            inline-prompt
-            size="small"
-            class="terminal-switch-inline"
-            @contextmenu.stop.prevent="onCrlfControlContextMenu"
-          />
+          <el-tooltip
+            :content="t('presetCommands.hexCrlfWarning')"
+            :disabled="!(hexMode && autoNewline)"
+            placement="top"
+            effect="dark"
+            :show-after="TOOLTIP_SHOW_AFTER"
+          >
+            <el-switch
+              width="50"
+              v-model="autoNewline"
+              :active-text="lineEnding"
+              :inactive-text="lineEnding"
+              inline-prompt
+              size="small"
+              class="terminal-switch-inline"
+              :class="{ 'hex-crlf-warning': hexMode && autoNewline }"
+              @contextmenu.stop.prevent="onCrlfControlContextMenu"
+            />
+          </el-tooltip>
           <el-switch
             width="50"
             v-model="hexMode"
@@ -143,6 +153,7 @@
             inline-prompt
             size="small"
             class="terminal-switch-inline"
+            @change="onManualHexModeToggle"
           />
         </div>
         <div class="input-wrapper" @click="commandInput?.focus()">
@@ -259,7 +270,8 @@ import {
   hexToUint8Array,
   hexToSpacedHex,
   uint8ArrayToHex,
-  uint8ArrayToBinaryString
+  uint8ArrayToBinaryString,
+  hexToBinaryString
 } from '../diagnostics/hex'
 import { migrateCrcMethod, loadCrcPlugins, requestCrcHex } from '../diagnostics/dataCheck'
 import XtermTerminal from './XtermTerminal.vue'
@@ -1437,26 +1449,20 @@ const handleInputKeydown = (e: KeyboardEvent): void => {
   }
 }
 
+// 手动切换至 HEX 发送模式时默认关闭自动换行，避免二进制帧末尾被误拼 CRLF
+const onManualHexModeToggle = (enabled: boolean | string | number): void => {
+  if (enabled) {
+    autoNewline.value = false
+  }
+}
+
 // 解析HEX字符串为二进制
 const parseHexString = (hex: string): string | null => {
-  try {
-    // 移除空格和换行
-    const cleaned = hex.replace(/[\s\n\r]+/g, '')
-    // 验证是否为有效的HEX字符串
-    if (!/^[0-9A-Fa-f]*$/.test(cleaned) || cleaned.length % 2 !== 0) {
-      console.error('Invalid HEX format')
-      return null
-    }
-    // 转换为二进制字符串
-    let result = ''
-    for (let i = 0; i < cleaned.length; i += 2) {
-      result += String.fromCharCode(parseInt(cleaned.substr(i, 2), 16))
-    }
-    return result
-  } catch (error) {
-    console.error('HEX parse error:', error)
+  if (!isValidHex(hex)) {
+    console.error('Invalid HEX format')
     return null
   }
+  return hexToBinaryString(hex)
 }
 
 const appendCommandToTerminal = (content: string, byteLength?: number) => {
@@ -2426,5 +2432,10 @@ watch(() => props.showBottomPanel, () => {
 .menu-item.is-active {
   background-color: var(--menu-item-hover-bg, #094771);
   color: var(--menu-item-hover-color, #fff);
+}
+
+:deep(.hex-crlf-warning .el-switch__core) {
+  border-color: #e6a23c !important;
+  box-shadow: 0 0 0 1px rgba(230, 162, 60, 0.45);
 }
 </style>
