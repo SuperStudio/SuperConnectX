@@ -73,7 +73,7 @@ describe('ComClient 智能脱敏', () => {
     const conn = (client as any).serialConnections.get('s1')
     conn.buffer = Buffer.from('Password: \n', 'utf8')
     ;(client as any).processBuffer(conn)
-    expect((client as any).sensitiveWindowUntil.has('s1')).toBe(true)
+    expect((client as any).sensitiveTracker.sensitiveWindowUntil.has('s1')).toBe(true)
 
     const logged: string[] = []
     await (client as any).send('s1', 'secret', (s: string) => logged.push(s), { raw: true, source: 'text' })
@@ -86,47 +86,46 @@ describe('ComClient 智能脱敏', () => {
     const conn = (client as any).serialConnections.get('s1')
     conn.buffer = Buffer.from('Password: ', 'utf8') // 无换行，走 flush 路径
     ;(client as any).flushCompletePrefix(conn, 'test')
-    expect((client as any).sensitiveWindowUntil.has('s1')).toBe(true)
+    expect((client as any).sensitiveTracker.sensitiveWindowUntil.has('s1')).toBe(true)
   })
 
   it('窗口过期后不再掩码', async () => {
     const { client } = makeClient()
-    ;(client as any).sensitiveWindowUntil.set('s1', Date.now() - 1000)
+    ;(client as any).sensitiveTracker.sensitiveWindowUntil.set('s1', Date.now() - 1000)
     const logged: string[] = []
     await (client as any).send('s1', 'plain', (s: string) => logged.push(s), { raw: true, source: 'text' })
     expect(logged[0]).toContain('plain')
-    expect((client as any).sensitiveWindowUntil.has('s1')).toBe(false)
+    expect((client as any).sensitiveTracker.sensitiveWindowUntil.has('s1')).toBe(false)
   })
 
   it('HEX 载荷走二进制分支且不进行缓冲', async () => {
     const { client, written } = makeClient()
     await (client as any).send('s1', '\xe9\x80', () => {}, { source: 'hex' })
     expect(Array.from(written[0])).toEqual([0xe9, 0x80])
-    expect((client as any).inputLineBuffer.get('s1') ?? '').toBe('')
+    expect((client as any).sensitiveTracker.inputLineBuffer.get('s1') ?? '').toBe('')
   })
 
   it('disconnect 清理敏感窗口与行缓冲', async () => {
     const { client } = makeClient()
-    ;(client as any).sensitiveWindowUntil.set('s1', Date.now() + 60000)
-    ;(client as any).inputLineBuffer.set('s1', 'abc')
+    ;(client as any).sensitiveTracker.sensitiveWindowUntil.set('s1', Date.now() + 60000)
+    ;(client as any).sensitiveTracker.inputLineBuffer.set('s1', 'abc')
     await client.disconnect('s1')
-    expect((client as any).sensitiveWindowUntil.has('s1')).toBe(false)
-    expect((client as any).inputLineBuffer.has('s1')).toBe(false)
+    expect((client as any).sensitiveTracker.sensitiveWindowUntil.has('s1')).toBe(false)
+    expect((client as any).sensitiveTracker.inputLineBuffer.has('s1')).toBe(false)
   })
 
   it('跨块密码提示（Pass + word:）经 receive tail 拼接后开窗', () => {
     const { client } = makeClient()
-    const conn = (client as any).serialConnections.get('s1')
-    ;(client as any).detectPasswordPrompt('Pass', conn)
-    expect((client as any).sensitiveWindowUntil.has('s1')).toBe(false)
-    ;(client as any).detectPasswordPrompt('word: ', conn)
-    expect((client as any).sensitiveWindowUntil.has('s1')).toBe(true)
+    ;(client as any).sensitiveTracker.onReceive('s1', 'Pass')
+    expect((client as any).sensitiveTracker.sensitiveWindowUntil.has('s1')).toBe(false)
+    ;(client as any).sensitiveTracker.onReceive('s1', 'word: ')
+    expect((client as any).sensitiveTracker.sensitiveWindowUntil.has('s1')).toBe(true)
   })
 
   it('disconnect 同时清理 receive tail', async () => {
     const { client } = makeClient()
-    ;(client as any).receiveTail.set('s1', 'abc')
+    ;(client as any).sensitiveTracker.receiveTail.set('s1', 'abc')
     await client.disconnect('s1')
-    expect((client as any).receiveTail.has('s1')).toBe(false)
+    expect((client as any).sensitiveTracker.receiveTail.has('s1')).toBe(false)
   })
 })

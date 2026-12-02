@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
+  RECEIVE_TAIL_MAX,
   SENSITIVE_MASK,
+  SensitiveInputTracker,
   looksLikeCredential,
   looksLikePasswordPrompt,
   maskSensitiveInput
@@ -70,5 +72,42 @@ describe('SensitiveInput 密码提示识别', () => {
     for (const s of samples) {
       expect(looksLikePasswordPrompt(s), s).toBe(false)
     }
+  })
+})
+
+describe('SensitiveInputTracker 会话级跨块脱敏', () => {
+  it('跨块拼接命中密码提示并限制尾部长度', () => {
+    const tracker = new SensitiveInputTracker()
+    tracker.onReceive('s1', 'x'.repeat(200) + '\nPass')
+    expect(tracker.sensitiveWindowUntil.has('s1')).toBe(false)
+    expect(tracker.receiveTail.get('s1')!.length).toBeLessThanOrEqual(RECEIVE_TAIL_MAX)
+
+    tracker.onReceive('s1', 'word: ')
+    expect(tracker.sensitiveWindowUntil.has('s1')).toBe(true)
+    expect(tracker.maskForLog('s1', 's', true)).toBe(SENSITIVE_MASK)
+    expect(tracker.maskForLog('s1', 'ecret', true)).toBe(SENSITIVE_MASK)
+  })
+
+  it('逐字累积命中凭据前缀且回车后恢复明文', () => {
+    const tracker = new SensitiveInputTracker()
+    const masked: string[] = []
+    for (const ch of 'mysql -pSecret99') {
+      masked.push(tracker.maskForLog('s2', ch, true))
+    }
+    expect(masked.some((m) => m.includes('Secret99'))).toBe(false)
+    expect(masked).toContain(SENSITIVE_MASK)
+
+    tracker.maskForLog('s2', '\r', true)
+    expect(tracker.maskForLog('s2', 'ls', true)).toBe('ls')
+  })
+
+  it('clear() 一次性清理三份会话状态', () => {
+    const tracker = new SensitiveInputTracker()
+    tracker.onReceive('s3', 'Password: ')
+    tracker.maskForLog('s3', 'abc', true)
+    tracker.clear('s3')
+    expect(tracker.sensitiveWindowUntil.has('s3')).toBe(false)
+    expect(tracker.inputLineBuffer.has('s3')).toBe(false)
+    expect(tracker.receiveTail.has('s3')).toBe(false)
   })
 })

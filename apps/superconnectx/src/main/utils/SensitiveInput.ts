@@ -17,6 +17,9 @@ export const SENSITIVE_MASK = '***'
 /** 密码提示出现后，多久内的输入视为敏感（毫秒） */
 export const SENSITIVE_WINDOW_MS = 60_000
 
+/** 跨块密码提示检测的接收尾部上限（字符） */
+export const RECEIVE_TAIL_MAX = 128
+
 /** 命令中疑似携带凭据的静态特征 */
 const CREDENTIAL_PATTERNS: RegExp[] = [
   // sudo -S：密码从标准输入传入
@@ -100,4 +103,49 @@ export function looksLikePasswordPrompt(text: string): boolean {
 export function maskSensitiveInput(text: string): string {
   if (!text) return text
   return looksLikeCredential(text) ? SENSITIVE_MASK : text
+}
+
+/**
+ * 会话级敏感输入脱敏追踪器（COM / SSH / Telnet 共用）。
+ * 统一维护三份状态：
+ * - sensitiveWindowUntil：远端输出密码提示后开启的敏感输入窗口
+ * - inputLineBuffer：终端逐字发送时的本行累积缓冲，避免凭据被拆成单字符绕过检测
+ * - receiveTail：有界接收尾部，跨块拼接检测被分包截断的密码提示（如 `Pass` + `word: `）
+ */
+export class SensitiveInputTracker {
+  readonly sensitiveWindowUntil = new Map<string, number>()
+  readonly inputLineBuffer = new Map<string, string>()
+  readonly receiveTail = new Map<string, string>()
+
+  onReceive(sessionId: string, text: string): void {
+    if (!text) return
+    const tail = this.receiveTail.get(sessionId) ?? ''
+    const combined = tail + text
+    if (looksLikePasswordPrompt(combined)) {
+      this.sensitiveWindowUntil.set(sessionId, Date.now() + SENSITIVE_WINDOW_MS)
+    }
+    this.receiveTail.set(sessionId, combined.slice(-RECEIVE_TAIL_MAX))
+  }
+
+  maskForLog(sessionId: string, command: string, raw = false): string {
+    const until = this.sensitiveWindowUntil.get(sessionId)
+    if (until !== undefined) {
+      if (Date.now() <= until) return SENSITIVE_MASK
+      this.sensitiveWindowUntil.delete(sessionId)
+    }
+
+    const cumulative = (this.inputLineBuffer.get(sessionId) ?? '') + command
+    const lineEnded = raw ? /[\r\n]/.test(command) : true
+    this.inputLineBuffer.set(sessionId, lineEnded ? '' : cumulative)
+
+    return looksLikeCredential(cumulative) || looksLikeCredentialPrefix(cumulative)
+      ? SENSITIVE_MASK
+      : command
+  }
+
+  clear(sessionId: string): void {
+    this.sensitiveWindowUntil.delete(sessionId)
+    this.inputLineBuffer.delete(sessionId)
+    this.receiveTail.delete(sessionId)
+  }
 }
