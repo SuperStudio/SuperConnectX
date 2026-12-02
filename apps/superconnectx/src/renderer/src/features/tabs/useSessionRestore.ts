@@ -9,6 +9,30 @@ import type { SplitState, Panel } from '@superx/foundation/workbench/useSplitWor
 
 const SAVE_DEBOUNCE_MS = 500
 const ENABLED_STORAGE_KEY = 'session-restore-enabled'
+const MCP_SESSION_PREFIX = 'mcp-'
+
+/**
+ * 清理标签的运行时/敏感字段，确保会话快照落盘及重启恢复后作为常规连接重建：
+ * - 移除 password、externalSession、createdByMcp；
+ * - 若串口标签当前挂着 mcp- 临时会话 ID，还原为串口名 comName。
+ */
+export function sanitizeSessionTabForPersistence<T extends SessionTab>(tab: T): T {
+  const normalizedSessionId =
+    tab.connectionType === 'com' &&
+    typeof tab.sessionId === 'string' &&
+    tab.sessionId.startsWith(MCP_SESSION_PREFIX) &&
+    typeof tab.comName === 'string' &&
+    tab.comName.length > 0
+      ? tab.comName
+      : tab.sessionId
+  return {
+    ...tab,
+    sessionId: normalizedSessionId,
+    password: undefined,
+    externalSession: undefined,
+    createdByMcp: undefined
+  }
+}
 
 export interface SessionTab {
   id: string
@@ -109,8 +133,7 @@ export function useSessionRestore(options: {
     const fallbackActiveId = persistableTabs[0]?.id || ''
     return {
       tabs: persistableTabs.map((tab) => ({
-        ...tab,
-        password: undefined,
+        ...sanitizeSessionTabForPersistence(tab),
         wasConnected: isConnected(tab)
       })),
       activeTabId: persistableIds.has(activeTabId.value) ? activeTabId.value : fallbackActiveId,
@@ -206,9 +229,9 @@ export function useSessionRestore(options: {
   const applyToWorkspace = async (): Promise<void> => {
     if (!savedTabs.value || savedTabs.value.length === 0) return
 
-    // 重建选项卡（保持原有顺序）
+    // 重建选项卡（保持原有顺序，同时清洗历史快照可能残留的外部会话运行时字段）
     const restored = savedTabs.value.map((tab) => ({
-      ...JSON.parse(JSON.stringify(tab)),
+      ...sanitizeSessionTabForPersistence(JSON.parse(JSON.stringify(tab))),
       wasConnected: !!tab.wasConnected
     }))
     connectionTabs.value = restored

@@ -94,6 +94,19 @@ export interface ResolvedPresetSendOptions {
 }
 
 /**
+ * 解析预置命令在编辑器中的展示与编辑态发送选项（不依赖任意串口标签底部开关）：
+ * - hexMode 仅显式为 true 时启用；
+ * - appendNewline 未显式配置时，HEX 模式默认 false，文本模式默认 true；
+ * - appendCrc 仅在 hexMode 为 true 且显式为 true 时启用。
+ */
+export function resolvePresetEditOptions(cmd: PresetSendFlags): ResolvedPresetSendOptions {
+  const hexMode = cmd.hexMode === true
+  const appendNewline = cmd.appendNewline !== undefined ? cmd.appendNewline === true : !hexMode
+  const appendCrc = hexMode && cmd.appendCrc === true
+  return { hexMode, appendNewline, appendCrc }
+}
+
+/**
  * 解析预置命令最终生效的发送选项：
  * - 命令显式配置了 hexMode / appendNewline / appendCrc 时优先采用命令自身配置；
  * - 历史命令未配置时：hexMode 沿用底部输入栏状态；HEX 模式下默认裸发（不附换行和 CRC），
@@ -110,6 +123,6 @@ export function resolvePresetSendOptions(
       : hexMode
         ? false
         : fallback.autoNewline === true
-  const appendCrc = cmd.appendCrc !== undefined ? cmd.appendCrc === true : false
+  const appendCrc = hexMode && cmd.appendCrc === true
   return { hexMode, appendNewline, appendCrc }
 }

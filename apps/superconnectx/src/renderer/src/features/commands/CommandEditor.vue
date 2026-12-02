@@ -131,7 +131,7 @@
           <el-table-column v-if="props.connectionType === 'com'" :label="t('commandEditor.columnHex')" width="68" align="center">
             <template #default="{ row }">
               <el-checkbox
-                :model-value="row.hexMode === true"
+                :model-value="resolvePresetEditOptions(row).hexMode"
                 @change="(val: boolean | string | number) => onRowHexModeChange(row, Boolean(val))"
                 @click.stop
               />
@@ -140,7 +140,7 @@
           <el-table-column v-if="props.connectionType === 'com'" :label="t('commandEditor.columnNewline')" width="68" align="center">
             <template #default="{ row }">
               <el-checkbox
-                :model-value="row.appendNewline !== undefined ? row.appendNewline : row.hexMode !== true"
+                :model-value="resolvePresetEditOptions(row).appendNewline"
                 @change="(val: boolean | string | number) => { row.appendNewline = Boolean(val); updateCommand(row) }"
                 @click.stop
               />
@@ -149,8 +149,8 @@
           <el-table-column v-if="props.connectionType === 'com'" :label="t('commandEditor.columnCrc')" width="68" align="center">
             <template #default="{ row }">
               <el-checkbox
-                :model-value="row.appendCrc === true"
-                :disabled="row.hexMode !== true"
+                :model-value="resolvePresetEditOptions(row).appendCrc"
+                :disabled="!resolvePresetEditOptions(row).hexMode"
                 @change="(val: boolean | string | number) => { row.appendCrc = Boolean(val); updateCommand(row) }"
                 @click.stop
               />
@@ -183,6 +183,7 @@ import { useI18n } from 'vue-i18n'
 import Sortable from 'sortablejs'
 import eventBus from '../../utils/EventBus'
 import { TOOLTIP_SHOW_AFTER } from '../../utils/constants'
+import { resolvePresetEditOptions } from '../diagnostics/hex'
 
 const { t } = useI18n()
 

@@ -244,6 +244,7 @@ import {
   binaryStringToSpacedHex,
   lineEndingToChars,
   lineEndingToHex,
+  resolvePresetEditOptions,
   resolvePresetSendOptions,
   type SerialLineEnding
 } from '../diagnostics/hex'
@@ -713,11 +714,7 @@ const editPresetCommand = (cmd: any) => {
   contextMenuVisible.value = false
   isEditing.value = true
   currentEditingCmd.value = cmd
-  const resolved = resolvePresetSendOptions(cmd, {
-    hexMode: props.hexMode,
-    autoNewline: props.autoNewline,
-    crcEnabled: props.crcEnabled
-  })
+  const resolved = resolvePresetEditOptions(cmd)
   presetForm.value.name = cmd.name
   presetForm.value.command = cmd.command
   presetForm.value.delay = cmd.delay ?? 0

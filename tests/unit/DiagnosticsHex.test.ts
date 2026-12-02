@@ -10,6 +10,7 @@ import {
   binaryStringToSpacedHex,
   lineEndingToChars,
   lineEndingToHex,
+  resolvePresetEditOptions,
   resolvePresetSendOptions
 } from '@/renderer/src/features/diagnostics/hex'
 
@@ -105,6 +106,42 @@ describe('diagnostics/hex 纯工具', () => {
       hexMode: true,
       appendNewline: false,
       appendCrc: true
+    })
+  })
+
+  it('resolvePresetSendOptions：非 HEX 命令即使残存 appendCrc=true 也不附加 CRC', () => {
+    expect(
+      resolvePresetSendOptions(
+        { hexMode: false, appendNewline: true, appendCrc: true },
+        { hexMode: true, autoNewline: false, crcEnabled: true }
+      )
+    ).toEqual({
+      hexMode: false,
+      appendNewline: true,
+      appendCrc: false
+    })
+  })
+
+  it('resolvePresetEditOptions：两处编辑入口统一口径，不随底部开关漂移', () => {
+    expect(resolvePresetEditOptions({})).toEqual({
+      hexMode: false,
+      appendNewline: true,
+      appendCrc: false
+    })
+    expect(resolvePresetEditOptions({ hexMode: true })).toEqual({
+      hexMode: true,
+      appendNewline: false,
+      appendCrc: false
+    })
+    expect(resolvePresetEditOptions({ hexMode: true, appendNewline: true, appendCrc: true })).toEqual({
+      hexMode: true,
+      appendNewline: true,
+      appendCrc: true
+    })
+    expect(resolvePresetEditOptions({ hexMode: false, appendNewline: false, appendCrc: true })).toEqual({
+      hexMode: false,
+      appendNewline: false,
+      appendCrc: false
     })
   })
 })
