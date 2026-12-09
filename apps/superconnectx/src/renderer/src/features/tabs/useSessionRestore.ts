@@ -9,6 +9,30 @@ import type { SplitState, Panel } from '@superx/foundation/workbench/useSplitWor
 
 const SAVE_DEBOUNCE_MS = 500
 const ENABLED_STORAGE_KEY = 'session-restore-enabled'
+const MCP_SESSION_PREFIX = 'mcp-'
+
+/**
+ * 清理标签的运行时/敏感字段，确保会话快照落盘及重启恢复后作为常规连接重建：
+ * - 移除 password、externalSession、createdByMcp；
+ * - 若串口标签当前挂着 mcp- 临时会话 ID，还原为串口名 comName。
+ */
+export function sanitizeSessionTabForPersistence<T extends SessionTab>(tab: T): T {
+  const normalizedSessionId =
+    tab.connectionType === 'com' &&
+    typeof tab.sessionId === 'string' &&
+    tab.sessionId.startsWith(MCP_SESSION_PREFIX) &&
+    typeof tab.comName === 'string' &&
+    tab.comName.length > 0
+      ? tab.comName
+      : tab.sessionId
+  return {
+    ...tab,
+    sessionId: normalizedSessionId,
+    password: undefined,
+    externalSession: undefined,
+    createdByMcp: undefined
+  }
+}
 
 export interface SessionTab {
   id: string
@@ -76,6 +100,7 @@ export function useSessionRestore(options: {
   pinnedTabs: { has: (id: string) => boolean; add: (id: string) => void }
   splitState: SplitState
   isConnected: (tab: TabItem) => boolean
+  shouldPersistTab?: (tab: TabItem) => boolean
   connectionStateDependency?: { value: number }
 }): SessionRestoreController {
   const {
@@ -84,6 +109,7 @@ export function useSessionRestore(options: {
     pinnedTabs,
     splitState,
     isConnected,
+    shouldPersistTab,
     connectionStateDependency
   } = options
 
@@ -95,23 +121,31 @@ export function useSessionRestore(options: {
   const savedSplitDirection = ref<'horizontal' | 'vertical'>('horizontal')
   const savedSplitRatio = ref(0.5)
 
+  const getPersistableTabs = (): TabItem[] =>
+    shouldPersistTab ? connectionTabs.value.filter(shouldPersistTab) : connectionTabs.value
+
   /**
-   * 生成当前会话快照（不包含密码等敏感字段）
+   * 生成当前会话快照（不包含密码等敏感字段，跳过外部临时会话标签）
    */
   const buildSessionSnapshot = (): SessionState => {
+    const persistableTabs = getPersistableTabs()
+    const persistableIds = new Set(persistableTabs.map((t) => t.id))
+    const fallbackActiveId = persistableTabs[0]?.id || ''
     return {
-      tabs: connectionTabs.value.map((tab) => ({
-        ...tab,
-        password: undefined,
+      tabs: persistableTabs.map((tab) => ({
+        ...sanitizeSessionTabForPersistence(tab),
         wasConnected: isConnected(tab)
       })),
-      activeTabId: activeTabId.value,
-      pinnedTabIds: connectionTabs.value.filter((t) => pinnedTabs.has(t.id)).map((t) => t.id),
-      panels: splitState.panels.map((p) => ({
-        id: p.id,
-        activeTabId: p.activeTabId,
-        tabIds: [...p.tabIds]
-      })),
+      activeTabId: persistableIds.has(activeTabId.value) ? activeTabId.value : fallbackActiveId,
+      pinnedTabIds: persistableTabs.filter((t) => pinnedTabs.has(t.id)).map((t) => t.id),
+      panels: splitState.panels.map((p) => {
+        const filteredIds = p.tabIds.filter((id) => persistableIds.has(id))
+        return {
+          id: p.id,
+          activeTabId: persistableIds.has(p.activeTabId) ? p.activeTabId : (filteredIds[0] || ''),
+          tabIds: filteredIds
+        }
+      }),
       direction: splitState.direction,
       splitRatio: splitState.splitRatio
     }
@@ -120,9 +154,9 @@ export function useSessionRestore(options: {
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   const scheduleSave = (): void => {
     if (!isSessionRestoreEnabled() || !hasLoaded.value) return
-    // 所有选项卡已关闭：立即清除持久化会话（不走防抖，
+    // 所有可持久化选项卡已关闭：立即清除持久化会话（不走防抖，
     // 避免关掉最后一个选项卡后残留旧会话，或退出软件时防抖定时器未触发）
-    if (connectionTabs.value.length === 0) {
+    if (getPersistableTabs().length === 0) {
       if (saveTimer) {
         clearTimeout(saveTimer)
         saveTimer = null
@@ -132,7 +166,7 @@ export function useSessionRestore(options: {
     }
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(async () => {
-      if (connectionTabs.value.length === 0) {
+      if (getPersistableTabs().length === 0) {
         void clearSession()
         return
       }
@@ -195,9 +229,9 @@ export function useSessionRestore(options: {
   const applyToWorkspace = async (): Promise<void> => {
     if (!savedTabs.value || savedTabs.value.length === 0) return
 
-    // 重建选项卡（保持原有顺序）
+    // 重建选项卡（保持原有顺序，同时清洗历史快照可能残留的外部会话运行时字段）
     const restored = savedTabs.value.map((tab) => ({
-      ...JSON.parse(JSON.stringify(tab)),
+      ...sanitizeSessionTabForPersistence(JSON.parse(JSON.stringify(tab))),
       wasConnected: !!tab.wasConnected
     }))
     connectionTabs.value = restored

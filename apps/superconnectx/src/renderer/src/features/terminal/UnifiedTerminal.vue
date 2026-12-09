@@ -3,31 +3,35 @@
 
     <!-- 终端输出区域（+ 日志过滤面板） -->
     <div class="output-area" :style="terminalOutputStyle">
-      <!-- 日志视图：Monaco 只读 + 自研 ANSI 着色（原行为） -->
-      <div v-show="!terminalMode" ref="editorContainer" class="terminal-output" :class="{ 'show-scrollbar': showScrollbar }">
-        <!-- 滚动按钮 -->
+      <div class="output-viewport">
+        <!-- 日志视图：Monaco 只读 + 自研 ANSI 着色（原行为） -->
+        <div v-show="!terminalMode" ref="editorContainer" class="terminal-output" :class="{ 'show-scrollbar': showScrollbar }"></div>
+
+        <!-- 终端模式：xterm 真终端（占据同一输出区） -->
+        <XtermTerminal
+          v-show="terminalMode"
+          ref="xtermRef"
+          class="terminal-xterm"
+          :font-size="fontSize"
+          :font-family="fontFamily"
+          :scrollback="xtermScrollback"
+          :disabled="!isConnected"
+          @data="handleTerminalInput"
+          @resize="handleTerminalResize"
+        />
+
+        <!-- 滚动按钮（日志视图与终端模式共用） -->
         <div class="scroll-wrapper">
           <el-button icon="ArrowUp" size="mini" circle @click="handleScrollToTop" class="scroll-btn up-btn" />
           <el-button icon="ArrowDown" size="mini" circle @click="handleScrollToBottom" class="scroll-btn down-btn" />
         </div>
-        <!-- RX/TX 信息 -->
+        <!-- RX/TX 信息（日志视图与终端模式共用） -->
         <div class="rx-tx-overlay">
           <span class="rx">RX: {{ rxBytes }}</span>
           <span class="tx">TX: {{ txBytes }}</span>
         </div>
       </div>
 
-      <!-- 终端模式：xterm 真终端（占据同一输出区） -->
-      <XtermTerminal
-        v-show="terminalMode"
-        ref="xtermRef"
-        class="terminal-xterm"
-        :font-size="fontSize"
-        :font-family="fontFamily"
-        :disabled="!isConnected"
-        @data="handleTerminalInput"
-        @resize="handleTerminalResize"
-      />
       <LogFilterPanel
         v-if="showLogFilter"
         v-model:visible="showLogFilter"
@@ -110,6 +114,7 @@
         :connection="connection"
         :hex-mode="hexMode"
         :auto-newline="autoNewline"
+        :line-ending="lineEnding"
         :crc-enabled="crcEnabled"
         :crc-method="crcMethod"
         ref="presetCommandsRef"
@@ -125,16 +130,25 @@
       <!-- 第一行：输入栏 -->
       <div class="input-row">
         <div class="input-controls terminal-switch" v-if="connection?.connectionType === 'com'">
-          <el-switch
-            width="50"
-            v-model="autoNewline"
-            :active-text="lineEnding"
-            :inactive-text="lineEnding"
-            inline-prompt
-            size="small"
-            class="terminal-switch-inline"
-            @contextmenu.stop.prevent="onCrlfControlContextMenu"
-          />
+          <el-tooltip
+            :content="t('presetCommands.hexCrlfWarning')"
+            :disabled="!(hexMode && autoNewline)"
+            placement="top"
+            effect="dark"
+            :show-after="TOOLTIP_SHOW_AFTER"
+          >
+            <el-switch
+              width="50"
+              v-model="autoNewline"
+              :active-text="lineEnding"
+              :inactive-text="lineEnding"
+              inline-prompt
+              size="small"
+              class="terminal-switch-inline"
+              :class="{ 'hex-crlf-warning': hexMode && autoNewline }"
+              @contextmenu.stop.prevent="onCrlfControlContextMenu"
+            />
+          </el-tooltip>
           <el-switch
             width="50"
             v-model="hexMode"
@@ -143,6 +157,7 @@
             inline-prompt
             size="small"
             class="terminal-switch-inline"
+            @change="onManualHexModeToggle"
           />
         </div>
         <div class="input-wrapper" @click="commandInput?.focus()">
@@ -252,19 +267,23 @@ import { getMonacoTheme } from '../../utils/MonacoTheme'
 import { getDefaultTerminalFont } from '../../utils/FontDetector'
 import { TOOLTIP_SHOW_AFTER } from '../../utils/constants'
 import { calculateTerminalSplitRatio } from '../../utils/TerminalSplitLayout'
-import { sendDisplayText } from './useTerminalDisplayText'
+import { sendDisplayText, recvDisplayText } from './useTerminalDisplayText'
 import { useTerminalPanelLayout } from './useTerminalPanelLayout'
 import {
   isValidHex,
   hexToUint8Array,
   hexToSpacedHex,
   uint8ArrayToHex,
-  uint8ArrayToBinaryString
+  uint8ArrayToBinaryString,
+  hexToBinaryString
 } from '../diagnostics/hex'
 import { migrateCrcMethod, loadCrcPlugins, requestCrcHex } from '../diagnostics/dataCheck'
+import { TerminalLogNormalizer, computeXtermScrollback } from '../../../../shared/terminal/TerminalLogNormalizer'
+import { TerminalSyntaxHighlighter } from './terminalSyntaxHighlighter'
 import XtermTerminal from './XtermTerminal.vue'
 
 const maxClearSizeMB = ref(30)
+const xtermScrollback = computed(() => computeXtermScrollback(maxClearSizeMB.value))
 
 const props = withDefaults(defineProps<{
   connection: {
@@ -958,7 +977,20 @@ const regexCache = new Map<string, RegExp | null>()
 // 每个实例的唯一标识，避免多选项卡之间的样式冲突
 const syntaxInstanceId = `syntax-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
+const terminalSyntaxHighlighter = new TerminalSyntaxHighlighter()
+
+/** 将当前选中的语法高亮规则组同步到终端模式流式着色器 */
+const syncTerminalSyntaxRules = (): void => {
+  if (!enableSyntaxHighlight || activeSyntaxGroupId.value === undefined) {
+    terminalSyntaxHighlighter.setRules([])
+    return
+  }
+  const activeGroup = syntaxRuleGroups.find((g) => g.id === activeSyntaxGroupId.value)
+  terminalSyntaxHighlighter.setRules(activeGroup?.subRules ?? [])
+}
+
 const applySyntaxWithClasses = () => {
+  syncTerminalSyntaxRules()
   if (!editor || !editorModel) return
 
   if (!enableSyntaxHighlight || !syntaxRuleGroups || syntaxRuleGroups.length === 0) {
@@ -1095,29 +1127,34 @@ const scrollToStart = () => {
 
 // 点击滚动到底部按钮：滚动到底部，并开启自动滚动（取消屏幕固定）
 const handleScrollToBottom = () => {
-  // 先滚动到底部
-  scrollToEnd()
-  // 开启自动滚动：新数据到达时自动滚动到底部
+  if (terminalMode.value) {
+    xtermRef.value?.scrollToBottom?.()
+    xtermRef.value?.focus?.()
+  } else {
+    scrollToEnd()
+  }
   isInternalChange = true
   isAutoScroll.value = true
 }
 
 // 点击滚动到顶部按钮：滚动到顶部，然后取消自动滚动
 const handleScrollToTop = () => {
-  scrollToStart()
+  if (terminalMode.value) {
+    xtermRef.value?.scrollToTop?.()
+  } else {
+    scrollToStart()
+  }
   isInternalChange = true
   isAutoScroll.value = false
 }
 
 const clearTerminal = () => {
-  // 终端模式下清屏交给 xterm（含回滚区），Monaco 模型不再承载内容
-  if (terminalMode.value) {
-    xtermRef.value?.clear?.()
-    rxBytes.value = '0 B'
-    txBytes.value = '0 B'
-    totalRecvSize = 0
-    return
-  }
+  // 清屏同步清理 xterm 与日志视图两端缓存，避免切回另一视图时残留旧日志
+  clearTerminalSyncTimer()
+  terminalLogNormalizer.reset()
+  terminalSyntaxHighlighter.reset()
+  hasXtermContent = false
+  xtermRef.value?.clear?.()
   if (editorModel) {
     editorModel.setValue('')
   }
@@ -1437,26 +1474,20 @@ const handleInputKeydown = (e: KeyboardEvent): void => {
   }
 }
 
+// 手动切换至 HEX 发送模式时默认关闭自动换行，避免二进制帧末尾被误拼 CRLF
+const onManualHexModeToggle = (enabled: boolean | string | number): void => {
+  if (enabled) {
+    autoNewline.value = false
+  }
+}
+
 // 解析HEX字符串为二进制
 const parseHexString = (hex: string): string | null => {
-  try {
-    // 移除空格和换行
-    const cleaned = hex.replace(/[\s\n\r]+/g, '')
-    // 验证是否为有效的HEX字符串
-    if (!/^[0-9A-Fa-f]*$/.test(cleaned) || cleaned.length % 2 !== 0) {
-      console.error('Invalid HEX format')
-      return null
-    }
-    // 转换为二进制字符串
-    let result = ''
-    for (let i = 0; i < cleaned.length; i += 2) {
-      result += String.fromCharCode(parseInt(cleaned.substr(i, 2), 16))
-    }
-    return result
-  } catch (error) {
-    console.error('HEX parse error:', error)
+  if (!isValidHex(hex)) {
+    console.error('Invalid HEX format')
     return null
   }
+  return hexToBinaryString(hex)
 }
 
 const appendCommandToTerminal = (content: string, byteLength?: number) => {
@@ -1521,6 +1552,33 @@ watch(
 )
 
 const xtermRef = ref<InstanceType<typeof XtermTerminal> | null>(null)
+const terminalLogNormalizer = new TerminalLogNormalizer()
+let terminalSyncTimer: ReturnType<typeof setTimeout> | null = null
+let lastTerminalTimestamp = ''
+let hasXtermContent = false
+const TERMINAL_SYNC_IDLE_FLUSH_MS = 120
+const XTERM_REPLAY_MAX_CHARS = 64 * 1024
+
+const clearTerminalSyncTimer = (): void => {
+  if (terminalSyncTimer) {
+    clearTimeout(terminalSyncTimer)
+    terminalSyncTimer = null
+  }
+}
+
+const formatNormalizedLogLine = (line: string, timestamp?: string): string => {
+  const prefix = showTimestamp.value && timestamp ? `[${timestamp}] ` : ''
+  const recvLabel = recvDisplayText.value ? `${recvDisplayText.value} ` : ''
+  return `${prefix}${recvLabel}${line}\n`
+}
+
+const flushTerminalLogSync = (): void => {
+  clearTerminalSyncTimer()
+  const pending = terminalLogNormalizer.flush()
+  if (pending !== null) {
+    appendToTerminal(formatNormalizedLogLine(pending, lastTerminalTimestamp))
+  }
+}
 
 /**
  * 把当前可视行列同步给远端 PTY。
@@ -1544,27 +1602,66 @@ const handleTerminalInput = (payload: string): void => {
   emit('onTerminalInput', payload)
 }
 
+/** 终端模式展示前套用语法高亮；处于全屏 TUI（Alternate Screen）时仅追踪状态不改写输出 */
+const renderXtermPayload = (raw: string): string => {
+  if (xtermRef.value?.isAlternateScreen?.()) {
+    return terminalSyntaxHighlighter.observeOnly(raw)
+  }
+  return terminalSyntaxHighlighter.transform(raw)
+}
+
 /**
- * 写入远端原始数据：终端模式交给 xterm 解析 ANSI，日志模式沿用 Monaco 追加。
+ * 写入远端原始数据：
+ * 终端模式下实时交由 xterm 解析 ANSI，同时经 TerminalLogNormalizer 规整同步写入日志视图，
+ * 保证切回日志视图能看到完整历史且 RX 字节统计正常累加。
  */
-const writeToTerminal = (raw: string): void => {
+const writeToTerminal = (raw: string, timestamp?: string): void => {
   if (terminalMode.value) {
-    xtermRef.value?.write?.(raw)
+    hasXtermContent = true
+    xtermRef.value?.write?.(renderXtermPayload(raw))
+    if (timestamp) lastTerminalTimestamp = timestamp
+    clearTerminalSyncTimer()
+    const lines = terminalLogNormalizer.push(raw)
+    if (lines.length > 0) {
+      const batch = lines.map((line) => formatNormalizedLogLine(line, timestamp)).join('')
+      appendToTerminal(batch)
+    }
+    if (terminalLogNormalizer.hasPending()) {
+      terminalSyncTimer = setTimeout(() => {
+        flushTerminalLogSync()
+      }, TERMINAL_SYNC_IDLE_FLUSH_MS)
+    }
     return
   }
   appendToTerminal(raw)
 }
 
-/** 切换终端模式，返回true时同步一次 PTY 尺寸让其对新可见宽度重排 */
+/** 切换终端模式：切回日志视图时刷出半行提示符并滚到底部；切入终端模式时回放已有日志尾部并同步 PTY 尺寸 */
 const setTerminalMode = (val: boolean): void => {
   if (terminalMode.value === val) return
+  if (!val) {
+    flushTerminalLogSync()
+  }
   terminalMode.value = val
   if (val) {
     // 等 DOM 切换为可见后再 fit，否则容器尺寸为 0 会算出行列为 0
     nextTick(() => {
       xtermRef.value?.fit?.()
+      if (!hasXtermContent && editorModel) {
+        const existing = editorModel.getValue()
+        if (existing) {
+          const tail = existing.length > XTERM_REPLAY_MAX_CHARS ? existing.slice(-XTERM_REPLAY_MAX_CHARS) : existing
+          hasXtermContent = true
+          terminalSyntaxHighlighter.reset()
+          xtermRef.value?.write?.(renderXtermPayload(tail.replace(/\r?\n/g, '\r\n')))
+        }
+      }
       xtermRef.value?.focus?.()
       syncTerminalSizeToServer('mode-on')
+    })
+  } else {
+    nextTick(() => {
+      if (isAutoScroll.value) scrollToEnd()
     })
   }
 }
@@ -1751,6 +1848,8 @@ const startVerticalSplit = (e: MouseEvent) => {
 }
 
 onUnmounted(() => {
+  clearTerminalSyncTimer()
+  terminalLogNormalizer.reset()
   if (editorModel) {
     editorModel.dispose()
     editorModel = null
@@ -1885,6 +1984,20 @@ watch(() => props.showBottomPanel, () => {
   display: flex;
   flex-direction: row;
   min-height: 60px;
+  min-width: 0;
+}
+
+.output-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+
+.terminal-xterm {
+  flex: 1 1 auto;
+  min-height: 0;
   min-width: 0;
 }
 
@@ -2426,5 +2539,10 @@ watch(() => props.showBottomPanel, () => {
 .menu-item.is-active {
   background-color: var(--menu-item-hover-bg, #094771);
   color: var(--menu-item-hover-color, #fff);
+}
+
+:deep(.hex-crlf-warning .el-switch__core) {
+  border-color: #e6a23c !important;
+  box-shadow: 0 0 0 1px rgba(230, 162, 60, 0.45);
 }
 </style>

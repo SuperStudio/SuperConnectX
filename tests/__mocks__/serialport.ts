@@ -20,6 +20,7 @@ export class MockSerialPort extends EventEmitter {
   dtr: boolean
   timeout: number
   isOpen: boolean
+  setCalls: Array<{ dtr?: boolean; rts?: boolean }> = []
 
   // 静态配置：控制 open 和 write 的行为
   static shouldOpenFail: boolean = false
@@ -104,6 +105,13 @@ export class MockSerialPort extends EventEmitter {
       this.emit('close')
       callback?.(null)
     })
+  }
+
+  set(options: { dtr?: boolean; rts?: boolean }, callback?: (err: Error | null) => void): void {
+    if (options.dtr !== undefined) this.dtr = options.dtr
+    if (options.rts !== undefined) this.rts = options.rts
+    this.setCalls.push({ ...options })
+    process.nextTick(() => callback?.(null))
   }
 
   /**

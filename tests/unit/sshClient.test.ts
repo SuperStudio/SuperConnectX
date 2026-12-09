@@ -460,4 +460,26 @@ describe('SshClient 终端模式支持（raw 发送 / PTY 尺寸同步）', () =
     await client.disconnect('s-mask3')
     await srv.close()
   }, 30000)
+
+  it('远端密码提示被分包截断时，跨块拼接后仍能开启敏感窗口', async () => {
+    const srv = await startServer(makeHostKey())
+    const client = makeClient(fs.mkdtempSync(path.join(os.tmpdir(), 'scx-mask4-')))
+    await client.start(
+      { host: '127.0.0.1', port: srv.port, username: 'scx', password: 'scxpass', sessionId: 's-mask4' } as any,
+      () => {}, () => {}, () => {}
+    )
+
+    const connData = client.sshConnectionData.get('s-mask4')!
+    connData.buffer = Buffer.from('Pass', 'utf8')
+    ;(client as any).processBuffer('s-mask4')
+    connData.buffer = Buffer.from('word: ', 'utf8')
+    ;(client as any).processBuffer('s-mask4')
+
+    const echoes: string[] = []
+    await client.send('s-mask4', 'mysecret', (s: string) => echoes.push(s), { raw: true })
+    expect(echoes).toEqual(['***'])
+
+    await client.disconnect('s-mask4')
+    await srv.close()
+  }, 30000)
 })

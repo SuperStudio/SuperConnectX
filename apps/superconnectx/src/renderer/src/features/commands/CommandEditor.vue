@@ -128,6 +128,34 @@
               />
             </template>
           </el-table-column>
+          <el-table-column v-if="props.connectionType === 'com'" :label="t('commandEditor.columnHex')" width="68" align="center">
+            <template #default="{ row }">
+              <el-checkbox
+                :model-value="resolvePresetEditOptions(row).hexMode"
+                @change="(val: boolean | string | number) => onRowHexModeChange(row, Boolean(val))"
+                @click.stop
+              />
+            </template>
+          </el-table-column>
+          <el-table-column v-if="props.connectionType === 'com'" :label="t('commandEditor.columnNewline')" width="68" align="center">
+            <template #default="{ row }">
+              <el-checkbox
+                :model-value="resolvePresetEditOptions(row).appendNewline"
+                @change="(val: boolean | string | number) => { row.appendNewline = Boolean(val); updateCommand(row) }"
+                @click.stop
+              />
+            </template>
+          </el-table-column>
+          <el-table-column v-if="props.connectionType === 'com'" :label="t('commandEditor.columnCrc')" width="68" align="center">
+            <template #default="{ row }">
+              <el-checkbox
+                :model-value="resolvePresetEditOptions(row).appendCrc"
+                :disabled="!resolvePresetEditOptions(row).hexMode"
+                @change="(val: boolean | string | number) => { row.appendCrc = Boolean(val); updateCommand(row) }"
+                @click.stop
+              />
+            </template>
+          </el-table-column>
         </el-table>
       </div>
     </div>
@@ -155,6 +183,7 @@ import { useI18n } from 'vue-i18n'
 import Sortable from 'sortablejs'
 import eventBus from '../../utils/EventBus'
 import { TOOLTIP_SHOW_AFTER } from '../../utils/constants'
+import { resolvePresetEditOptions } from '../diagnostics/hex'
 
 const { t } = useI18n()
 
@@ -179,6 +208,9 @@ interface PresetCommand {
   command: string
   delay: number
   seqNum: number
+  hexMode?: boolean
+  appendNewline?: boolean
+  appendCrc?: boolean
 }
 
 const searchKeyword = ref('')
@@ -394,7 +426,10 @@ const initSortable = () => {
         command: cmd.command,
         delay: cmd.delay,
         seqNum: i + 1,
-        groupId: cmd.groupId
+        groupId: cmd.groupId,
+        ...(typeof cmd.hexMode === 'boolean' ? { hexMode: cmd.hexMode } : {}),
+        ...(typeof cmd.appendNewline === 'boolean' ? { appendNewline: cmd.appendNewline } : {}),
+        ...(typeof cmd.appendCrc === 'boolean' ? { appendCrc: cmd.appendCrc } : {})
       }))
 
       for (const update of updates) {
@@ -406,6 +441,16 @@ const initSortable = () => {
   })
 }
 
+const onRowHexModeChange = (row: PresetCommand, enabled: boolean) => {
+  row.hexMode = enabled
+  if (enabled) {
+    row.appendNewline = false
+  } else {
+    row.appendCrc = false
+  }
+  void updateCommand(row)
+}
+
 const updateCommand = async (row: PresetCommand) => {
   try {
     await window.storageApi.updatePresetCommand({
@@ -414,7 +459,10 @@ const updateCommand = async (row: PresetCommand) => {
       command: row.command,
       delay: row.delay,
       seqNum: row.seqNum,
-      groupId: row.groupId
+      groupId: row.groupId,
+      ...(typeof row.hexMode === 'boolean' ? { hexMode: row.hexMode } : {}),
+      ...(typeof row.appendNewline === 'boolean' ? { appendNewline: row.appendNewline } : {}),
+      ...(typeof row.appendCrc === 'boolean' ? { appendCrc: row.appendCrc } : {})
     })
     // 通知其他组件刷新命令列表
     eventBus.emit('presetCommandsChanged', props.connectionType)
@@ -529,7 +577,10 @@ const insertCommandAbove = async () => {
           command: cmd.command,
           delay: cmd.delay,
           seqNum: (cmd.seqNum ?? 999) + 1,
-          groupId: cmd.groupId
+          groupId: cmd.groupId,
+          ...(typeof cmd.hexMode === 'boolean' ? { hexMode: cmd.hexMode } : {}),
+          ...(typeof cmd.appendNewline === 'boolean' ? { appendNewline: cmd.appendNewline } : {}),
+          ...(typeof cmd.appendCrc === 'boolean' ? { appendCrc: cmd.appendCrc } : {})
         })
       }
     }

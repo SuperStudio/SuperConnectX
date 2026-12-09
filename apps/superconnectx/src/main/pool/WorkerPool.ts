@@ -49,6 +49,8 @@ export interface MainToWorkerMessage {
    * true 时不追加换行等结束符，以便 Ctrl+C 这类控制字符能原样送达服务端 PTY。
    */
   raw?: boolean
+  /** 载荷来源：'hex' 表示按原始字节发送（如 MCP 二进制发送） */
+  source?: 'hex' | 'text'
 }
 
 interface WorkerEntry {
@@ -458,7 +460,8 @@ export default class WorkerPool {
         type: 'send',
         sessionId: normalizedSessionId,
         command,
-        raw: options?.raw === true
+        raw: options?.raw === true,
+        source: options?.source
       })
 
       return {

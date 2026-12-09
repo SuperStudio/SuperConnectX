@@ -15,7 +15,9 @@ export default class ConnectionStateManager {
   private connectionTypeMap = new Map<string, string>()
   private ftpModeMap = new Map<string, string>()
   private sessionInfoMap = new Map<string, SessionSummary>()
-  private receiveBufferMap = new Map<string, string[]>()
+  private receiveBufferMap = new Map<string, Array<{ seq: number; data: string }>>()
+  private receiveSeqMap = new Map<string, number>()
+  private closeListeners = new Set<(sessionId: string) => void>()
 
   // 外部依赖（由 IpcConnector 注入）
   private windows: { mainWindow?: BrowserWindow | null } = { mainWindow: undefined }
@@ -58,11 +60,23 @@ export default class ConnectionStateManager {
   setSessionInfo(info: SessionSummary): void {
     this.sessionInfoMap.set(info.sessionId, { ...info })
     if (!this.receiveBufferMap.has(info.sessionId)) this.receiveBufferMap.set(info.sessionId, [])
+    if (!this.receiveSeqMap.has(info.sessionId)) this.receiveSeqMap.set(info.sessionId, 0)
   }
 
   updateSessionState(sessionId: string, state: SessionSummary['state']): void {
     const current = this.sessionInfoMap.get(sessionId)
     if (current) this.sessionInfoMap.set(sessionId, { ...current, state })
+  }
+
+  hasSession(sessionId: string): boolean {
+    return this.sessionInfoMap.has(sessionId)
+  }
+
+  onSessionClosed(listener: (sessionId: string) => void): () => void {
+    this.closeListeners.add(listener)
+    return () => {
+      this.closeListeners.delete(listener)
+    }
   }
 
   listSessions(): SessionSummary[] {
@@ -87,19 +101,43 @@ export default class ConnectionStateManager {
    * 连接关闭时的统一清理逻辑（4 处重复代码的合并）
    */
   cleanupOnClose(sessionId: string): void {
-    this.logger?.flushConnLog(sessionId)
-    this.receiveHexMap.delete(sessionId)
-    this.logTimestampMap.delete(sessionId)
-    this.connectionTypeMap.delete(sessionId)
-    this.ftpModeMap.delete(sessionId)
-    this.sessionInfoMap.delete(sessionId)
-    this.receiveBufferMap.delete(sessionId)
+    const id = String(sessionId)
+    this.logger?.flushConnLog(id)
+    this.receiveHexMap.delete(id)
+    this.logTimestampMap.delete(id)
+    this.connectionTypeMap.delete(id)
+    this.ftpModeMap.delete(id)
+    this.sessionInfoMap.delete(id)
+    this.receiveBufferMap.delete(id)
+    this.receiveSeqMap.delete(id)
+
+    for (const listener of this.closeListeners) {
+      try {
+        listener(id)
+      } catch {
+        // 单个监听异常不影响其余关闭清理
+      }
+    }
 
     // 通知渲染进程
     const wc = this.windows.mainWindow?.webContents
     if (wc && !wc.isDestroyed()) {
       wc.send('on-connect-close', sessionId)
     }
+  }
+
+  /**
+   * 建连失败时的静默状态回收（未真正打开连接，不向渲染进程广播断开事件）
+   */
+  removeFailedSession(sessionId: string): void {
+    const id = String(sessionId)
+    this.receiveHexMap.delete(id)
+    this.logTimestampMap.delete(id)
+    this.connectionTypeMap.delete(id)
+    this.ftpModeMap.delete(id)
+    this.sessionInfoMap.delete(id)
+    this.receiveBufferMap.delete(id)
+    this.receiveSeqMap.delete(id)
   }
 
   /**
@@ -114,10 +152,13 @@ export default class ConnectionStateManager {
    * 发送数据到渲染进程
    */
   sendDataToRenderer(sessionId: string, data: string, timestamp: string, isHex: boolean): void {
-    const buffer = this.receiveBufferMap.get(sessionId) ?? []
-    buffer.push(data)
+    const id = String(sessionId)
+    const buffer = this.receiveBufferMap.get(id) ?? []
+    const nextSeq = (this.receiveSeqMap.get(id) ?? 0) + 1
+    this.receiveSeqMap.set(id, nextSeq)
+    buffer.push({ seq: nextSeq, data })
     if (buffer.length > 2_000) buffer.splice(0, buffer.length - 2_000)
-    this.receiveBufferMap.set(sessionId, buffer)
+    this.receiveBufferMap.set(id, buffer)
     const wc = this.windows.mainWindow?.webContents
     if (!wc || wc.isDestroyed()) return
     wc.send('on-recv-data', {
@@ -128,11 +169,30 @@ export default class ConnectionStateManager {
     })
   }
 
+  getReceiveCursor(sessionId: string): number {
+    return this.receiveSeqMap.get(String(sessionId)) ?? 0
+  }
+
   readSession(sessionId: string, maxLines = 500): { sessionId: string; lines: string[]; truncated: boolean } {
-    const buffer = this.receiveBufferMap.get(sessionId)
+    const buffer = this.receiveBufferMap.get(String(sessionId))
     if (!buffer) throw new Error(`Session not found: ${sessionId}`)
-    const lines = buffer.slice(-Math.min(Math.max(maxLines, 1), 2_000))
-    return { sessionId, lines, truncated: lines.length < buffer.length }
+    const slice = buffer.slice(-Math.min(Math.max(maxLines, 1), 2_000))
+    return { sessionId, lines: slice.map((entry) => entry.data), truncated: slice.length < buffer.length }
+  }
+
+  readSessionSince(
+    sessionId: string,
+    afterCursor: number,
+    maxLines = 500
+  ): { sessionId: string; lines: string[]; truncated: boolean; cursor: number } {
+    const id = String(sessionId)
+    const buffer = this.receiveBufferMap.get(id)
+    if (!buffer) throw new Error(`Session not found: ${sessionId}`)
+    const newer = buffer.filter((entry) => entry.seq > afterCursor)
+    const limit = Math.min(Math.max(maxLines, 1), 2_000)
+    const slice = newer.slice(-limit)
+    const cursor = slice.length > 0 ? slice[slice.length - 1].seq : Math.max(afterCursor, this.receiveSeqMap.get(id) ?? 0)
+    return { sessionId, lines: slice.map((entry) => entry.data), truncated: slice.length < newer.length, cursor }
   }
 
 }

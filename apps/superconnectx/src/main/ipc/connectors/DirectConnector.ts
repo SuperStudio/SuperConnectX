@@ -126,6 +126,9 @@ export default class DirectConnector {
     return await client.send(
       conn.sessionId, command,
       (dataStr: string) => {
+        // 终端模式下的交互按键（raw=true 且非二进制 hex）由远端回显形成整洁的所见即所得日志，
+        // 不单独写逐字 SEND 记录，避免碎行与密码回显关闭时的风险。
+        if (options?.raw === true && options?.source !== 'hex') return
         if (!this.logger) return
         // dataStr 已由客户端（ComClient/TelnetClient/SshClient）自行脱敏，这里不再二次处理
         const showTimestamp = this.stateManager.getLogTimestamp(conn.sessionId)

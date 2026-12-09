@@ -35,7 +35,7 @@ const { t } = useI18n()
 import UnifiedTerminal from './UnifiedTerminal.vue'
 import { fromRawConnection } from '../../features/connections/protocol'
 import { useTerminal } from './useTerminal'
-import { formatReceivedData, recvDisplayText } from './useTerminalDisplayText'
+import { formatReceivedData, recvDisplayText, sendDisplayText } from './useTerminalDisplayText'
 
 const MAX_RETRY_COUNT = 1000
 const RETRY_INTERVAL_MS = 3000
@@ -87,6 +87,7 @@ const stopRetry = ref(false)
 let preventAutoReconnect = false
 let removeDataListener: (() => void) | null = null
 let removeCloseListener: (() => void) | null = null
+let removeMcpTxListener: (() => void) | null = null
 let connectGeneration = 0
 let connectAttemptQueue = Promise.resolve()
 
@@ -396,10 +397,9 @@ const registerConnectionListeners = (generation: number) => {
     if (generation !== connectGeneration || String(data.connId) !== sessionId) return
     terminal.totalRxSize += data.data.length
     unifiedTerminalRef.value?.updateRxBytes(data.data.length)
-    // 终端模式下必须由 xterm 自行解析 ANSI（光标移动/清屏），
-    // 不能套用日志视图的时间戳与标签加工，否则控制序列会被污染。
+    // 终端模式下必须由 xterm 自行解析 ANSI（光标移动/清屏），同时传时间戳供日志视图同步使用
     if (terminalMode.value) {
-      unifiedTerminalRef.value?.writeToTerminal?.(data.data)
+      unifiedTerminalRef.value?.writeToTerminal?.(data.data, data.timestamp)
       return
     }
     const recvLabel = recvDisplayText.value ? `${recvDisplayText.value} ` : ''
@@ -629,6 +629,10 @@ onBeforeUnmount(() => {
   preventAutoReconnect = true
   cancelConnectLifecycle()
   cleanup()
+  if (removeMcpTxListener) {
+    removeMcpTxListener()
+    removeMcpTxListener = null
+  }
   stopConnection().catch((error) => {
     console.error('Failed to disconnect on unmount:', error)
   })
@@ -638,6 +642,13 @@ onMounted(() => {
   // 连线前先应用终端模式偏好（SSH 默认进入终端模式），
   // 避免 xterm 挂载过晚导致首屏仍是日志视图、用户看到闪烁切换。
   loadTerminalModePreference()
+  if (removeMcpTxListener) removeMcpTxListener()
+  removeMcpTxListener = window.connectApi.onMcpTx?.((evt) => {
+    if (String(evt.sessionId) !== String(props.connection.sessionId)) return
+    terminal.totalTxSize += evt.byteLength
+    unifiedTerminalRef.value?.updateTxBytes(evt.byteLength)
+    unifiedTerminalRef.value?.appendToTerminal(`\n[${evt.timestamp}] [MCP] ${sendDisplayText.value} ${evt.displayCommand}\n`)
+  }) ?? null
   if (props.autoConnect) {
     connect()
   }

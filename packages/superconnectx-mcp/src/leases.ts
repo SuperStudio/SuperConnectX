@@ -42,6 +42,10 @@ export class WriteLeaseManager {
     this.leases.delete(sessionId)
   }
 
+  clearAll(): void {
+    this.leases.clear()
+  }
+
   private expire(): void {
     const now = Date.now()
     for (const [sessionId, lease] of this.leases) {

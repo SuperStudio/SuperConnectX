@@ -62,8 +62,14 @@ export default class ComSettingsStorage {
   }
 
   getSettings(comName: string): ComPortSettings | null {
-    const all = this.storageData.get('ports') as StoredData['ports'] || {}
-    return all[comName] || null
+    const all = (this.storageData.get('ports') as StoredData['ports']) || {}
+    if (all[comName]) return all[comName]
+    if (/^com\d+$/i.test(comName)) {
+      const upper = comName.toUpperCase()
+      const matched = Object.entries(all).find(([key]) => key.toUpperCase() === upper)
+      if (matched) return matched[1]
+    }
+    return null
   }
 
   saveSettings(comName: string, settings: ComPortSettings): void {
