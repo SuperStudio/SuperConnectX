@@ -149,9 +149,8 @@ def smoke(source, version=None):
             (windows / "superconnectx.exe").touch()
             macos = root / "SuperConnectX.app" / "Contents" / "MacOS"
             macos.mkdir(parents=True)
-            for directory in (macos, windows):
-                managed = directory / exe.name
-                shutil.copy2(exe, managed)
+
+            def check_managed(managed):
                 check_doctor(managed, True)
                 # 完整包内的 cx 应在发出网络请求之前拒绝自行更新。
                 blocked = subprocess.run(
@@ -163,6 +162,18 @@ def smoke(source, version=None):
                 )
                 assert blocked.returncode == 1 and "完整包".encode() in blocked.stderr
                 assert managed.read_bytes() == exe.read_bytes()
+
+            for directory in (macos, windows):
+                program = directory / exe.name
+                shutil.copy2(exe, program)
+                check_managed(program)
+            if os.name == "posix":
+                # 复现从用户命令目录启动软链接，检查更新保护不会随入口改变。
+                link = root / ".local" / "bin" / exe.name
+                link.parent.mkdir(parents=True)
+                link.symlink_to(macos / exe.name)
+                check_managed(link)
+                assert link.is_symlink()
             raw = b"ready\r\nERROR timeout\r\n"
             assert json.loads(run("rec", "-", "-o", "demo.log", "--json", data=raw))[
                 "bytes"

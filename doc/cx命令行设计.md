@@ -12,15 +12,18 @@
 | Linux deb | `/usr/bin/cx` |
 | Windows NSIS | 安装目录中的 `cx.exe` |
 
-安装程序不会替换用户已有的同名命令。macOS 可按以下方式创建链接，前提是 `~/.local/bin` 已在 PATH 中。若链接已存在，请确认其来源。
+在 macOS 上把应用拖入「应用程序」后，终端不会自动出现 `cx` 命令。可先运行 `/Applications/SuperConnectX.app/Contents/MacOS/cx -v` 检查包内程序。若提示 `command not found: cx`，先用 `command -v cx` 检查是否已有同名命令。确认没有冲突后，在已加入 PATH 的 `~/.local/bin` 下创建链接。
 
 ```sh
 mkdir -p "$HOME/.local/bin"
 ln -s /Applications/SuperConnectX.app/Contents/MacOS/cx "$HOME/.local/bin/cx"
+command -v cx
 cx -v
 cx doctor --json
 cx update --check
 ```
+
+若 `~/.local/bin` 不在 PATH 中，当前终端可执行 `export PATH="$HOME/.local/bin:$PATH"`，长期使用可将这行加入自己的 shell 配置。链接指向桌面包时，`cx doctor --json` 应返回 `"managed": true`。早期预发布版本可能把链接误判为独立安装，遇到这种情况请直接用应用包内的绝对路径启动。
 
 `-v`、`-V`、`--version` 和 `version` 输出版本、编译目标、UTC 编译时间、提交摘要与 Rust 编译器。`--json` 另列平台、架构和更新仓库。`doctor` 显示实际路径、配置目录、签名能力和安装类型。`managed=true` 表示由桌面包管理。独立版运行 `cx update` 确认安装，无人值守使用 `cx update --yes`。未内置公钥时只允许查询，详见[升级配置](应用内升级.md)。
 

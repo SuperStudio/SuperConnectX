@@ -21,6 +21,14 @@ pub fn enabled() -> bool {
     !KEY.is_empty()
 }
 pub fn managed(path: &Path) -> bool {
+    // macOS 从 PATH 中的软链接启动时可能保留链接路径。入口或实际文件在完整包内
+    // 都交由桌面端更新，避免 cx 单独替换包内程序。
+    bundled_path(path)
+        || path
+            .canonicalize()
+            .is_ok_and(|target| target != path && bundled_path(&target))
+}
+fn bundled_path(path: &Path) -> bool {
     path.ancestors()
         .any(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("app")))
         || path == Path::new("/usr/bin/cx")
@@ -287,6 +295,24 @@ pub fn run(check: bool, yes: bool, json: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn linked_cli_preserves_its_installation_type() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        let app = dir.path().join("SuperConnectX.app/Contents/MacOS");
+        fs::create_dir(&bin).unwrap();
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("cx"), []).unwrap();
+        fs::write(dir.path().join("standalone"), []).unwrap();
+        symlink("../SuperConnectX.app/Contents/MacOS/cx", bin.join("cx")).unwrap();
+        symlink("../standalone", bin.join("independent")).unwrap();
+        assert!(managed(&bin.join("cx")));
+        assert!(!managed(&bin.join("independent")));
+    }
+
     #[test]
     fn no_desktop_substitution_or_unsigned_release() {
         let cur = Version::parse("2.0.0").unwrap();
