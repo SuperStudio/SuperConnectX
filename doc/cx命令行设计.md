@@ -6,24 +6,15 @@
 
 在发行页选择 `SuperConnectX-v<版本>-<平台>-cli.tar.gz` 或 Windows 的 `-cli.zip`，核对同页 `SHA256SUMS` 后解压。归档只有一个 `cx` 或 `cx.exe`。先执行 `./cx -v` 或 `.\cx.exe -v`，再视需要把所在目录加入 PATH。
 
-| 完整包 | 程序位置 |
-| --- | --- |
-| macOS | `/Applications/SuperConnectX.app/Contents/MacOS/cx`，按实际安装目录调整 |
-| Linux deb | `/usr/bin/cx` |
-| Windows NSIS | 安装目录中的 `cx.exe` |
+完整包会按系统注册命令。安装后新开终端，再运行 `cx -v` 和 `cx doctor --json`。随桌面安装的程序应显示 `"managed": true`。
 
-在 macOS 上把应用拖入「应用程序」后，终端不会自动出现 `cx` 命令。可先运行 `/Applications/SuperConnectX.app/Contents/MacOS/cx -v` 检查包内程序。若提示 `command not found: cx`，先用 `command -v cx` 检查是否已有同名命令。确认没有冲突后，在已加入 PATH 的 `~/.local/bin` 下创建链接。
+| 完整包 | 何时可以使用 `cx` | 如果找不到命令 |
+| --- | --- | --- |
+| macOS Apple Silicon / Intel | 拖入 `/Applications` 或 `~/Applications` 后首次打开，自动创建 `~/.local/bin/cx` 链接。若启动环境只有 `~/bin` 在 PATH 中则优先用它 | 选择「工具 → 启用终端命令 cx…」。确认后仅在 zsh 或 bash 的用户配置末尾追加路径。已存在的命令、链接和经重定向的目录会保留 |
+| Windows x64 | NSIS 安装结束后将安装目录追加到当前用户 PATH，卸载时仅移除安装器新增的那一项 | 完全退出终端并重新启动，运行 `where.exe cx` 检查优先级。也可直接运行安装目录下的 `cx.exe` |
+| Linux x64 | 安装 deb 后由系统包管理器提供 `/usr/bin/cx` | 运行 `command -v cx` 并核对 `/usr/bin` 是否在 PATH 中 |
 
-```sh
-mkdir -p "$HOME/.local/bin"
-ln -s /Applications/SuperConnectX.app/Contents/MacOS/cx "$HOME/.local/bin/cx"
-command -v cx
-cx -v
-cx doctor --json
-cx update --check
-```
-
-若 `~/.local/bin` 不在 PATH 中，当前终端可执行 `export PATH="$HOME/.local/bin:$PATH"`，长期使用可将这行加入自己的 shell 配置。链接指向桌面包时，`cx doctor --json` 应返回 `"managed": true`。早期预发布版本可能把链接误判为独立安装，遇到这种情况请直接用应用包内的绝对路径启动。
+Mac 上不会修改挂载镜像、下载目录或测试环境里的命令入口。可运行 `/Applications/SuperConnectX.app/Contents/MacOS/cx -v` 检查包内程序。若应用已移走，请用 `ls -l ~/.local/bin/cx` 核对旧链接，避免误删同名程序。启用菜单不会自动修改自定义 shell 配置路径。卸载时也可以删除当时确认添加的 `# SuperConnectX cx` 及其下一行。
 
 `-v`、`-V`、`--version` 和 `version` 输出版本、编译目标、UTC 编译时间、提交摘要与 Rust 编译器。`--json` 另列平台、架构和更新仓库。`doctor` 显示实际路径、配置目录、签名能力和安装类型。`managed=true` 表示由桌面包管理。独立版运行 `cx update` 确认安装，无人值守使用 `cx update --yes`。未内置公钥时只允许查询，详见[升级配置](应用内升级.md)。
 

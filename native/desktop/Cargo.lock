@@ -4530,6 +4530,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",
+ "winreg",
  "zip 2.6.1",
 ]
 

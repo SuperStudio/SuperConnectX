@@ -26,6 +26,7 @@ const menus = {
   工具: {
     settings: '设置',
     shortcuts: '快捷键',
+    ...(/Mac/.test(navigator.platform) ? { enableCx: '启用终端命令 cx…' } : {}),
     checkUpdate: '检查更新',
     ftp: 'FTP 客户端',
     ascii: 'ASCII 码表',

@@ -19,6 +19,8 @@ Check the filename and `SHA256SUMS` on the same release page. Windows setup may 
 
 ## Use
 
+The macOS app links `cx` on first launch from Applications. Windows setup adds its folder to your user PATH. The Linux deb installs `/usr/bin/cx`. Open a new terminal and run `cx -v`. On macOS, use the Tools menu to enable the command if the link directory is missing from PATH.
+
 Open a loopback tab to try the desktop without connecting a device. Serial, TCP, UDP, Telnet and SSH sessions support split views, search and scrollback. A passive FTP client and a local MCP service are available. MCP is disabled by default. For serial access, disconnect the active owner before switching between the GUI and CLI.
 
 Run `./cx` or `.\cx.exe` after extraction. With `cx` on PATH, try these commands without opening a port.

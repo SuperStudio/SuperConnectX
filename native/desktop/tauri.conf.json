@@ -33,6 +33,7 @@
   "bundle": {
     "active": true,
     "windows": {
+      "nsis": { "installMode": "currentUser", "installerHooks": "src/cx-path.nsh" },
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true }
     },
     "icon": [

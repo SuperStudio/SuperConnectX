@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! SuperConnectX 桌面入口。只处理系统选择器返回的文件或自建样本，前端不传文件路径。
+#[cfg(any(windows, target_os = "macos", test))]
+mod cli_path;
 mod commands;
 mod desktop_ui;
 mod ftp;
@@ -318,6 +320,11 @@ fn finish_smoke(app: AppHandle, state: State<'_, Session>, ok: bool, detail: Str
 }
 
 fn main() {
+    // 安装器只维护当前用户的 PATH，处理完即退出，不初始化 WebView 或设备。
+    #[cfg(windows)]
+    if let Some(code) = cli_path::installer_action() {
+        std::process::exit(code);
+    }
     let mut context = tauri::generate_context!();
     // 隐藏测试在慢速机器上可能跨过 WebKit 的后台挂起时间。仅回归进程禁用节流。
     if is_smoke() {
@@ -406,6 +413,10 @@ fn main() {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             } else {
                 app.get_webview_window("main").unwrap().show()?;
+                #[cfg(target_os = "macos")]
+                if let Ok(home) = app.path().home_dir() {
+                    tauri::async_runtime::spawn_blocking(move || cli_path::register_mac(&home));
+                }
             }
             Ok(())
         })

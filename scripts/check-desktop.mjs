@@ -58,6 +58,11 @@ assert.doesNotMatch(
 )
 // 保持普通 Windows 安装包，缺少 WebView2 时由安装程序在线补齐。
 assert.equal(config.bundle.windows.webviewInstallMode.type, 'downloadBootstrapper')
+// Windows 安装器只修改当前用户的 PATH，卸载时必须同步清理本应用添加的项。
+assert.equal(config.bundle.windows.nsis.installMode, 'currentUser')
+const hooks = read('native/desktop/' + config.bundle.windows.nsis.installerHooks)
+for (const hook of ['POSTINSTALL', 'PREUNINSTALL'])
+  assert(hooks.includes('!macro NSIS_HOOK_' + hook), '缺少 cx 命令安装钩子 ' + hook)
 assert.equal(config.build.frontendDist, 'dist')
 assert.equal(config.version, '../../package.json')
 assert.equal(config.app.windows[0].visible, false)

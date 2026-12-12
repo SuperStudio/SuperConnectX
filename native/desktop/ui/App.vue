@@ -98,7 +98,7 @@ const updates = {
   open: (link, version) => invoke('open_project_link', { link, version })
 }
 async function menuAction(action, anchor) {
-  if (['appDir', 'dataDir', 'exit'].includes(action)) {
+  if (['appDir', 'dataDir', 'enableCx', 'exit'].includes(action)) {
     return invoke('desktop_action', { action }).catch((e) => ElMessage.error(String(e)))
   }
   if (action === 'font') return panel.value.chooseFont(anchor)
@@ -282,7 +282,9 @@ onMounted(async () => {
       'import',
       'about'
     ])
-    await mainMenu('工具', 'ascii', ['settings', 'shortcuts', 'checkUpdate'], 'mouseenter')
+    const expectedTools = ['settings', 'shortcuts', 'checkUpdate']
+    if (/Mac/.test(navigator.platform)) expectedTools.push('enableCx')
+    await mainMenu('工具', 'ascii', expectedTools, 'mouseenter')
     await nextTick()
     const asciiDeadline = performance.now() + 4000
     while (document.querySelectorAll('.ascii-table tbody tr').length < 128) {

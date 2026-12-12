@@ -247,6 +247,13 @@ pub async fn desktop_action(
     }
     let target = match action.as_str() {
         "exit" => return window.close().map_err(err),
+        #[cfg(target_os = "macos")]
+        "enableCx" => {
+            return tauri::async_runtime::spawn_blocking(move || crate::cli_path::enable_mac(app))
+                .await
+                .map_err(err)?
+        }
+
         "dataDir" => {
             let path = crate::profiles::directory(&app)?;
             std::fs::create_dir_all(&path).map_err(err)?;
