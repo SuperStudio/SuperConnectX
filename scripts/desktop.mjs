@@ -291,18 +291,23 @@ if (mode === 'test' || mode === 'package') {
     fixture.checkFtp()
     finishPhase('重启并读取持久化配置')
     // 第二次启动仅检查持久化结果，避免复用同一进程的内存状态。
+    // Linux 在 Xvfb 中要重新启动 GTK 和 WebKit 子进程，单独约束这次冷启动。
+    const restoreTimeout = process.platform === 'linux' ? 60000 : 15000
     try {
       execFileSync(app, ['--smoke', '--restore'], {
         ...options,
         env,
-        timeout: 15000,
+        timeout: restoreTimeout,
         windowsHide: true
       })
     } catch (error) {
       if (existsSync(failure)) throw Error('配置恢复失败 ' + JSON.parse(readFileSync(failure, 'utf8')))
+      if (error.code === 'ETIMEDOUT')
+        throw Error(phase + '超时，限制 ' + restoreTimeout + ' ms', { cause: error })
       throw error
     }
     finishPhase(null)
+    console.log('重启并读取持久化配置通过，用时', checks.at(-1).durationMs, 'ms')
   } finally {
     fixture.ftp.close()
     fixture.server.close()

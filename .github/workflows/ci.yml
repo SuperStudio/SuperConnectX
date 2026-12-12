@@ -58,7 +58,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth dbus-daemon
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - name: 新版桌面入口、Rust 格式、升级签名、终端与串口逻辑
         run: npm run verify:desktop
@@ -73,8 +73,10 @@ jobs:
       - name: 桌面打包、Xvfb 窗口验收及 Rust 会话回归
         if: runner.os == 'Linux'
         # 只在本轮 Xvfb 内映射 GTK 窗口，让 WebKit 获得可进行真实命中测试的视口。
-        run: xvfb-run -a -s "-screen 0 1280x900x24" sh -c "SCX_LAB_DISPLAY=\$DISPLAY exec npm run verify:packaged"
+        run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- sh -c "SCX_LAB_DISPLAY=\$DISPLAY exec npm run verify:packaged"
         env:
+          # 虚拟显示器没有辅助功能总线，两个测试进程共用本轮专用的 D-Bus 会话。
+          NO_AT_BRIDGE: '1'
           GDK_BACKEND: x11
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
       - name: 汇总程序体积、日志回放和桌面 MCP
@@ -83,7 +85,7 @@ jobs:
           node --input-type=module <<'JS'
           import { appendFileSync, readFileSync } from 'node:fs'
           const report = JSON.parse(readFileSync('tests/report/desktop-smoke.json', 'utf8'))
-          const { uiBytes, executableBytes, replay, mcp } = report
+          const { uiBytes, executableBytes, replay, mcp, checks } = report
           const mb = (n) => (n / 1000000).toFixed(2)
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             '### ' + report.platform + ' ' + report.arch,
@@ -91,6 +93,7 @@ jobs:
             '- 界面资源嵌入前 ' + mb(uiBytes) + ' MB',
             '- MCP 只读、读写、完整权限分别开放 ' + [mcp.toolCounts.read, mcp.toolCounts.write, mcp.toolCounts.full].join(' / ') + ' 个工具',
             '- 串口回归 ' + (mcp.serialAliasTested ? '独占 PTY 和 COM 编号' : '内存回环'),
+            '- 重启并读取持久化配置 ' + checks.at(-1).durationMs + ' ms',
             '- 回放 ' + replay.rows + ' 行，用时 ' + replay.millis + ' ms，末批挂载 ' + replay.mounted + ' 行',
             ''
           ].join('\n'))
