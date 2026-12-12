@@ -88,6 +88,8 @@ const project = {
     '构建和验证',
     {
       'desktop.mjs': '前端打包、Rust 编译和隐藏验收',
+      'unit-coverage.mjs': '从全量采集结果生成核心报告',
+      'unit-coverage.test.mjs': '覆盖率门槛和缺失文件回归',
       'distribution.mjs': '桌面分发文件',
       'sign-updates.mjs': '签名和发布清单',
       'setup-updater.mjs': '仓库级升级密钥配置',
@@ -99,6 +101,7 @@ const project = {
           'test_cx.py': '隔离环境和 PTY',
           'serial_echo.py': '桌面打包回归的独占伪串口',
           'test_serial_echo.py': '空闲、回显和退出回收',
+          'test_ci_cache.py': '构建缓存范围和旧产物隔离',
           'check_cli_assets.py': '压缩包和 CPU 架构检查',
           'test_cli_assets.py': '错包测试'
         }

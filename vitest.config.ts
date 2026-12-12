@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config'
+import { defineConfig, type ViteUserConfig } from 'vitest/config'
 import { resolve } from 'path'
 
 const commonAlias = {
@@ -66,7 +66,7 @@ const commonCoverage = {
   exclude: ['apps/superconnectx/out/**', 'node_modules/**', 'tests/unit/**', 'tests/integration/**', '**/*.test.ts', '**/__mocks__/**']
 }
 
-export default defineConfig({
+export const unitConfig = {
   test: {
     // 只跑单元测试（默认 vitest run）；workspace 包内测试一并纳入
     include: ['tests/unit/**/*.test.ts', 'packages/*/tests/**/*.test.ts'],
@@ -90,4 +90,6 @@ export default defineConfig({
   resolve: {
     alias: commonAlias
   }
-})
+} satisfies ViteUserConfig
+
+export default defineConfig(unitConfig)

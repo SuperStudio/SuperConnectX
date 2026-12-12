@@ -2,7 +2,7 @@
  * ComClient 测试
  * 使用 mock 的 serialport 库测试 ComClient 核心逻辑
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // Mock serialport（原生模块，测试中无法加载）
 vi.mock('serialport', () => {
@@ -68,7 +68,13 @@ describe('ComClient', () => {
   let client: ComClient
 
   beforeEach(() => {
+    // 串口打开回调继续走 setImmediate，只推进分包、空闲和断开计时器。
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     client = new ComClient()
+  })
+  afterEach(() => {
+    vi.clearAllTimers()
+    vi.useRealTimers()
   })
 
   const startConnection = async (
@@ -175,11 +181,11 @@ describe('ComClient', () => {
       // 每 50ms 发一段不带换行符的数据，持续 500ms（远超默认 50ms 分包超时）
       for (let i = 0; i < 10; i++) {
         send('chunk' + i + ' ')
-        await new Promise((r) => setTimeout(r, 50))
+        await vi.advanceTimersByTimeAsync(50)
       }
 
       // 停止发送后再等一个分包超时 + 余量，最后一段也必须被输出
-      await new Promise((r) => setTimeout(r, 120))
+      await vi.advanceTimersByTimeAsync(120)
 
       // 数据必须已经显示，而不是全压在 buffer 里
       expect(onData).toHaveBeenCalled()
@@ -197,15 +203,15 @@ describe('ComClient', () => {
       const connection = client.serialConnections.get('pending-2')!
       connection.port.emit('data', Buffer.from('partial'))
 
-      // 停留时间未超过 200ms，应继续等待换行符
-      await new Promise((r) => setTimeout(r, 50))
+      // 首次轮询后尚未停留满 50ms，应继续等待换行符
+      await vi.advanceTimersByTimeAsync(50)
 
       expect(onData).not.toHaveBeenCalled()
       expect(connection.buffer.toString()).toBe('partial')
 
       // 换行符在超时前到达，必须作为完整的一行输出（不能被提前拆开）
       connection.port.emit('data', Buffer.from(' line\r\n'))
-      await new Promise((r) => setTimeout(r, 50))
+      await vi.advanceTimersByTimeAsync(50)
 
       expect(onData).toHaveBeenCalledTimes(1)
       expect(onData.mock.calls[0][0].data).toBe('partial line')
@@ -238,7 +244,7 @@ describe('ComClient', () => {
         'data',
         Buffer.concat([Buffer.from('😀').subarray(2), Buffer.from('\r\n')])
       )
-      await new Promise((r) => setTimeout(r, 50))
+      await vi.advanceTimersByTimeAsync(50)
 
       const lastData = onData.mock.calls[onData.mock.calls.length - 1][0].data
       expect(lastData).toBe('😀')
@@ -246,8 +252,6 @@ describe('ComClient', () => {
   })
 
   describe('configurable packet timeout', () => {
-    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-
     it('should default packetTimeout to 50ms', async () => {
       await startConnection('pt-default')
       expect(client.serialConnections.get('pt-default')!.packetTimeout).toBe(50)
@@ -275,7 +279,7 @@ describe('ComClient', () => {
 
       const connection = client.serialConnections.get('pt-custom')!
       connection.port.emit('data', Buffer.from('streaming'))
-      await sleep(80)
+      await vi.advanceTimersByTimeAsync(80)
 
       expect(onData).toHaveBeenCalled()
       expect(connection.buffer.length).toBe(0)
@@ -318,6 +322,13 @@ describe('ComClient', () => {
 
       expect(onData).not.toHaveBeenCalled()
       expect(connection.buffer.length).toBe(10)
+
+      // 关闭分包定时刷新后，独立的空闲刷新仍应在 100ms 边界生效一次。
+      await vi.advanceTimersByTimeAsync(99)
+      expect(onData).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(onData).toHaveBeenCalledTimes(1)
+      expect(onData.mock.calls[0][0].data).toBe('x'.repeat(10))
     }, 10000)
 
     it('should update packetTimeout via updateConfig without reopening the port', async () => {
@@ -408,23 +419,17 @@ describe('ComClient', () => {
       await startConnection('close-timeout')
       const connection = client.serialConnections.get('close-timeout')!
       connection.port.close = vi.fn()
-      vi.useFakeTimers()
+      const disconnectPromise = client.disconnect('close-timeout')
+      await vi.advanceTimersByTimeAsync(5000)
 
-      try {
-        const disconnectPromise = client.disconnect('close-timeout')
-        await vi.advanceTimersByTimeAsync(5000)
+      await expect(disconnectPromise).resolves.toMatchObject({
+        success: false,
+        message: 'Timed out closing serial port after 5000ms'
+      })
+      expect(client.serialConnections.has('close-timeout')).toBe(true)
 
-        await expect(disconnectPromise).resolves.toMatchObject({
-          success: false,
-          message: 'Timed out closing serial port after 5000ms'
-        })
-        expect(client.serialConnections.has('close-timeout')).toBe(true)
-
-        connection.port.emit('close')
-        expect(client.serialConnections.has('close-timeout')).toBe(false)
-      } finally {
-        vi.useRealTimers()
-      }
+      connection.port.emit('close')
+      expect(client.serialConnections.has('close-timeout')).toBe(false)
     })
   })
 })

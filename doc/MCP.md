@@ -34,7 +34,7 @@ pnpm run test:e2e
 pnpm run sync:mcp-skill
 ```
 
-`pnpm test` 会先跑 MCP 包测试，再跑桌面单测。CI 和 Release 使用同一个 `test:mcp` 脚本。
+`pnpm run test:mcp` 可单独验证 MCP 包和 6 组桥接单测。`pnpm test`、CI 和 Release 先用 `test:mcp:packages` 构建命令行并运行包内测试，桥接单测随完整的 Vitest 套件执行一次。
 
 ## 交付
 

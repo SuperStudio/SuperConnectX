@@ -245,6 +245,15 @@ importers:
       iconv-lite:
         specifier: ^0.7.3
         version: 0.7.3
+      istanbul-lib-coverage:
+        specifier: 3.2.2
+        version: 3.2.2
+      istanbul-lib-report:
+        specifier: 3.0.1
+        version: 3.0.1
+      istanbul-reports:
+        specifier: 3.2.0
+        version: 3.2.0
       monaco-editor:
         specifier: ^0.55.1
         version: 0.55.1

@@ -6,6 +6,11 @@ on:
   workflow_dispatch:
   workflow_call:
 
+# 分支和 PR 各自只跑最新提交。手动运行使用独立组，发布工作流的标签任务不互相取消。
+concurrency:
+  group: scx-ci-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+
 permissions:
   contents: read
 
@@ -21,6 +26,16 @@ jobs:
     env:
       # Windows 重定向输出可能默认使用 CP1252，构建、诊断和验收统一使用 UTF-8。
       PYTHONUTF8: '1'
+      # 手动验收和 Release 调用都从干净目录开始，不读写分支构建缓存。
+      SCX_CI_CACHE: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+      SCX_CARGO_WORKSPACES: |
+        native/capture
+        native/codec
+        native/cx
+        native/desktop
+        native/log-engine
+        native/terminal
+        native/terminal-core
       SCX_CLI_ASSET_DIR: ${{ github.workspace }}/native/cx/target/distribution
       SCX_UPDATE_REPO: ${{ github.repository }}
       SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
@@ -30,6 +45,21 @@ jobs:
         with:
           python-version: '3.12'
       - run: rustup component add rustfmt clippy
+      # 只保留第三方依赖。按运行器、架构、工具链和工作区清单区分，提交号不参与依赖键。
+      - name: 恢复 Cargo 依赖编译缓存
+        if: env.SCX_CI_CACHE == 'true'
+        id: rust_cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: scx-v1-${{ matrix.os }}-${{ runner.arch }}
+          cache-bin: false
+          cache-workspace-crates: false
+          cache-on-failure: false
+          workspaces: ${{ env.SCX_CARGO_WORKSPACES }}
+      - name: 核对缓存范围与构建产物隔离
+        env:
+          SCX_RESTORE_STEP: ${{ steps.rust_cache.outcome }}
+        run: python -B scripts/python/test_ci_cache.py
       - name: 校验纯 Rust 依赖、脚本输出、PTY、签名更新逻辑和单文件
         run: python -B scripts/python/cx_release.py verify
       - name: Windows 传统代码页重定向回归
@@ -55,6 +85,10 @@ jobs:
         with:
           node-version: '24'
       - uses: pnpm/action-setup@v4
+        id: pnpm_setup
+        with:
+          cache: ${{ env.SCX_CI_CACHE }}
+          cache_dependency_path: pnpm-lock.yaml
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -81,14 +115,22 @@ jobs:
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
       - name: 汇总程序体积、日志回放和桌面 MCP
         shell: bash
+        env:
+          PNPM_CACHE_HIT: ${{ steps.pnpm_setup.outputs.cache-hit }}
+          RUST_CACHE_HIT: ${{ steps.rust_cache.outputs.cache-hit }}
         run: |
           node --input-type=module <<'JS'
           import { appendFileSync, readFileSync } from 'node:fs'
           const report = JSON.parse(readFileSync('tests/report/desktop-smoke.json', 'utf8'))
           const { uiBytes, executableBytes, replay, mcp, checks } = report
+          const cache = (hit) => process.env.SCX_CI_CACHE !== 'true'
+            ? '已关闭'
+            : hit === 'true' ? '精确命中' : '未精确命中'
           const mb = (n) => (n / 1000000).toFixed(2)
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             '### ' + report.platform + ' ' + report.arch,
+            '- Rust 依赖缓存 ' + cache(process.env.RUST_CACHE_HIT),
+            '- pnpm 依赖缓存 ' + cache(process.env.PNPM_CACHE_HIT),
             '- 运行程序 ' + mb(executableBytes) + ' MB，已包含界面资源',
             '- 界面资源嵌入前 ' + mb(uiBytes) + ' MB',
             '- MCP 只读、读写、完整权限分别开放 ' + [mcp.toolCounts.read, mcp.toolCounts.write, mcp.toolCounts.full].join(' / ') + ' 个工具',
