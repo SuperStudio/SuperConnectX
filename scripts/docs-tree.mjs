@@ -97,6 +97,8 @@ const project = {
         {
           'cx_release.py': '单文件验收与打包',
           'test_cx.py': '隔离环境和 PTY',
+          'serial_echo.py': '桌面打包回归的独占伪串口',
+          'test_serial_echo.py': '空闲、回显和退出回收',
           'check_cli_assets.py': '压缩包和 CPU 架构检查',
           'test_cli_assets.py': '错包测试'
         }

@@ -64,6 +64,9 @@ jobs:
         run: npm run verify:desktop
       - name: Rust 核心、压测、兼容测试和类型检查
         run: npm run verify:core
+      - name: 伪串口长时间空闲、回显和退出回收
+        if: runner.os != 'Windows'
+        run: python -B scripts/python/test_serial_echo.py
       - name: 桌面打包、隐藏窗口验收及 Rust 会话回归
         if: runner.os != 'Linux'
         run: npm run verify:packaged
