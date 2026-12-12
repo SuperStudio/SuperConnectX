@@ -2,22 +2,28 @@
  * useConnectionSidebar - 连接侧边栏纯逻辑测试
  * 测试：串口类型解析、搜索过滤、连接分组
  */
-import { describe, it, expect } from 'vitest'
-import { getSerialPortDisplayName } from '@/renderer/src/features/connections/useConnectionSidebar'
+import { describe, it, expect, vi } from 'vitest'
+import { isSystemDebugPort, getSerialPortDisplayName, useConnectionSidebar } from '@/renderer/src/features/connections/useConnectionSidebar'
+import { parseSerialPortType } from '@/shared/SerialPortType'
+
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 // Extract pure functions from useConnectionSidebar for testing
-function parseSerialPortType(port: { path: string; friendlyName?: string; manufacturer?: string; pnpId?: string }): 'virtual' | 'usb' | 'bluetooth' | 'none' {
-  const text = [port.path, port.friendlyName, port.manufacturer, port.pnpId]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase()
-  if (text.includes('virtual')) return 'virtual'
-  if (text.includes('usb')) return 'usb'
-  if (text.includes('蓝牙') || text.includes('ble') ||
-      text.includes('bluetooth low energy') || text.includes('bluetooth smart') ||
-      text.includes('bluetooth le')) return 'bluetooth'
-  return 'none'
-}
+it('filters hotplug results using the selected types without dropping enumerated ports', () => {
+  const sidebar = useConnectionSidebar()
+  const ports = [{ path: '/dev/ttyACM0' }, { path: '/dev/tty.Headset', type: 'bluetooth' as const }, { path: 'COM1', friendlyName: 'Cable' }]
+  sidebar.handleSerialPortsChanged(ports)
+  expect(sidebar.filteredSerialPorts.value).toHaveLength(ports.length)
+  sidebar.applySettings({ visiblePortTypes: ['usb'] })
+  expect(sidebar.filteredSerialPorts.value.map(port => port.path)).toEqual(['/dev/ttyACM0'])
+  sidebar.applySettings({ visiblePortTypes: ['bluetooth'] })
+  expect(sidebar.filteredSerialPorts.value.map(port => port.path)).toEqual(['/dev/tty.Headset'])
+  sidebar.handleSerialPortsChanged([...ports, { path: '/dev/rfcomm1' }])
+  expect(sidebar.filteredSerialPorts.value).toHaveLength(2)
+  sidebar.applySettings({ visiblePortTypes: [] })
+  expect(sidebar.filteredSerialPorts.value).toHaveLength(0)
+  expect(sidebar.serialPorts.value).toHaveLength(4)
+})
 
 function filterConnections(connections: any[], keyword: string): any[] {
   if (!keyword) return connections
@@ -73,6 +79,18 @@ describe('getSerialPortDisplayName', () => {
 })
 
 describe('parseSerialPortType', () => {
+  it.each([
+    ['BTHENUM\\{service}', 'bluetooth'],
+    ['bthledevice\\instance', 'bluetooth'],
+    ['USB\\VID_1234&PID_0001', 'usb'],
+    ['FTDIBUS\\VID_0403+PID_6001+ABC', 'usb']
+  ])('identifies an unbranded Windows port from %s', (pnpId, expected) => {
+    expect(parseSerialPortType({ path: 'COM8', friendlyName: 'Instrument', pnpId, vendorId: '1234', productId: '0001' })).toBe(expected)
+  })
+
+  it('keeps a USB debug interface on a Bluetooth product in the USB group', () => {
+    expect(parseSerialPortType({ path: 'COM9', pnpId: 'USB\\VID_ABCD', friendlyName: 'Bluetooth Debug' })).toBe('usb')
+  })
   it('should return virtual for ports with virtual in name', () => {
     expect(parseSerialPortType({ path: 'COM55', friendlyName: 'Virtual Serial Port' })).toBe('virtual')
   })
@@ -231,4 +249,33 @@ describe('groupConnections', () => {
     const groups = groupConnections([{ id: 1, name: 'NoType' }])
     expect(groups['other']).toBeDefined()
   })
+})
+
+it('仅识别 macOS 系统调试路径，仍使用其他端口筛选', () => {
+  for (const path of ['/dev/tty.debug-console', '/dev/cu.debug-console']) {
+    expect(isSystemDebugPort(path)).toBe(true)
+    expect(parseSerialPortType({ path })).toBe('none')
+  }
+  expect(isSystemDebugPort('/dev/tty.debug-console2')).toBe(false)
+  expect(isSystemDebugPort('COM4')).toBe(false)
+})
+
+it('通过注入的宿主恢复侧栏，启动不会自行扫描设备', async () => {
+  const storage = {
+    getConnections: vi.fn().mockResolvedValue([{name:'A',connectionType:'tcp'}]),
+    getAppSettings: vi.fn().mockResolvedValue({sidebar:{connectionSortDir:'desc'}}),
+    saveAppSettings: vi.fn().mockResolvedValue(undefined),
+    getSettings: vi.fn().mockResolvedValue({})
+  }
+  const listSerialPorts = vi.fn().mockResolvedValue([{path:'COM3'}])
+  const sidebar = useConnectionSidebar({storage,listSerialPorts})
+  await sidebar.loadSidebarState()
+  await sidebar.loadConnections()
+  expect(sidebar.connectionSortDir.value).toBe('desc')
+  expect(sidebar.connections.value[0].name).toBe('A')
+  expect(listSerialPorts).not.toHaveBeenCalled()
+  await sidebar.loadSerialPorts()
+  expect(sidebar.filteredSerialPorts.value[0].path).toBe('COM3')
+  await sidebar.saveSidebarState()
+  expect(storage.saveAppSettings).toHaveBeenCalledWith(expect.objectContaining({sidebar:expect.objectContaining({connectionSortDir:'desc'})}))
 })

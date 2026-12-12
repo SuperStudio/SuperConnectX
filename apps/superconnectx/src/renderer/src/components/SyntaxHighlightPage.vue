@@ -5,7 +5,12 @@
       <div class="syntax-left-panel">
         <div class="left-panel-header">
           <span class="left-panel-title">{{ t('syntaxSettings.ruleGroups') }}</span>
-          <el-button class="btn-primary" size="small" style="width: auto !important" @click="addGroup">
+          <el-button
+            class="btn-primary"
+            size="small"
+            style="width: auto !important"
+            @click="addGroup"
+          >
             <el-icon><Plus /></el-icon>
           </el-button>
         </div>
@@ -33,12 +38,21 @@
           <div class="right-panel-header">
             <span class="right-panel-title">{{ activeGroup.name }}</span>
             <div class="right-panel-actions">
-              <el-button class="btn-primary" size="small" style="width: auto !important" @click="addRule">{{ t('syntaxSettings.addRule') }}</el-button>
+              <el-button
+                class="btn-primary"
+                size="small"
+                style="width: auto !important"
+                @click="addRule"
+                >{{ t('syntaxSettings.addRule') }}</el-button
+              >
             </div>
           </div>
 
           <div class="rules-table-wrapper">
-            <table v-if="activeGroup.subRules && activeGroup.subRules.length > 0" class="rules-table">
+            <table
+              v-if="activeGroup.subRules && activeGroup.subRules.length > 0"
+              class="rules-table"
+            >
               <thead>
                 <tr>
                   <th class="col-del"></th>
@@ -55,27 +69,119 @@
                     </el-button>
                   </td>
                   <td class="col-type">
-                    <el-select v-model="rule.matchType" size="small" style="width: 100px" @change="onPatternChanged">
-                      <el-option :label="t('syntaxSettings.regex')" value="regex" />
-                      <el-option :label="t('syntaxSettings.keyword')" value="keyword" />
-                    </el-select>
+                    <select
+                      v-model="rule.matchType"
+                      aria-label="匹配方式"
+                      @change="onPatternChanged"
+                    >
+                      <option value="regex">{{ t('syntaxSettings.regex') }}</option>
+                      <option value="keyword">{{ t('syntaxSettings.keyword') }}</option>
+                    </select>
                   </td>
                   <td class="col-style">
                     <div class="style-edit-cell">
-                      <el-tooltip :content="t('syntaxSettings.foreground')" placement="top" effect="dark" :show-after="TOOLTIP_SHOW_AFTER" :enterable="false">
-                        <span class="color-picker-wrap"><el-color-picker v-model="rule.foreground" size="small" :predefine="predefineColors" @change="onStyleChanged" /></span>
+                      <button
+                        type="button"
+                        class="style-toggle"
+                        :aria-pressed="rule.caseSensitive"
+                        :class="{ active: rule.caseSensitive }"
+                        title="区分大小写"
+                        @click="
+                          () => {
+                            rule.caseSensitive = !rule.caseSensitive
+                            onPatternChanged()
+                          }
+                        "
+                      >
+                        Aa
+                      </button>
+                      <el-tooltip
+                        :content="t('syntaxSettings.foreground')"
+                        placement="top"
+                        effect="dark"
+                        :show-after="TOOLTIP_SHOW_AFTER"
+                        :enterable="false"
+                      >
+                        <span class="color-picker-wrap"
+                          ><el-color-picker
+                            v-model="rule.foreground"
+                            size="small"
+                            :predefine="predefineColors"
+                            @change="onStyleChanged"
+                        /></span>
                       </el-tooltip>
-                      <el-tooltip :content="t('syntaxSettings.background')" placement="top" effect="dark" :show-after="TOOLTIP_SHOW_AFTER" :enterable="false">
-                        <span class="color-picker-wrap"><el-color-picker v-model="rule.background" size="small" class="bg-color-picker" :predefine="predefineColors" @change="onStyleChanged" /></span>
+                      <el-tooltip
+                        :content="t('syntaxSettings.background')"
+                        placement="top"
+                        effect="dark"
+                        :show-after="TOOLTIP_SHOW_AFTER"
+                        :enterable="false"
+                      >
+                        <span class="color-picker-wrap"
+                          ><el-color-picker
+                            v-model="rule.background"
+                            size="small"
+                            class="bg-color-picker"
+                            :predefine="predefineColors"
+                            @change="onStyleChanged"
+                        /></span>
                       </el-tooltip>
-                      <el-tooltip :content="t('syntaxSettings.bold')" placement="top" effect="dark" :show-after="TOOLTIP_SHOW_AFTER" :enterable="false">
-                        <span class="style-toggle" :class="{ active: rule.bold }" @click="rule.bold = !rule.bold; onStyleChanged()">B</span>
+                      <el-tooltip
+                        :content="t('syntaxSettings.bold')"
+                        placement="top"
+                        effect="dark"
+                        :show-after="TOOLTIP_SHOW_AFTER"
+                        :enterable="false"
+                      >
+                        <span
+                          class="style-toggle"
+                          :class="{ active: rule.bold }"
+                          @click="
+                            () => {
+                              rule.bold = !rule.bold
+                              onStyleChanged()
+                            }
+                          "
+                          >B</span
+                        >
                       </el-tooltip>
-                      <el-tooltip :content="t('syntaxSettings.italic')" placement="top" effect="dark" :show-after="TOOLTIP_SHOW_AFTER" :enterable="false">
-                        <span class="style-toggle" :class="{ active: rule.italic }" @click="rule.italic = !rule.italic; onStyleChanged()">I</span>
+                      <el-tooltip
+                        :content="t('syntaxSettings.italic')"
+                        placement="top"
+                        effect="dark"
+                        :show-after="TOOLTIP_SHOW_AFTER"
+                        :enterable="false"
+                      >
+                        <span
+                          class="style-toggle"
+                          :class="{ active: rule.italic }"
+                          @click="
+                            () => {
+                              rule.italic = !rule.italic
+                              onStyleChanged()
+                            }
+                          "
+                          >I</span
+                        >
                       </el-tooltip>
-                      <el-tooltip :content="t('syntaxSettings.underline')" placement="top" effect="dark" :show-after="TOOLTIP_SHOW_AFTER" :enterable="false">
-                        <span class="style-toggle" :class="{ active: rule.underline }" @click="rule.underline = !rule.underline; onStyleChanged()">U</span>
+                      <el-tooltip
+                        :content="t('syntaxSettings.underline')"
+                        placement="top"
+                        effect="dark"
+                        :show-after="TOOLTIP_SHOW_AFTER"
+                        :enterable="false"
+                      >
+                        <span
+                          class="style-toggle"
+                          :class="{ active: rule.underline }"
+                          @click="
+                            () => {
+                              rule.underline = !rule.underline
+                              onStyleChanged()
+                            }
+                          "
+                          >U</span
+                        >
                       </el-tooltip>
                     </div>
                   </td>
@@ -112,7 +218,11 @@
             <div ref="previewEditorContainer" class="preview-editor"></div>
           </div>
         </template>
-        <div v-else class="empty-hint" style="flex:1; display:flex; align-items:center; justify-content:center;">
+        <div
+          v-else
+          class="empty-hint"
+          style="flex: 1; display: flex; align-items: center; justify-content: center"
+        >
           {{ t('syntaxSettings.selectGroupHint') }}
         </div>
       </div>
@@ -142,8 +252,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import * as monaco from 'monaco-editor'
+import { ElMessage, ElMessageBox, ElColorPicker } from 'element-plus'
+import * as monaco from '../utils/MonacoJson'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import { getMonacoTheme } from '../utils/MonacoTheme'
 import { getDefaultTerminalFont } from '../utils/FontDetector'
@@ -170,6 +280,12 @@ interface SyntaxRuleGroupLocal {
   previewText?: string
 }
 
+// 数据只通过设置页的串行保存队列落盘，避免切换分类时两个写入者互相覆盖。
+const props = defineProps<{
+  initial: SyntaxRuleGroupLocal[]
+  match: (rules: unknown[], lines: string[]) => Promise<number[][]>
+}>()
+const emit = defineEmits<{ save: [groups: SyntaxRuleGroupLocal[]] }>()
 const groups = ref<SyntaxRuleGroupLocal[]>([])
 const activeGroupId = ref<number | null>(null)
 const activeGroup = ref<SyntaxRuleGroupLocal | null>(null)
@@ -187,96 +303,104 @@ let previewStyleEl: HTMLStyleElement | null = null
 let previewDecorationIds: string[] = []
 let previewApplyTimer: ReturnType<typeof setTimeout> | null = null
 let isSwitchingGroup = false
-const regexCache = new Map<string, RegExp | null>()
+let previewVersion = 0
 const syntaxClassMap = new Map<string, string>()
 
 // 颜色选择器预定义常用颜色
 const predefineColors = [
   // 黑白灰
-  '#ffffff', '#f0f0f0', '#dcdcdc', '#c0c0c0', '#a9a9a9', '#808080', '#696969', '#404040', '#2d2d2d', '#1a1a1a', '#000000',
+  '#ffffff',
+  '#f0f0f0',
+  '#dcdcdc',
+  '#c0c0c0',
+  '#a9a9a9',
+  '#808080',
+  '#696969',
+  '#404040',
+  '#2d2d2d',
+  '#1a1a1a',
+  '#000000',
   // 红色系
-  '#ff0000', '#ff4500', '#dc143c', '#cd5c5c', '#b22222', '#8b0000', '#800000',
+  '#ff0000',
+  '#ff4500',
+  '#dc143c',
+  '#cd5c5c',
+  '#b22222',
+  '#8b0000',
+  '#800000',
   // 橙色系
-  '#ffa500', '#ff8c00', '#ff7f50', '#f4a460',
+  '#ffa500',
+  '#ff8c00',
+  '#ff7f50',
+  '#f4a460',
   // 黄色系
-  '#ffff00', '#ffd700', '#f0e68c', '#daa520',
+  '#ffff00',
+  '#ffd700',
+  '#f0e68c',
+  '#daa520',
   // 绿色系
-  '#00ff00', '#32cd32', '#00fa9a', '#90ee90', '#3cb371', '#2e8b57', '#228b22', '#006400',
+  '#00ff00',
+  '#32cd32',
+  '#00fa9a',
+  '#90ee90',
+  '#3cb371',
+  '#2e8b57',
+  '#228b22',
+  '#006400',
   // 青色系
-  '#00ffff', '#00ced1', '#20b2aa', '#008b8b',
+  '#00ffff',
+  '#00ced1',
+  '#20b2aa',
+  '#008b8b',
   // 蓝色系
-  '#0000ff', '#1e90ff', '#4169e1', '#6495ed', '#4682b4', '#00008b',
+  '#0000ff',
+  '#1e90ff',
+  '#4169e1',
+  '#6495ed',
+  '#4682b4',
+  '#00008b',
   // 紫色系
-  '#800080', '#8b008b', '#9400d3', '#c71585', '#ff1493', '#db7093', '#ba55d3',
+  '#800080',
+  '#8b008b',
+  '#9400d3',
+  '#c71585',
+  '#ff1493',
+  '#db7093',
+  '#ba55d3',
   // 棕色系
-  '#8b4513', '#a0522d', '#d2691e', '#cd853f',
+  '#8b4513',
+  '#a0522d',
+  '#d2691e',
+  '#cd853f',
   // 补充
-  '#ff6347', '#7fffd4', '#ff69b4', '#adff2f', '#00bfff',
+  '#ff6347',
+  '#7fffd4',
+  '#ff69b4',
+  '#adff2f',
+  '#00bfff'
 ]
 
-const loadGroups = async () => {
-  try {
-    const data = await window.storageApi.getSyntaxRuleGroups()
-    console.log('[SyntaxHighlightPage] loadGroups:', { count: data?.length || 0 })
-    window.logApi.info('[SyntaxHighlightPage] loadGroups', { count: data?.length || 0 }).catch(() => {})
-    if (data && Array.isArray(data)) {
-      // 自动为缺少 id 的 subRule 生成 id
-      let maxRuleId = 0
-      data.forEach(g => {
-        g.subRules?.forEach(r => { maxRuleId = Math.max(maxRuleId, r.id || 0) })
-      })
-      // 从 maxRuleId 之后的 100 开始分配
-      let autoRuleId = Math.max(100, maxRuleId + 1)
-      let assignedCount = 0
-      data.forEach(g => {
-        g.subRules?.forEach(r => {
-          if (r.id === undefined || r.id === null) {
-            r.id = autoRuleId++
-            assignedCount++
-          }
-        })
-      })
-      if (assignedCount > 0) {
-        console.log('[SyntaxHighlightPage] loadGroups: auto-assigned', assignedCount, 'subRule IDs, next starts at', autoRuleId)
-      }
-
-      groups.value = data
-      const maxGroupId = data.reduce((max, g) => Math.max(max, g.id || 0), 0)
-      nextGroupId = Math.max(100, maxGroupId + 1)
-      // 重新计算 maxRuleId（包含刚分配的）
-      maxRuleId = 0
-      data.forEach(g => {
-        g.subRules?.forEach(r => { maxRuleId = Math.max(maxRuleId, r.id || 0) })
-      })
-      nextRuleId = Math.max(100, maxRuleId + 1)
-
-      // 自动选中第一个组
-      if (data.length > 0 && !activeGroupId.value) {
-        selectGroup(data[0])
-      }
-    }
-  } catch (e) {
-    console.error('[SyntaxHighlightPage] loadGroups ERROR:', e)
-    window.logApi.error('[SyntaxHighlightPage] loadGroups ERROR', { error: String(e) }).catch(() => {})
+const loadGroups = () => {
+  const data: SyntaxRuleGroupLocal[] = JSON.parse(JSON.stringify(props.initial))
+  for (const group of data) {
+    nextGroupId = Math.max(nextGroupId, group.id + 1)
+    for (const r of group.subRules) nextRuleId = Math.max(nextRuleId, (r.id || 0) + 1)
   }
+  for (const group of data) {
+    for (const r of group.subRules) if (r.id == null) r.id = nextRuleId++
+  }
+  groups.value = data
+  if (data.length) selectGroup(data[0])
+}
+
+const publish = () => {
+  saveTimer = null
+  emit('save', JSON.parse(JSON.stringify(groups.value)))
 }
 
 const saveGroups = () => {
-  // 防抖保存：深拷贝避免 Vue 响应式 Proxy 导致 electron-store 比较/序列化异常
   if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(async () => {
-    saveTimer = null
-    try {
-      const plainData = JSON.parse(JSON.stringify(groups.value))
-      console.log('[SyntaxHighlightPage] saveGroups:', { count: plainData.length, groupIds: plainData.map((g: SyntaxRuleGroupLocal) => g.id) })
-      window.logApi.info('[SyntaxHighlightPage] saveGroups', { count: plainData.length, groupIds: plainData.map((g: SyntaxRuleGroupLocal) => g.id) }).catch(() => {})
-      await window.storageApi.saveSyntaxRuleGroups(plainData)
-      window.dispatchEvent(new CustomEvent('syntax-rules-updated', { detail: plainData }))
-    } catch (e) {
-      console.error('[SyntaxHighlightPage] saveGroups ERROR:', e)
-      window.logApi.error('[SyntaxHighlightPage] saveGroups ERROR', { error: String(e) }).catch(() => {})
-    }
-  }, 150)
+  saveTimer = setTimeout(publish, 180)
 }
 
 const selectGroup = (group: SyntaxRuleGroupLocal) => {
@@ -330,7 +454,7 @@ const deleteGroup = async () => {
         center: true
       }
     )
-    const idx = groups.value.findIndex(g => g.id === activeGroup.value!.id)
+    const idx = groups.value.findIndex((g) => g.id === activeGroup.value!.id)
     if (idx !== -1) {
       groups.value.splice(idx, 1)
       activeGroup.value = null
@@ -400,7 +524,7 @@ const handleContextMenuCopy = () => {
   copied.name = `${copied.name} - ${t('common.copy')}`
   // 为子规则也生成新的 id
   if (copied.subRules) {
-    copied.subRules.forEach(r => {
+    copied.subRules.forEach((r) => {
       r.id = nextRuleId++
     })
   }
@@ -441,6 +565,7 @@ const previewPending = ref(false)
 // 表达式/文本变化：标记待更新，需手动点击"立即预览"
 const onPatternChanged = () => {
   if (isSwitchingGroup) return
+  previewVersion++
   saveGroups()
   previewPending.value = true
 }
@@ -448,6 +573,7 @@ const onPatternChanged = () => {
 // 颜色/字体样式变化：立即应用预览
 const onStyleChanged = () => {
   if (isSwitchingGroup) return
+  previewVersion++
   saveGroups()
   schedulePreviewApply()
 }
@@ -461,17 +587,16 @@ const applyPreviewNow = () => {
 // ---- 预览 Monaco Editor ----
 
 const initPreviewEditor = () => {
-  if (!previewEditorContainer.value) return
+  if (!previewEditorContainer.value || previewEditor) return
 
-  previewModel = monaco.editor.createModel('', 'plaintext')
-  previewEditor = monaco.editor.create(previewEditorContainer.value, {
-    model: previewModel,
+  previewEditor = monaco.createTextEditor(previewEditorContainer.value, {
+    value: '',
+    language: 'plaintext',
     readOnly: false,
     lineNumbers: 'on',
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
     theme: getMonacoTheme(),
-    automaticLayout: true,
     hover: { enabled: false },
     occurrencesHighlight: 'off',
     selectionHighlight: false,
@@ -482,6 +607,8 @@ const initPreviewEditor = () => {
     fontFamily: getDefaultTerminalFont()
   })
 
+  previewModel = previewEditor.getModel()
+  if (!previewModel) return
   // 监听文本变化，同步到 activeGroup.previewText
   previewModel.onDidChangeContent(() => {
     if (!activeGroup.value || !previewModel) return
@@ -510,7 +637,8 @@ const schedulePreviewApply = () => {
   }, 150)
 }
 
-const applyPreviewSyntax = () => {
+const applyPreviewSyntax = async () => {
+  const version = ++previewVersion
   if (!previewEditor || !previewModel || !activeGroup.value) return
 
   // 清除旧的装饰
@@ -523,54 +651,42 @@ const applyPreviewSyntax = () => {
     previewStyleEl.remove()
     previewStyleEl = null
   }
-  regexCache.clear()
   syntaxClassMap.clear()
 
   const rules = activeGroup.value.subRules
   if (!rules || rules.length === 0) return
 
-  const fullText = previewModel.getValue()
-  if (!fullText) return
-
+  // 与真实串口按行匹配，避免 WebView 直接执行可能长时间回溯的表达式。
+  const lines = previewModel.getLinesContent()
+  let hits: number[][]
+  try {
+    hits = await props.match(rules, lines)
+  } catch (e) {
+    if (version === previewVersion) ElMessage.error(String(e))
+    return
+  }
+  if (version !== previewVersion || !previewEditor || !previewModel) return
   const decorations: monaco.editor.IModelDeltaDecoration[] = []
   let classIndex = 0
-
-  for (const rule of rules) {
-    if (!rule.pattern.trim()) continue
-
-    const regex = buildRegexFromRule(rule)
-    if (!regex) continue
-
-    // 为每个唯一的样式组合生成 CSS class
-    const styleKey = `${rule.foreground}|${rule.background}|${rule.bold}|${rule.italic}|${rule.underline}`
+  for (const [line, i, from, to] of hits) {
+    const rule = rules[i]
+    if (!rule) continue
+    const styleKey = [
+      rule.foreground,
+      rule.background,
+      rule.bold,
+      rule.italic,
+      rule.underline
+    ].join('|')
     let className = syntaxClassMap.get(styleKey)
     if (!className) {
-      className = `syntax-preview-hl-${classIndex++}`
+      className = 'syntax-preview-hl-' + classIndex++
       syntaxClassMap.set(styleKey, className)
     }
-
-    // 检测退化正则：以 | 开头/结尾、连续 ||，会导致空匹配死循环
-    if (rule.matchType === 'regex' && /(^\||\|$|\|\|)/.test(rule.pattern.trim())) {
-      continue
-    }
-
-    // 全局匹配，仅用空匹配保护（正常正则是 O(n)，无需数量限制）
-    let match: RegExpExecArray | null
-    while ((match = regex.exec(fullText)) !== null) {
-      // 空匹配保护：退化正则的每个位置都可能产生空匹配，跳过并前进
-      if (match[0].length === 0) {
-        regex.lastIndex++
-        if (regex.lastIndex > fullText.length) break
-        continue
-      }
-
-      const startPos = previewModel.getPositionAt(match.index)
-      const endPos = previewModel.getPositionAt(match.index + match[0].length)
-      decorations.push({
-        range: new monaco.Range(startPos.lineNumber, startPos.column, endPos.lineNumber, endPos.column),
-        options: { inlineClassName: className }
-      })
-    }
+    decorations.push({
+      range: new monaco.Range(line + 1, from + 1, line + 1, to + 1),
+      options: { inlineClassName: className }
+    })
   }
 
   // 注入 CSS 样式
@@ -601,29 +717,6 @@ const applyPreviewSyntax = () => {
   }
 }
 
-const buildRegexFromRule = (rule: SyntaxSubRuleLocal): RegExp | null => {
-  const cacheKey = `${rule.matchType}|${rule.pattern}|${rule.caseSensitive}`
-  const cached = regexCache.get(cacheKey)
-  if (cached !== undefined) return cached
-
-  try {
-    let regex: RegExp | null = null
-    if (rule.matchType === 'keyword') {
-      const keywords = rule.pattern.split(',').map(k => k.trim()).filter(k => k)
-      if (keywords.length === 0) { regexCache.set(cacheKey, null); return null }
-      const escaped = keywords.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      regex = new RegExp(escaped.join('|'), `g${rule.caseSensitive ? '' : 'i'}`)
-    } else {
-      regex = new RegExp(rule.pattern, `g${rule.caseSensitive ? '' : 'i'}`)
-    }
-    regexCache.set(cacheKey, regex)
-    return regex
-  } catch {
-    regexCache.set(cacheKey, null)
-    return null
-  }
-}
-
 const setPreviewText = (text: string) => {
   if (!previewModel) return
   // 避免循环触发 onDidChangeContent
@@ -632,7 +725,17 @@ const setPreviewText = (text: string) => {
 }
 
 // 当切换组时，更新预览文本并自动应用高亮
-watch(activeGroup, (newGroup) => {
+watch(activeGroup, async (newGroup) => {
+  previewVersion++
+  if (!newGroup) {
+    previewEditor?.dispose()
+    previewModel?.dispose()
+    previewEditor = null
+    previewModel = null
+    return
+  }
+  await nextTick()
+  initPreviewEditor()
   if (!previewModel) return
   isSwitchingGroup = true
   if (newGroup) {
@@ -651,7 +754,7 @@ watch(activeGroup, (newGroup) => {
 })
 
 onMounted(async () => {
-  await loadGroups()
+  loadGroups()
   // 初始化预览编辑器
   await nextTick()
   initPreviewEditor()
@@ -661,9 +764,7 @@ onMounted(async () => {
     schedulePreviewApply()
   }
   document.addEventListener('click', closeContextMenuOnClickOutside)
-  document.addEventListener('contextmenu', () => {
-    contextMenuVisible.value = false
-  })
+  document.addEventListener('contextmenu', closeContextMenuOnClickOutside)
 
   // 监听主题切换，动态更新 Monaco Editor 主题
   themeObserver = new MutationObserver(() => {
@@ -671,30 +772,33 @@ onMounted(async () => {
       monaco.editor.setTheme(getMonacoTheme())
     }
   })
-  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme']
+  })
 })
 
 onUnmounted(() => {
-  // 组件卸载时：应用预览 + 立即保存 pending 的数据
-  if (previewPending.value) {
-    applyPreviewSyntax()
-    previewPending.value = false
-  }
+  previewVersion++
   if (saveTimer) {
     clearTimeout(saveTimer)
-    saveTimer = null
-    const plainData = JSON.parse(JSON.stringify(groups.value))
-    window.storageApi.saveSyntaxRuleGroups(plainData).catch(() => {})
-    window.dispatchEvent(new CustomEvent('syntax-rules-updated', { detail: plainData }))
+    publish()
   }
   // 清理预览编辑器
   if (previewApplyTimer) clearTimeout(previewApplyTimer)
-  if (previewStyleEl) { previewStyleEl.remove(); previewStyleEl = null }
-  if (previewEditor) { previewEditor.dispose(); previewEditor = null }
-  if (previewModel) { previewModel.dispose(); previewModel = null }
-  regexCache.clear()
+  if (previewStyleEl) {
+    previewStyleEl.remove()
+    previewStyleEl = null
+  }
+  if (previewEditor) {
+    previewEditor.dispose()
+    previewEditor = null
+  }
+  previewModel?.dispose()
+  previewModel = null
   syntaxClassMap.clear()
   document.removeEventListener('click', closeContextMenuOnClickOutside)
+  document.removeEventListener('contextmenu', closeContextMenuOnClickOutside)
   if (themeObserver) {
     themeObserver.disconnect()
     themeObserver = null
@@ -931,7 +1035,9 @@ onUnmounted(() => {
   border: 1px solid var(--syntax-left-panel-border);
   border-radius: 6px;
   overflow: hidden;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
   background: var(--syntax-preview-bg);
 }
 

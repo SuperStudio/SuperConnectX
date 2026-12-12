@@ -100,10 +100,13 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
-import { ElMessageBox, ElMessage } from 'element-plus'
+import { ElMessageBox, ElMessage, ElTable, ElTableColumn } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
+// 由桌面宿主注入快捷键存储，表格和冲突检测共用。
+const props = defineProps<{ store?: Pick<Window['storageApi'], 'getShortcutActions' | 'getShortcuts' | 'getDefaultShortcuts' | 'saveShortcuts'> }>()
+const storage = props.store ?? window.storageApi
 
 interface ShortcutItem {
   action: string
@@ -121,7 +124,7 @@ const getActionName = (action: string): string => {
 // 加载快捷键命令映射
 const loadShortcutActions = async () => {
   try {
-    const actions = await window.storageApi.getShortcutActions()
+    const actions = await storage.getShortcutActions()
     if (actions && typeof actions === 'object') {
       shortcutActions.value = actions as unknown as Record<string, string>
     }
@@ -332,7 +335,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
 }
 
 // 双击表格行
-const handleRowDblClick = (row: ShortcutItem, _index: number) => {
+const handleRowDblClick = (row: ShortcutItem) => {
   currentEditIndex.value = shortcuts.value.findIndex(s => s.action === row.action)
   currentAction.value = row.action
   previewKeys.value = [...row.keys]
@@ -372,7 +375,7 @@ const confirmShortcut = async () => {
       action: item.action,
       keys: [...item.keys]
     }))
-    await window.storageApi.saveShortcuts(dataToSave)
+    await storage.saveShortcuts(dataToSave)
     // 通知其他组件快捷键已更新
     window.dispatchEvent(new CustomEvent('shortcuts-updated'))
   } catch (error) {
@@ -411,7 +414,7 @@ const canConfirm = computed(() => {
 // 加载快捷键数据
 const loadShortcuts = async () => {
   try {
-    const data = await window.storageApi.getShortcuts()
+    const data = await storage.getShortcuts()
     if (Array.isArray(data) && data.length > 0) {
       shortcuts.value = data
     }
@@ -432,9 +435,9 @@ const restoreDefaults = async () => {
     })
     
     // 获取默认快捷键并保存
-    const defaultShortcuts = await window.storageApi.getDefaultShortcuts()
+    const defaultShortcuts = await storage.getDefaultShortcuts()
     if (Array.isArray(defaultShortcuts) && defaultShortcuts.length > 0) {
-      await window.storageApi.saveShortcuts(defaultShortcuts)
+      await storage.saveShortcuts(defaultShortcuts)
       await loadShortcuts()
       // 通知其他组件快捷键已更新
       window.dispatchEvent(new CustomEvent('shortcuts-updated'))

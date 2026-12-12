@@ -4,7 +4,7 @@ import {
   looksLikeCredential,
   looksLikePasswordPrompt,
   maskSensitiveInput
-} from '../../apps/superconnectx/src/main/utils/SensitiveInput'
+} from '../../tests/reference/apps/superconnectx/src/main/utils/SensitiveInput'
 
 /**
  * 敏感输入脱敏：防止用户密码随协议日志明文落盘

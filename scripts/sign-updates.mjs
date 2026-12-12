@@ -1,0 +1,144 @@
+// 签名只在发布作业执行。用独立的 Node 加密实现复核 Tauri 签名和受保护的版本号。
+import assert from 'node:assert/strict'
+import { createHash, createPublicKey, verify } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { readFileSync, readdirSync, writeFileSync, lstatSync, copyFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { repository, publicKey } from './update-config.mjs'
+
+const targets = {
+  'darwin-aarch64': 'darwin-arm64.app.tar.gz',
+  'darwin-x86_64': 'darwin-x64.app.tar.gz',
+  'windows-x86_64': 'win32-x64.exe',
+  'linux-x86_64': 'linux-x64.deb'
+}
+const suffixes = [
+  'darwin-arm64.dmg',
+  'darwin-x64.dmg',
+  'darwin-arm64.zip',
+  'darwin-x64.zip',
+  ...Object.values(targets)
+]
+export function verifyPackage(data, pub, signature, version, filename) {
+  const decoded = (text) => Buffer.from(text, 'base64').toString('utf8').trim().split(/\r?\n/)
+  const key = Buffer.from(decoded(pub)[1], 'base64')
+  const [, line, comment, last] = decoded(signature)
+  const raw = Buffer.from(line, 'base64')
+  assert(
+    raw.length === 74 &&
+      raw.subarray(0, 2).toString() === 'ED' &&
+      key.length === 42 &&
+      raw.subarray(2, 10).equals(key.subarray(2, 10)),
+    '签名与构建公钥不匹配'
+  )
+  const verifier = createPublicKey({
+    type: 'spki',
+    format: 'der',
+    key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), key.subarray(10)])
+  })
+  const body = raw.subarray(10)
+  assert(
+    verify(null, createHash('blake2b512').update(data).digest(), verifier, body),
+    '文件签名校验失败'
+  )
+  assert(comment.startsWith('trusted comment: '))
+  const trusted = comment.slice('trusted comment: '.length)
+  assert(
+    verify(
+      null,
+      Buffer.concat([body, Buffer.from(trusted)]),
+      verifier,
+      Buffer.from(last, 'base64')
+    ),
+    '签名附注校验失败'
+  )
+  assert(
+    trusted.split('\t').includes('version:' + version) &&
+      trusted.split('\t').includes('file:' + filename),
+    '签名与发布版本或文件名不符'
+  )
+}
+export function sign(file, version, env) {
+  const child = spawnSync(
+    process.execPath,
+    ['node_modules/@tauri-apps/cli/tauri.js', 'signer', 'sign', '--app-version', version, file],
+    { env, stdio: 'ignore' }
+  )
+  assert.equal(child.status, 0, 'Tauri 签名失败，请核对发布环境中的密钥与口令')
+  return readFileSync(file + '.sig', 'utf8').trim()
+}
+// 独立 CLI 不进入桌面 latest.json，防止安装器错误选择同平台的命令行归档。
+export function cliFiles(version) {
+  return [
+    'darwin-arm64-cli.tar.gz',
+    'darwin-x64-cli.tar.gz',
+    'linux-x64-cli.tar.gz',
+    'win32-x64-cli.zip'
+  ]
+    .map((s) => 'SuperConnectX-v' + version + '-' + s)
+    .sort()
+}
+export function prepare(dir, version, repo, key, env, notes, cliDir) {
+  assert(key && env.TAURI_SIGNING_PRIVATE_KEY, '缺少升级公钥或环境签名密钥')
+  const prefix = 'SuperConnectX-v' + version + '-'
+  const files = readdirSync(dir).sort()
+  assert.deepEqual(files, suffixes.map((s) => prefix + s).sort(), '缺失平台产物或混入了旧文件')
+  for (const file of files) {
+    const st = lstatSync(join(dir, file))
+    assert(st.isFile() && st.size > 0 && st.size <= 256 * 1024 * 1024, '发布文件无效 ' + file)
+  }
+  const cli = cliFiles(version)
+  assert.deepEqual(readdirSync(cliDir).sort(), cli, '独立 CLI 附件缺失或版本不符')
+  for (const file of cli) {
+    const stat = lstatSync(join(cliDir, file))
+    assert(stat.isFile() && stat.size > 0 && stat.size <= 64 * 1024 * 1024, 'CLI 归档大小无效')
+  }
+  const platforms = {}
+  for (const [target, suffix] of Object.entries(targets)) {
+    const name = prefix + suffix
+    const file = join(dir, name)
+    const signature = sign(file, version, env)
+    const bytes = readFileSync(file)
+    verifyPackage(bytes, key, signature, version, name)
+    platforms[target] = {
+      signature,
+      url: 'https://github.com/' + repo + '/releases/download/v' + version + '/' + name,
+      size: bytes.length
+    }
+  }
+  const manifest = { version, notes, pub_date: new Date().toISOString(), platforms }
+  writeFileSync(join(dir, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n')
+  for (const file of cli) {
+    const target = join(dir, file)
+    copyFileSync(join(cliDir, file), target)
+    const signature = sign(target, version, env)
+    verifyPackage(readFileSync(target), key, signature, version, file)
+  }
+  const sums = readdirSync(dir)
+    .filter((file) => file !== 'SHA256SUMS')
+    .sort()
+    .map(
+      (file) =>
+        createHash('sha256')
+          .update(readFileSync(join(dir, file)))
+          .digest('hex') +
+        '  ' +
+        file +
+        '\n'
+    )
+    .join('')
+  writeFileSync(join(dir, 'SHA256SUMS'), sums)
+  return manifest
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+  const repo = repository()
+  assert.equal(process.env.GITHUB_REF, 'refs/tags/v' + version)
+  assert.equal(repo, process.env.GITHUB_REPOSITORY)
+  const notes = readFileSync('latest.md', 'utf8')
+  assert.equal(notes.split(/\r?\n/)[0], '# v' + version)
+  prepare('release-assets', version, repo, publicKey(repo), process.env, notes, 'cli-assets')
+  console.log('四个平台升级签名、文件名和版本均已核验')
+}

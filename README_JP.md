@@ -1,150 +1,39 @@
+[中文](README.md) · [English](README_EN.md) · [日本語](README_JP.md)
 
+# SuperConnectX
 
-[中文](README.md) [English](README_EN.md) [日本語](README_JP.md)
+Tauri 2、Rust、Vue 3 を使ったデスクトップ端末と、単独で動作する Rust 製 CLI `cx` を提供します。シリアルドライバー、ポート番号、通信設定、ログ検索エンジンを共有します。
 
+## インストール
 
-<h1 align="center">SuperConnectX</h1>
+[GitHub Releases](../../releases) でプレリリースを含む 2.x の一覧を確認してください。1.x のみの場合は、このリポジトリでは 2.x は未公開です。デスクトップ版には `cx` が含まれます。CLI だけを使う場合は右欄のファイルを展開してください。利用時に npm や Node.js は不要です。
 
-[![LICENSE](https://img.shields.io/badge/license-GPL%203.0-blue)](#)
-[![Star](https://img.shields.io/github/stars/SuperStudio/SuperConnectX?label=Star%20this%20repo)](https://github.com/SuperStudio/SuperConnectX)
-[![Fork](https://img.shields.io/github/forks/SuperStudio/SuperConnectX?label=Fork%20this%20repo)](https://github.com/SuperStudio/SuperConnectX/fork)
+| 環境 | デスクトップ | 単独 CLI |
+| --- | --- | --- |
+| macOS Apple Silicon | darwin-arm64.dmg または .zip | darwin-arm64-cli.tar.gz |
+| macOS Intel | darwin-x64.dmg または .zip | darwin-x64-cli.tar.gz |
+| Windows x64 | win32-x64.exe | win32-x64-cli.zip |
+| Linux x64 | linux-x64.deb | linux-x64-cli.tar.gz |
 
+同じリリースの `SHA256SUMS` と照合してください。Windows で WebView2 がない場合、インストーラーがダウンロードします。macOS は WebKit、Linux は WebKitGTK を使います。
 
-SuperConnectXは、COMやTelnetなどの端末接続をサポートする**スーパー端末ツール**で、完全に**Vibe Coding**で開発されています。
+## 使い方
 
-ダウンロード：[こちらからダウンロード](https://github.com/SuperStudio/SuperConnectX/releases)
+ローカルループバックで端末の操作を確認できます。シリアル、TCP、UDP、Telnet、SSH、画面分割、ログ検索、パッシブ FTP クライアントに対応します。MCP は初期状態で無効です。GUI と CLI で同じポートを使う際は、先に使用中の接続を切断してください。
 
-## macOS へのインストールとアップデート
+展開した `./cx` または `.\cx.exe` を直接実行できます。PATH 設定後、以下のコマンドでポートを開かずに動作を確認できます。
 
-- Apple Silicon Mac（M1/M2/M3/M4 など）では `macos-arm64.dmg`、Intel Mac では `macos-x64.dmg` を選択してください。
-- 現在、本プロジェクトは Apple Developer ID による署名と公証を行っていません。ブラウザから初めてダウンロードしてインストールした場合、macOS が「開発元を確認できません」または「アプリが壊れています」と表示することがあります。まず「システム設定 → プライバシーとセキュリティ」でブロックされたアプリを確認し、「このまま開く」を選択してください。
-- 「このまま開く」が表示されない場合は、本プロジェクトの Releases から取得したアプリであることを確認し、`SHA256SUMS` を検証した上で、ターミナルから次のコマンドを実行してください。
-
-```bash
-xattr -r -d com.apple.quarantine "/Applications/superconnectx.app"
+```sh
+cx -v
+cx doctor --json
+cx send 1 AT --dry-run
+cx update --check
 ```
 
-- 別の場所にインストールした場合は、実際の `.app` のパスに置き換えてください。`/Applications` 全体ではなく、対象アプリだけを指定してください。
-- アプリ内で GitHub Release のメタデータを確認し、現在の CPU アーキテクチャ向けパッケージを判別できます。ただし、macOS の自動インストールには有効なコード署名が必要なため、未署名版では正常完了が保証されません。更新ダイアログの「ダウンロード」から Releases を開き、手動でダウンロードしてアプリを置き換えてください。Gatekeeper に再度ブロックされた場合は、上記の手順を繰り返してください。
+単独版は `cx update`、同梱版はアプリ内の更新機能を使います。1.x のデータをバックアップしてから 2.x を手動でインストールしてください。ログやコマンド履歴には平文が残る場合があります。FTP サーバー、プラグイン、仮想ポート管理、自動バックアップ、バックグラウンド接続の共有は未対応です。
 
+## 開発
 
-![image-20260531221403478](Image/image-20260531221403478.png)
+CLI は `cargo build --release --locked --manifest-path native/cx/Cargo.toml --bin cx` でビルドできます。デスクトップ版には Node.js 24、pnpm、[Tauri の開発環境](https://v2.tauri.app/start/prerequisites/) が必要です。`pnpm install --frozen-lockfile --ignore-scripts` の後に `npm run dev` を実行します。リリース前の検証は `npm run verify:project` です。
 
-
-![star-history](https://api.star-history.com/svg?repos=SuperStudio/SuperConnectX&type=Date)
-
-# 機能の革新
-
-1. シリアルポート機能は [SuperCom](https://github.com/SuperStudio/SuperCom) から完全に継承
-
-2. Telnet機能に対応
-
-# ソフトウェアの特徴
-
-## シンタックスハイライト
-
-<img src="Image/image-20260712223054054.png" alt="image-20260712223054054" style="zoom:80%;" />
-
-<img src="Image/image-20260712223112569.png" alt="image-20260712223112569" style="zoom:80%;" />
-
-## 画面分割
-
-<img src="Image/image-20260712223133963.png" alt="image-20260712223133963" style="zoom:80%;" />
-
-タブのドラッグ＆ドロップに対応
-
-<img src="Image/image-20260712223431638.png" alt="image-20260712223431638" style="zoom:80%;" />
-
-## コマンドエディタ
-
-<img src="Image/image-20260712223209692.png" alt="image-20260712223209692" style="zoom:80%;" />
-
-コマンドのループ一括実行
-
-<img src="Image/2.gif" alt="2" style="zoom:80%;" />
-
-
-
-## シリアルCRCチェック
-
-<img src="Image/image-20260712223233500.png" alt="image-20260712223233500" style="zoom:80%;" />
-
-## テーマ - ダーク / ライトモード
-
-<img src="Image/image-20260712212608912.png" alt="image-20260712212608912" style="zoom:80%;" />
-
-<img src="Image/image-20260712212627051.png" alt="image-20260712212627051" style="zoom:80%;" />
-
-## 複数接続のサポート
-
-COM / Telnet / FTP
-
-<img src="Image/image-20260712212729695.png" alt="image-20260712212729695" style="zoom:80%;" />
-
-<img src="Image/image-20260712222905898.png" alt="image-20260712222905898" style="zoom:80%;" />
-
-<img src="Image/image-20260712222929409.png" alt="image-20260712222929409" style="zoom:80%;" />
-
-## 仮想シリアルポートエミュレーション
-
-<img src="Image/image-20260809175628990.png" alt="image-20260809175628990" style="zoom:80%;" />
-
-## ショートカットキー
-
-<img src="Image/image-20260712222946297.png" alt="image-20260712222946297" style="zoom:80%;" />
-
-## データのインポート / エクスポート
-
-<img src="Image/image-20260712223001191.png" alt="image-20260712223001191" style="zoom:80%;" />
-
-## フォント、折り返しなど
-
-<img src="Image/image-20260712223024396.png" alt="image-20260712223024396" style="zoom:80%;" />
-
-
-
-## 自動更新
-
-<img src="Image/image-20260712223343355.png" alt="image-20260712223343355" style="zoom:80%;" />
-
-# 開発方法
-
-## 環境設定
-
-依存関係のインストール
-
-```bash
-npm install
-```
-
-実行
-
-```bash
-npm run dev
-```
-
-## 開発への参加
-
-VS CodeでCodeBuddy拡張機能をインストールするか、他のエージェントを使用してVibe Codingを行ってください。
-
-<img src="Image/image-20260531221642675.png" alt="image-20260531221642675" style="zoom: 80%;" />
-
-# バージョンリリース
-
-## リリースノートの自動生成
-
-`skills/version-generate.md` の内容をVibe Codingのダイアログに貼り付けてください。
-
-## コードチェック
-
-`npm run typecheck` を実行してください。
-
-## ローカルビルド
-
-`build.bat` を実行してください。
-
-## CI/CD ビルド
-
-`release.bat` を実行すると、GitHub Actionsが自動的に起動し、ビルド完了後に最新のリリースが自動生成されます。
-
-<img src="Image/image-20260531222201852.png" alt="image-20260531222201852" style="zoom:80%;" />
+[ドキュメント](doc/README.md) · [ディレクトリ構成](doc/目录架构.md) · [CLI](doc/cx命令行设计.md) · [CI とリリース](doc/自动测试与发版.md)

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createMcpServer } from '../../apps/superconnectx/src/main/mcp/McpServer'
+import { createMcpServer } from '../../tests/reference/apps/superconnectx/src/main/mcp/McpServer'
 
 describe('createMcpServer', () => {
   it('registers the initial read-only tool set', () => {

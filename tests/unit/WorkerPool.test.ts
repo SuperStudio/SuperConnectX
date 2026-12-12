@@ -312,6 +312,7 @@ describe('WorkerPool', () => {
       oldWorker.emit('message', {
         type: 'data',
         sessionId: 'messages',
+        logDisplayData: true,
         displayData: 'old-data'
       })
       oldWorker.emit('message', {
@@ -334,6 +335,14 @@ describe('WorkerPool', () => {
       expect(onData).toHaveBeenCalledWith('messages', 'new-data', '', false)
       expect(onLog).toHaveBeenCalledTimes(1)
       expect(onLog).toHaveBeenCalledWith('messages', 'new-log', '')
+
+      newWorker.emit('message', {
+        type: 'data', sessionId: 'messages', displayData: 'aa bb', timestamp: 't', isHex: true, logDisplayData: true
+      })
+      expect(onData).toHaveBeenCalledTimes(2)
+      expect(onLog).toHaveBeenCalledTimes(2)
+      expect(onData).toHaveBeenLastCalledWith('messages', 'aa bb', 't', true)
+      expect(onLog).toHaveBeenLastCalledWith('messages', 'aa bb', 't')
     })
 
     it('cleans up a worker when the start request times out', async () => {

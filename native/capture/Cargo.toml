@@ -1,0 +1,14 @@
+[package]
+name = "scx-capture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+scx-log-engine = { path = "../log-engine" }
+ctrlc = { version = "3", features = ["termination"] }
+serde_json = "1"
+serialport = { version = "4.8", default-features = false }
+scx-core = {path="../cx/core"}

@@ -9,6 +9,12 @@ describe('SettingsStorage', () => {
   })
 
   describe('getSettings', () => {
+    it('shows all port types by default and preserves an explicit empty selection', () => {
+      expect(storage.getSettings().visiblePortTypes).toEqual(['usb', 'bluetooth', 'virtual', 'none'])
+      storage.saveSettings({ visiblePortTypes: [] })
+      expect(storage.getSettings().visiblePortTypes).toEqual([])
+    })
+
     it('返回默认设置', () => {
       const settings = storage.getSettings()
       expect(settings.minimizeToTray).toBe(false)
@@ -16,6 +22,7 @@ describe('SettingsStorage', () => {
       expect(settings.autoScroll).toBe(true)
       expect(settings.language).toBe('zh-CN')
       expect(settings.backupInterval).toBe(30)
+      expect(settings.terminalHistoryLines).toBe(10000)
       expect(settings.maxDisplayText).toBe(30)
     })
 

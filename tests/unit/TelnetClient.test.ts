@@ -253,6 +253,34 @@ describe('TelnetClient', () => {
     })
   })
 
+  it('切换终端模式后立即输出无换行提示符，按键不追加换行且日志脱敏', async () => {
+    const onData = vi.fn()
+    const id = 'raw-mode'
+    await client.start({ host: '127.0.0.1', port: 23, username: '', password: '', sessionId: id },
+      onData, vi.fn(), vi.fn())
+    try {
+      const state = client.telnetConnectionData.get(id)!
+      state.buffer = Buffer.from('ready>')
+      ;(client as any).processBuffer(id)
+      expect(onData).not.toHaveBeenCalled()
+      await client.updateConfig(id, { terminalMode: true })
+      ;(client as any).processBuffer(id)
+      expect(onData.mock.calls[0][0].data).toBe('ready>')
+      const write = vi.fn((_data: Buffer, done: () => void) => done())
+      Object.assign(state.connection, { getSocket: () => ({ writable: true, write }) })
+      const onComplete = vi.fn()
+      await client.send(id, '\x1b[A', onComplete, { raw: true })
+      expect(write.mock.calls[0][0]).toEqual(Buffer.from('\x1b[A'))
+      expect(onComplete.mock.calls[0][0]).not.toContain('\x1b[A')
+      await client.updateConfig(id, { terminalMode: false })
+      state.buffer = Buffer.from('partial')
+      ;(client as any).processBuffer(id)
+      expect(onData).toHaveBeenCalledTimes(1)
+    } finally {
+      await client.disconnect(id)
+    }
+  })
+
   describe('receive buffer cap', () => {
     const makeCapInfo = (sessionId: string) => ({
       host: '1.2.3.4', port: 23, username: '', password: '', sessionId

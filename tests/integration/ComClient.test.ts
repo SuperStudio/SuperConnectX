@@ -89,6 +89,29 @@ describe('ComClient', () => {
 
   // ============ send() ============
   describe('send()', () => {
+    it('logs exactly the bytes written for a binary send with text receive mode', async () => {
+      const info = makeComInfo({ receiveHex: false })
+      await client.start(info, onData, onClose, onLog)
+      const port = client.serialConnections.get(info.sessionId)!.port
+      const write = vi.spyOn(port, 'write')
+      const bytes = Buffer.from(Array.from({ length: 256 }, (_, i) => i))
+      const complete = vi.fn()
+      await client.send(info.sessionId, bytes.toString('latin1'), complete, { source: 'hex' })
+      expect(write.mock.calls[0][0]).toEqual(bytes)
+      const formatted = bytes.toString('hex').toUpperCase().match(/../g)!.join(' ')
+      expect(complete).toHaveBeenCalledWith('SEND >>>>>>>>>> ' + formatted)
+    })
+
+    it('keeps non-ASCII text in the selected encoding without guessing binary mode', async () => {
+      const info = makeComInfo({ receiveHex: false, encoding: 'utf8' })
+      await client.start(info, onData, onClose, onLog)
+      const write = vi.spyOn(client.serialConnections.get(info.sessionId)!.port, 'write')
+      const complete = vi.fn()
+      await client.send(info.sessionId, 'café', complete, { source: 'text' })
+      expect(write.mock.calls[0].slice(0, 2)).toEqual(['café', 'utf8'])
+      expect(complete).toHaveBeenCalledWith('SEND >>>>>>>>>> café')
+    })
+
     it('should send data successfully', async () => {
       const info = makeComInfo()
       await client.start(info, onData, onClose, onLog)

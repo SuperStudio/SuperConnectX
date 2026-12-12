@@ -22,13 +22,14 @@
       </template>
     </template>
     <template #status="{ tab: workbenchTab }">
-      <span v-if="getConnectionTab(workbenchTab.id)" v-show="!['commandEditor', 'shortcuts', 'settings', 'virtualPort'].includes(getConnectionTab(workbenchTab.id).connectionType)" class="connection-dot" :class="getConnectionStatus(getConnectionTab(workbenchTab.id))" />
+      <span v-if="getConnectionTab(workbenchTab.id)" v-show="!getConnectionTab(workbenchTab.id).tool && !['commandEditor', 'shortcuts', 'settings', 'virtualPort'].includes(getConnectionTab(workbenchTab.id).connectionType)" class="connection-dot" :title="getConnectionTab(workbenchTab.id).statusText" :class="getConnectionStatus(getConnectionTab(workbenchTab.id))" />
     </template>
     <template #title="{ tab: workbenchTab }">
       <template v-if="getConnectionTab(workbenchTab.id)">
-        <el-tooltip :content="getTitle(getConnectionTab(workbenchTab.id))" placement="top" effect="dark" :enterable="false" :show-after="TOOLTIP_SHOW_AFTER">
+        <el-tooltip :content="getConnectionTab(workbenchTab.id).comName || getTitle(getConnectionTab(workbenchTab.id))" placement="top" effect="dark" :enterable="false" :show-after="TOOLTIP_SHOW_AFTER">
           <span class="tab-title-content">
-            {{ getTitle(getConnectionTab(workbenchTab.id)) }}
+            <span class="tab-device-name">{{ getTitle(getConnectionTab(workbenchTab.id)) }}</span>
+            <span v-if="getConnectionTab(workbenchTab.id).detail" class="tab-remark">{{ getConnectionTab(workbenchTab.id).detail }}</span>
             <el-tooltip v-if="getConnectionTab(workbenchTab.id).connectionType === 'com' && getConnectionTab(workbenchTab.id).comName && serialRemarks[getConnectionTab(workbenchTab.id).comName]" :content="serialRemarks[getConnectionTab(workbenchTab.id).comName]" placement="top" effect="dark" :enterable="false" :show-after="TOOLTIP_SHOW_AFTER">
               <span class="tab-remark">{{ serialRemarks[getConnectionTab(workbenchTab.id).comName] }}</span>
             </el-tooltip>
@@ -143,7 +144,11 @@ const workbenchTabs = computed<WorkbenchTab[]>(() => props.connectionTabs.map(ta
 .connection-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 .connection-dot.connected { background-color: var(--connect-dot-connected); }
 .connection-dot.disconnected { background-color: var(--connect-dot-disconnected); }
-.tab-title-content { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.connection-dot.connecting, .connection-dot.disconnecting, .connection-dot.scanning { background-color: var(--accent-blue); }
+.connection-dot.offline, .connection-dot.failed { background-color: var(--color-danger-red); }
+.connection-dot.selecting, .connection-dot.occupied { background-color: var(--connect-dot-disconnected); }
+.tab-title-content { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+.tab-device-name { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
 .tab-remark { color: var(--tab-remark); max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 4px; font-size: 12px; }
 .tab-action-btn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; border-radius: 3px; opacity: 0; transition: opacity 0.15s; cursor: pointer; background-size: contain; background-repeat: no-repeat; background-position: center; }
 .tab-action-btn::before { content: '×'; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 14px; line-height: 1; color: var(--tab-close); }

@@ -12,7 +12,7 @@
 
       <!-- 搜索框 -->
       <div class="sidebar-search">
-        <el-input v-model="searchKeyword" size="small" :placeholder="t('commandEditor.searchPlaceholder')" prefix-icon="Search" clearable :spellcheck="false" />
+        <el-input v-model="searchKeyword" size="small" :placeholder="t('commandEditor.searchPlaceholder')" :prefix-icon="SearchIcon" clearable :spellcheck="false" />
       </div>
 
       <!-- 分组列表 -->
@@ -149,13 +149,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { inject, ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { Search as SearchIcon } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import Sortable from 'sortablejs'
 import eventBus from '../../utils/EventBus'
 import { TOOLTIP_SHOW_AFTER } from '../../utils/constants'
 
+// 只从当前工作区取得存储，禁止回退到旧宿主的全局 API。
+const storage = inject<Window['storageApi']>('scxCommandStorage')!
+if (!storage) throw new Error('未注册命令存储')
 const { t } = useI18n()
 
 interface CommandGroup {
@@ -239,12 +243,12 @@ const getProtocolValue = (settings: any, key: string, connectionType: string): n
 // 辅助函数：构建按协议存储的 map 并保存
 const saveProtocolValue = async (key: string, connectionType: string, value: number | null) => {
   try {
-    const currentSettings = await window.storageApi.getAppSettings()
+    const currentSettings = await storage.getAppSettings()
     const map = (currentSettings?.[key] && typeof currentSettings[key] === 'object' && !Array.isArray(currentSettings[key]))
       ? { ...currentSettings[key] }
       : {}
     map[connectionType] = value
-    await window.storageApi.saveAppSettings({
+    await storage.saveAppSettings({
       ...currentSettings,
       [key]: map
     })
@@ -255,11 +259,11 @@ const saveProtocolValue = async (key: string, connectionType: string, value: num
 
 const loadGroups = async () => {
   try {
-    groups.value = await window.storageApi.getCommandGroups()
+    groups.value = await storage.getCommandGroups()
     // 尝试恢复上次选中的分组（按协议类型）
     let restored = false
     try {
-      const appSettings = await window.storageApi.getAppSettings()
+      const appSettings = await storage.getAppSettings()
       const savedId = getProtocolValue(appSettings, 'commandEditorSelectedGroupId', props.connectionType)
       if (savedId != null && filteredGroups.value.some(g => g.groupId === savedId)) {
         selectedGroupId.value = savedId
@@ -287,14 +291,14 @@ const loadCommands = async () => {
     return
   }
   try {
-    const allCommands = await window.storageApi.getPresetCommands()
+    const allCommands = await storage.getPresetCommands()
     commands.value = allCommands
       .filter((cmd: any) => cmd.groupId === selectedGroupId.value)
       .sort((a: any, b: any) => (a.seqNum ?? 999) - (b.seqNum ?? 999))
 
     // 尝试恢复上次选中的命令（按协议类型）
     try {
-      const appSettings = await window.storageApi.getAppSettings()
+      const appSettings = await storage.getAppSettings()
       const savedCmdId = getProtocolValue(appSettings, 'commandEditorCurrentCommandId', props.connectionType)
       if (savedCmdId != null) {
         const found = commands.value.find((cmd: any) => cmd.id === savedCmdId)
@@ -314,7 +318,11 @@ const loadCommands = async () => {
   }
 }
 
-const handlePresetCommandsChanged = () => loadCommands()
+// 组件自身保存后已刷新。仅处理其它页面发出的同协议更新，防止重复加载覆盖当前选区。
+const handlePresetCommandsChanged = (kind?: string, source?: HTMLElement) => {
+  if (source && source === commandTableContainerRef.value) return
+  if (!kind || kind === props.connectionType) void loadCommands()
+}
 
 watch(
   () => props.isActive,
@@ -365,7 +373,7 @@ const handleRowClick = (row: PresetCommand) => {
 
 // SortableJS 拖拽排序
 const initSortable = () => {
-  const tableEl = document.querySelector('.command-table .el-table__body-wrapper tbody')
+  const tableEl = commandTableContainerRef.value?.querySelector('.el-table__body-wrapper tbody')
   if (!tableEl) return
 
   // 销毁旧实例
@@ -398,17 +406,17 @@ const initSortable = () => {
       }))
 
       for (const update of updates) {
-        await window.storageApi.updatePresetCommand(update)
+        await storage.updatePresetCommand(update)
       }
       commands.value = list
-      eventBus.emit('presetCommandsChanged', props.connectionType)
+      eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
     }
   })
 }
 
 const updateCommand = async (row: PresetCommand) => {
   try {
-    await window.storageApi.updatePresetCommand({
+    await storage.updatePresetCommand({
       id: row.id,
       name: row.name,
       command: row.command,
@@ -417,7 +425,7 @@ const updateCommand = async (row: PresetCommand) => {
       groupId: row.groupId
     })
     // 通知其他组件刷新命令列表
-    eventBus.emit('presetCommandsChanged', props.connectionType)
+    eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
   } catch (error) {
     console.error('Failed to update command:', error)
   }
@@ -440,13 +448,13 @@ const saveGroup = async () => {
   }
   try {
     if (isEditingGroup.value && editingGroupId.value) {
-      await window.storageApi.updateCommandGroup({
+      await storage.updateCommandGroup({
         groupId: editingGroupId.value,
         name: groupForm.name,
         connectionType: groupForm.connectionType
       })
     } else {
-      await window.storageApi.addCommandGroup({
+      await storage.addCommandGroup({
         name: groupForm.name,
         connectionType: groupForm.connectionType
       })
@@ -477,7 +485,7 @@ const deleteGroup = async (group: CommandGroup) => {
       type: 'warning',
       cancelButtonClass: 'el-button--danger'
     })
-    await window.storageApi.deleteCommandGroup(group.groupId)
+    await storage.deleteCommandGroup(group.groupId)
     if (selectedGroupId.value === group.groupId) {
       selectedGroupId.value = null
       commands.value = []
@@ -497,7 +505,7 @@ const addCommand = async () => {
 
   try {
     const seqNum = commands.value.length + 1
-    const newCommand = await window.storageApi.addPresetCommand({
+    const newCommand = await storage.addPresetCommand({
       name: '',
       command: '',
       delay: 0,
@@ -508,7 +516,7 @@ const addCommand = async () => {
     await loadCommands()
     if (newCommand?.id != null) await scrollToCommand(newCommand.id)
     // 通知其他组件刷新命令列表
-    eventBus.emit('presetCommandsChanged', props.connectionType)
+    eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
   } catch (error) {
     console.error('Failed to add command:', error)
   }
@@ -523,7 +531,7 @@ const insertCommandAbove = async () => {
     // 把被插入位置及之后的命令序号+1
     for (const cmd of commands.value) {
       if ((cmd.seqNum ?? 999) >= insertSeq) {
-        await window.storageApi.updatePresetCommand({
+        await storage.updatePresetCommand({
           id: cmd.id,
           name: cmd.name,
           command: cmd.command,
@@ -534,7 +542,7 @@ const insertCommandAbove = async () => {
       }
     }
 
-    const newCommand = await window.storageApi.addPresetCommand({
+    const newCommand = await storage.addPresetCommand({
       name: '',
       command: '',
       delay: 0,
@@ -546,7 +554,7 @@ const insertCommandAbove = async () => {
     await loadCommands()
     if (newCommand?.id != null) await scrollToCommand(newCommand.id)
     // 通知其他组件刷新命令列表
-    eventBus.emit('presetCommandsChanged', props.connectionType)
+    eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
   } catch (error) {
     console.error('Failed to insert command:', error)
   }
@@ -560,10 +568,10 @@ const deleteCommand = async (command: PresetCommand) => {
       type: 'warning',
       cancelButtonClass: 'el-button--danger'
     })
-    await window.storageApi.deletePresetCommand(command.id)
+    await storage.deletePresetCommand(command.id)
     await loadCommands()
     // 通知其他组件刷新命令列表
-    eventBus.emit('presetCommandsChanged', props.connectionType)
+    eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
   } catch (error) {
     if (error !== 'cancel') {
       ElMessage.error(t('commandEditor.commandDeleteFailed'))

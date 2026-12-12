@@ -5,7 +5,7 @@
       type="button"
       :title="title"
       :aria-label="title"
-      :aria-expanded="showPanel"
+      :aria-expanded="showPanel" aria-haspopup="menu"
       @click="togglePanel"
     >
       <svg
@@ -47,7 +47,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { popupKey } from '../shell/popup'
 import { useTheme, type AppTheme, type ThemeController } from './useTheme'
 
 /**
@@ -100,7 +101,16 @@ const themeOptions = computed(() => [
 const showPanel = ref(false)
 const wrapperRef = ref<HTMLElement | null>(null)
 
+const popup = inject(popupKey, null)
 const togglePanel = (): void => {
+  if (popup && wrapperRef.value) {
+    popup(
+      themeOptions.value.map(item => [item.value, item.label, true, activeTheme.value === item.value]),
+      value => { if (value === 'dark' || value === 'light') selectTheme(value) },
+      wrapperRef.value.getBoundingClientRect()
+    )
+    return
+  }
   showPanel.value = !showPanel.value
 }
 

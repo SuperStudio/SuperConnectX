@@ -1,0 +1,332 @@
+//! 复用原版字段名。只允许写入应用配置目录，损坏的文件不自动覆盖。
+use crate::{desktop_ui, err, profiles};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    fs,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+pub static CONFIRM_CLOSE: AtomicBool = AtomicBool::new(true);
+fn notice_duration() -> u32 {
+    3000
+}
+fn history_limit() -> u32 {
+    10
+}
+fn split_limit() -> u32 {
+    20
+}
+fn flush_interval() -> u32 {
+    10000
+}
+fn tx_prefix() -> String {
+    "SEND>>>>>>>>>>>>>".into()
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Settings {
+    language: String,
+    #[serde(default = "default_true")]
+    auto_check_update: bool,
+    terminal_history_lines: u32,
+    #[serde(default = "crate::journal::default_display")]
+    max_display_text: u32,
+    #[serde(default)]
+    auto_scroll_toast: bool,
+    #[serde(default = "notice_duration")]
+    notification_duration: u32,
+    #[serde(default)]
+    syntax_rule_groups: Vec<crate::syntax::Group>,
+    #[serde(default = "crate::journal::default_template")]
+    log_file_name: String,
+    auto_scroll_on_focus: bool,
+    auto_scroll_after_send: bool,
+    clear_input_after_send: bool,
+    #[serde(default = "default_true")]
+    confirm_close_with_active_connections: bool,
+    #[serde(default = "default_true")]
+    show_command_history: bool,
+    #[serde(default = "history_limit")]
+    command_history_max_count: u32,
+    #[serde(default = "default_true")]
+    auto_scroll_on_wheel: bool,
+    #[serde(default = "default_true")]
+    enable_log_storage: bool,
+    #[serde(default = "default_true")]
+    log_split: bool,
+    #[serde(default = "split_limit")]
+    log_split_size: u32,
+    #[serde(default = "flush_interval")]
+    log_write_interval: u32,
+    #[serde(default = "tx_prefix")]
+    send_display_text: String,
+    #[serde(default)]
+    recv_display_text: String,
+    supported_baud_rates: Vec<u32>,
+    visible_port_types: Vec<String>,
+    show_port_type: bool,
+    show_serial_port_friendly_name: bool,
+    show_serial_port_details: bool,
+}
+// 兼容上一版已经写入的设置。
+fn default_true() -> bool {
+    true
+}
+impl Settings {
+    fn validate(&self) -> Result<(), String> {
+        if !matches!(self.language.as_str(), "zh-CN" | "en-US")
+            || !matches!(self.terminal_history_lines, 0 | 1000 | 3000 | 10000)
+            || !(1..=100).contains(&self.max_display_text)
+            || !matches!(self.notification_duration, 0 | 1000 | 3000 | 5000)
+            || !crate::syntax::valid(&self.syntax_rule_groups)
+            || self.log_file_name.len() > 256
+            || !(1..=1000).contains(&self.command_history_max_count)
+            || !(1..=100).contains(&self.log_split_size)
+            || self.log_write_interval > 10000
+            || [&self.send_display_text, &self.recv_display_text]
+                .iter()
+                .any(|text| text.len() > 256 || text.chars().any(char::is_control))
+            || self.supported_baud_rates.is_empty()
+            || self.supported_baud_rates.contains(&0)
+            || self
+                .visible_port_types
+                .iter()
+                .any(|t| !matches!(t.as_str(), "usb" | "bluetooth" | "virtual" | "none"))
+        {
+            return Err("设置中的语言、显示范围、日志模板、高亮规则或串口参数无效".into());
+        }
+        Ok(())
+    }
+}
+// 仅补新版未保存的字段。逐项校验，旧版单个无效值不能让其余开关（尤其是关闭记录）失效。
+fn inherit(mut base: Value, current: &Value, legacy: &Value) -> Value {
+    let keys = [
+        "maxDisplayText",
+        "autoScrollToast",
+        "notificationDuration",
+        "syntaxRuleGroups",
+        "logFileName",
+        "enableLogStorage",
+        "logSplit",
+        "logSplitSize",
+        "logWriteInterval",
+        "showCommandHistory",
+        "commandHistoryMaxCount",
+        "sendDisplayText",
+        "recvDisplayText",
+        "autoScrollOnFocus",
+        "autoScrollAfterSend",
+        "autoScrollOnWheel",
+        "clearInputAfterSend",
+        "confirmCloseWithActiveConnections",
+        "autoCheckUpdate",
+        "language",
+        "supportedBaudRates",
+        "visiblePortTypes",
+        "showPortType",
+        "showSerialPortFriendlyName",
+        "showSerialPortDetails",
+    ];
+    for key in keys {
+        if current.get(key).is_some() {
+            continue;
+        }
+        let old = if key == "logSplit" && legacy["logSplitSize"] == 0 {
+            Value::Bool(false)
+        } else if let Some(item) = legacy.get(key) {
+            item.clone()
+        } else {
+            continue;
+        };
+        let previous = std::mem::replace(&mut base[key], old);
+        if !serde_json::from_value::<Settings>(base.clone()).is_ok_and(|v| v.validate().is_ok()) {
+            base[key] = previous;
+        }
+    }
+    base
+}
+fn update(
+    path: &Path,
+    value: Option<Settings>,
+    migration: Option<(Settings, Value)>,
+) -> Result<Option<Settings>, String> {
+    let mut raw: Option<Value> = match fs::read(path) {
+        Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(err)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(err(e)),
+    };
+    // 标记只在配置文件内使用。删除自定义值后，升级或清空 WebView 缓存都不会再次导入。
+    let imported = raw
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .and_then(|row| row.remove("baudRatesMigrated"))
+        == Some(Value::Bool(true));
+    let current = raw
+        .as_ref()
+        .map(|v| serde_json::from_value::<Settings>(v.clone()).map_err(err))
+        .transpose()?;
+    if let Some(old) = &current {
+        old.validate()?;
+    }
+    if let Some(mut next) = value {
+        next.validate()?;
+        next.supported_baud_rates.sort_unstable();
+        next.supported_baud_rates.dedup();
+        let mut stored = serde_json::to_value(&next).map_err(err)?;
+        stored["baudRatesMigrated"] = Value::Bool(true);
+        profiles::save(path, &stored)?;
+        return Ok(Some(next));
+    }
+    if let Some((defaults, legacy)) = migration {
+        let base = serde_json::to_value(current.as_ref().unwrap_or(&defaults)).map_err(err)?;
+        let data = inherit(base, &raw.unwrap_or_default(), &legacy);
+        let mut settings: Settings = serde_json::from_value(data).map_err(err)?;
+        // 预览版可能已经写过默认列表。合并旧版额外速率，保留用户主动删除的标准项。
+        if !imported {
+            for key in ["supportedBaudRates", "baudRates"] {
+                for n in legacy[key]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_u64)
+                {
+                    if let Ok(rate) = u32::try_from(n) {
+                        if rate > 0 && !defaults.supported_baud_rates.contains(&rate) {
+                            settings.supported_baud_rates.push(rate);
+                        }
+                    }
+                }
+            }
+        }
+        settings.supported_baud_rates.sort_unstable();
+        settings.supported_baud_rates.dedup();
+        settings.validate()?;
+        return Ok(Some(settings));
+    }
+    Ok(current)
+}
+#[tauri::command]
+pub async fn desktop_settings(
+    app: tauri::AppHandle,
+    value: Option<Settings>,
+    defaults: Option<Settings>,
+) -> Result<Option<Settings>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let migration = defaults.and_then(|base| {
+            if crate::is_smoke() || crate::measure_idle() || value.is_some() {
+                return None;
+            }
+            let dir = desktop_ui::legacy_dir(&app).ok()?;
+            let mut legacy = desktop_ui::read(&dir, "settings.json")
+                .filter(Value::is_object)
+                .unwrap_or_else(|| serde_json::json!({}));
+            if let Some(ports) = desktop_ui::read(&dir, "com-settings.json") {
+                legacy["baudRates"] = ports["baudRates"].clone();
+            }
+            Some((base, legacy))
+        });
+        let stored = update(
+            &profiles::directory(&app)?.join("settings.json"),
+            value,
+            migration,
+        )?;
+        CONFIRM_CLOSE.store(
+            stored
+                .as_ref()
+                .is_none_or(|v| v.confirm_close_with_active_connections),
+            Ordering::Relaxed,
+        );
+        Ok(stored)
+    })
+    .await
+    .map_err(err)?
+}
+
+// 两端只共享设备参数，界面偏好和密码不会出现在共享文件中。
+#[tauri::command]
+pub async fn serial_preferences(
+    app: tauri::AppHandle,
+    rows: scx_core::preferences::Rows,
+    initial: bool,
+) -> Result<scx_core::preferences::Rows, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        scx_core::preferences::merge(&profiles::directory(&app)?, rows, initial)
+    })
+    .await
+    .map_err(err)?
+}
+#[test]
+fn damaged_settings_are_preserved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    assert!(update(&path, None, None).unwrap().is_none());
+    fs::write(&path, b"{").unwrap();
+    assert!(update(&path, None, None).is_err());
+    assert_eq!(fs::read(path).unwrap(), b"{");
+}
+
+#[test]
+fn inherit_only_valid_missing_fields_without_rewriting_settings() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let previous = json!({"language":"zh-CN","terminalHistoryLines":1000,
+        "autoScrollOnFocus":true,"autoScrollAfterSend":false,"clearInputAfterSend":false,
+        "supportedBaudRates":[9600],"visiblePortTypes":["usb"],"showPortType":true,
+        "showSerialPortFriendlyName":true,"showSerialPortDetails":false});
+    let old = json!({"enableLogStorage":false,"showCommandHistory":false,"logSplitSize":0,
+        "commandHistoryMaxCount":1001,"clearInputAfterSend":true,"token":"private"});
+    fs::write(&path, previous.to_string()).unwrap();
+    let base = serde_json::from_value(previous.clone()).unwrap();
+    let inherited = update(&path, None, Some((base, old))).unwrap().unwrap();
+    assert!(
+        !inherited.enable_log_storage && !inherited.show_command_history && !inherited.log_split
+    );
+    assert_eq!(inherited.command_history_max_count, 10);
+    let base = serde_json::from_value(previous.clone()).unwrap();
+    let max = update(
+        &path,
+        None,
+        Some((base, json!({"commandHistoryMaxCount":1000}))),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(max.command_history_max_count, 1000);
+    assert!(!inherited.clear_input_after_send);
+    assert!(!serde_json::to_string(&inherited)
+        .unwrap()
+        .contains("private"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), previous.to_string());
+}
+
+#[test]
+fn custom_rates_survive_upgrade_but_not_explicit_deletion() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let defaults = json!({"language":"zh-CN","terminalHistoryLines":1000,
+        "autoScrollOnFocus":true,"autoScrollAfterSend":false,"clearInputAfterSend":false,
+        "supportedBaudRates":[9600,115200],"visiblePortTypes":["usb"],"showPortType":true,
+        "showSerialPortFriendlyName":true,"showSerialPortDetails":false});
+    let mut preview = defaults.clone();
+    preview["supportedBaudRates"] = json!([115200]);
+    fs::write(&path, preview.to_string()).unwrap();
+    let load = || {
+        let old = json!({"supportedBaudRates":[9600,3000000,0,9999999999_u64],
+            "baudRates":[250000,3000000,-42,1.5]});
+        update(
+            &path,
+            None,
+            Some((serde_json::from_value(defaults.clone()).unwrap(), old)),
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let mut next = load();
+    assert_eq!(next.supported_baud_rates, [115200, 250000, 3000000]);
+    next.supported_baud_rates = vec![250000, 115200, 115200];
+    update(&path, Some(next), None).unwrap();
+    assert_eq!(load().supported_baud_rates, [115200, 250000]);
+}

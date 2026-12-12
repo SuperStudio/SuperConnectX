@@ -25,14 +25,10 @@ const emit = defineEmits<{ change: [text: string] }>()
 
 const { t } = useI18n()
 
-type MonacoModule = typeof import('monaco-editor')
-
 const containerRef = ref<HTMLElement | null>(null)
 const loading = ref(true)
 
-let monacoModule: MonacoModule | null = null
-let editor: import('monaco-editor').editor.IStandaloneCodeEditor | null = null
-let model: import('monaco-editor').editor.ITextModel | null = null
+let editor: import('../../utils/MonacoJson').editor.IStandaloneCodeEditor | null = null
 let changeSub: { dispose: () => void } | null = null
 let themeObserver: MutationObserver | null = null
 /** Flag guarding the round-trip: text pushed from the host must not bounce back as a change. */
@@ -49,15 +45,14 @@ const emitChange = (text: string) => {
 
 const initEditor = async () => {
   if (!containerRef.value) return
-  monacoModule = await import('monaco-editor')
-  const monaco = monacoModule
+  const monaco = await import('../../utils/MonacoJson')
+  // 加载编辑器期间用户可能已退出 JSON 模式。
+  if (!containerRef.value) return
 
-  model = monaco.editor.createModel(props.text, 'json')
-  editor = monaco.editor.create(containerRef.value, {
-    model,
+  editor = monaco.createTextEditor(containerRef.value, {
+    value: props.text,
     theme: getMonacoTheme(),
     language: 'json',
-    automaticLayout: true,
     readOnly: props.readOnly,
     fontSize: 13,
     fontFamily: 'Consolas, "Courier New", monospace',
@@ -99,8 +94,6 @@ onBeforeUnmount(() => {
   themeObserver = null
   editor?.dispose()
   editor = null
-  model?.dispose()
-  model = null
 })
 
 // Keep the editor in sync when the host replaces the document (reset / external update).

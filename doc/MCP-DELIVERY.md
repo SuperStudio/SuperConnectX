@@ -1,3 +1,5 @@
+> 历史实现说明。以下旧版桌面入口已停用，当前桌面能力见 [Tauri 桌面端](Tauri桌面端.md)。
+
 # SuperConnectX MCP 交付说明
 
 这套交付只走仓库，不走 npm，不单独打 MCP 包。

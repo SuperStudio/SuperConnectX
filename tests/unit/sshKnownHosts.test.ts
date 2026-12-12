@@ -2,8 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import SshKnownHostsStorage from '../../apps/superconnectx/src/main/storage/SshKnownHostsStorage'
-import SshClient from '../../apps/superconnectx/src/main/protocol/SshClient'
+import SshKnownHostsStorage from '../../tests/reference/apps/superconnectx/src/main/storage/SshKnownHostsStorage'
+import SshClient from '../../tests/reference/apps/superconnectx/src/main/protocol/SshClient'
 
 describe('SshKnownHostsStorage', () => {
   let tmpDir: string

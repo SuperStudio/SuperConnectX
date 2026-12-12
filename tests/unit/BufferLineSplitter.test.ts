@@ -96,8 +96,8 @@ describe('BufferLineSplitter', () => {
       // 使用显式字节序列: a=0x61, CR=0x0D, LF=0x0A, b=0x62, LF=0x0A, c=0x63, CR=0x0D, LF=0x0A
       const buf = Buffer.from([0x61, 0x0D, 0x0A, 0x62, 0x0A, 0x63, 0x0D, 0x0A])
       const result = splitter.split(buf)
-      // 验证至少解析了 a 和 c 两行（b 通过单独 LF 分隔，也被正确解析）
-      expect(result.count).toBeGreaterThanOrEqual(2)
+      expect(result.data).toBe('a\nb\nc')
+      expect(result.count).toBe(3)
       expect(result.remainder.length).toBe(0)
     })
 
@@ -340,4 +340,15 @@ describe('BufferLineSplitter', () => {
       expect(result.data).toBe('你好')
     })
   })
+})
+
+it.each(['utf16le', 'utf-16le', 'ucs2', 'utf16be', 'utf-16be'])('%s 大批次与回退路径保持一致', encoding => {
+  const ref = new BufferLineSplitter(encoding, false, null)
+  const fast = new BufferLineSplitter(encoding)
+  const input = Buffer.from('前'.repeat(260) + '\r\n\ufeff中文😀\n\ufeff\r\ud800\n\u0a01\r尾', 'utf16le')
+  if (encoding.endsWith('be')) input.swap16()
+  for (let i = 511; i <= input.length; i++) {
+    const part = input.subarray(0, i)
+    expect(fast.split(part)).toEqual(ref.split(part))
+  }
 })

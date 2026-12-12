@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
-import SuperConnectXMcpFacade from '../../apps/superconnectx/src/main/mcp/SuperConnectXMcpFacade'
+import SuperConnectXMcpFacade from '../../tests/reference/apps/superconnectx/src/main/mcp/SuperConnectXMcpFacade'
 
-vi.mock('../../apps/superconnectx/src/main/ipc/IpcSerialPort', () => ({
+vi.mock('../../tests/reference/apps/superconnectx/src/main/ipc/IpcSerialPort', () => ({
   default: { getInstance: () => ({ listSerialPorts: vi.fn(async () => [{ path: 'COM3' }]) }) }
 }))
 
 const stopMcpSession = vi.fn(async () => ({ success: true }))
 const startMcpSerialSession = vi.fn(async () => ({ success: true, sessionId: 'mcp-new' }))
 
-vi.mock('../../apps/superconnectx/src/main/ipc/IpcConnector', () => ({
+vi.mock('../../tests/reference/apps/superconnectx/src/main/ipc/IpcConnector', () => ({
   default: {
     getInstance: () => ({
       listMcpSessions: () => [

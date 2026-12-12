@@ -111,6 +111,16 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     settingKey: 'preventSleep'
   },
   {
+    id: 'basic.terminalHistoryLines',
+    category: 'basic',
+    group: 'basic.config',
+    labelKey: 'basicSettings.terminalHistoryLines',
+    descKey: 'basicSettings.terminalHistoryLinesDesc',
+    keywords: ['回滚', '内存', '历史行数', 'scrollback', 'history'],
+    control: 'select',
+    settingKey: 'terminalHistoryLines'
+  },
+  {
     id: 'basic.maxDisplayText',
     category: 'basic',
     group: 'basic.config',
@@ -229,6 +239,15 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     labelKey: 'serialSettings.supportedBaudRates',
     keywords: ['波特率', 'baud', 'rate', '9600', '115200'],
     control: 'input'
+  },
+  {
+    id: 'serial.visiblePortTypes',
+    category: 'serial',
+    group: 'serial.general',
+    labelKey: 'serialSettings.visiblePortTypes',
+    keywords: ['USB', '蓝牙', '虚拟', 'bluetooth', 'virtual', 'filter'],
+    control: 'custom',
+    settingKey: 'visiblePortTypes'
   },
   {
     id: 'serial.showPortType',
@@ -563,13 +582,14 @@ function indexOfMatch(text: string, query: string): number {
  * - 使用当前语言的翻译结果做匹配，因此中英文界面都能搜
  * - 返回的 visibleIds 额外包含命中项所属分组 id，便于整组显示
  */
-export function searchSettings(query: string, t: TranslateFn): SearchResult {
+export function searchSettings(query: string, t: TranslateFn, enabled?: (id: string) => boolean): SearchResult {
   const q = (query ?? '').trim().toLowerCase()
   if (!q) return EMPTY_RESULT()
 
   const scored: Array<{ hit: SearchHit; field: 1 | 2 | 3; pos: number; order: number }> = []
 
   SETTINGS_INDEX.forEach((entry, order) => {
+    if (enabled && !enabled(entry.id)) return
     let field: 1 | 2 | 3 = 1
     let pos = indexOfMatch(String(t(entry.labelKey) ?? ''), q)
 

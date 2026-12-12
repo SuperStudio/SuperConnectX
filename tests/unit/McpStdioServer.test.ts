@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { startMcpStdioServer } from '../../apps/superconnectx/src/main/mcp/McpStdioServer'
+import { startMcpStdioServer } from '../../tests/reference/apps/superconnectx/src/main/mcp/McpStdioServer'
 
 vi.mock('@modelcontextprotocol/sdk/server/stdio.js', () => ({
   StdioServerTransport: class {

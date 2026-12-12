@@ -1,0 +1,332 @@
+/* 三端统一采用桌面按钮外观。菜单、标签、开关和文本链接保留各自的交互语义。 */
+:root {
+  --action-face: #55565a;
+  --action-edge: #75767b;
+  --action-text: #fafafa;
+  --action-shadow: inset 0 1px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 18%);
+  --action-hover: #64656b;
+  --action-down: #46474b;
+  --action-focus: #79b8ff;
+}
+:root[data-theme='light'] {
+  --action-face: #f7f7f8;
+  --action-edge: #bfc0c4;
+  --action-text: #242528;
+  --action-shadow: inset 0 1px white, 0 1px 2px rgb(0 0 0 / 9%);
+  --action-hover: #fff;
+  --action-down: #e4e5e7;
+  --action-focus: #156bd6;
+}
+/* Element Plus 的弹窗会挂载到 body。用相同规则覆盖旧主题里的独立按钮配色。 */
+:root
+  body
+  button[class]:is(
+    .scx-button,
+    .serial-port-btn,
+    .el-button:not(.el-button--text, .is-text, .is-link, .is-circle)
+  ) {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 28px !important;
+  padding: 0 10px !important;
+  border-radius: 6px !important;
+  border: 1px solid var(--action-edge) !important;
+  box-shadow: var(--action-shadow) !important;
+  color: var(--action-text) !important;
+  background: var(--action-face) !important;
+  font:
+    500 12px/1.2 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif !important;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: none !important;
+  transform: none !important;
+}
+:root
+  body
+  button[class]:is(.scx-button, .el-button):is(
+    .primary,
+    .btn-primary,
+    .el-button--primary,
+    [aria-pressed='true'],
+    .serial-port-btn
+  ) {
+  --action-face: #176bd8;
+  --action-edge: #105cbf;
+  --action-text: white;
+  --action-hover: #2979e1;
+  --action-down: #1052ab;
+  --action-shadow: inset 0 1px rgb(255 255 255 / 16%), 0 1px 2px rgb(0 0 0 / 12%);
+}
+:root
+  body
+  button[class]:is(.scx-button, .el-button):is(.danger, .el-button--danger, .disconnect-btn) {
+  --action-face: #c63632;
+  --action-edge: #b42f29;
+  --action-text: white;
+  --action-hover: #d7403a;
+  --action-down: #a62b26;
+  --action-shadow: inset 0 1px rgb(255 255 255 / 16%), 0 1px 2px rgb(0 0 0 / 12%);
+}
+:root
+  body
+  button[class]:is(
+    .scx-button,
+    .serial-port-btn,
+    .el-button:not(.el-button--text, .is-text, .is-link, .is-circle)
+  ):enabled:hover {
+  background: var(--action-hover) !important;
+}
+:root
+  body
+  button[class]:is(
+    .scx-button,
+    .serial-port-btn,
+    .el-button:not(.el-button--text, .is-text, .is-link, .is-circle)
+  ):enabled:active {
+  background: var(--action-down) !important;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 17%) !important;
+}
+:root body button[class]:is(.scx-button, .el-button):focus-visible {
+  outline: 2px solid var(--action-focus) !important;
+  outline-offset: 2px;
+}
+:root body button[class]:is(.scx-button, .el-button):disabled {
+  opacity: 0.55 !important;
+  box-shadow: none !important;
+  cursor: default !important;
+}
+:root
+  body
+  button[class]:is(
+    .scx-button.icon-only,
+    .el-button.sidebar-icon-btn,
+    .el-button.filter-icon-btn,
+    .el-button.filter-close-btn
+  ) {
+  padding: 0 !important;
+  width: 28px !important;
+}
+.scx-button .el-icon {
+  font-size: 14px;
+}
+
+:root {
+  --session-online: #6fdb94;
+  --session-error: #ff938b;
+  --session-tx: #89bdff;
+}
+:root[data-theme='light'] {
+  --session-online: #126939;
+  --session-error: #b42318;
+  --session-tx: #1959a5;
+}
+
+/* 输入历史需要边输入边筛选，与表单和确认框共用同一套半透明背景。 */
+:root {
+  --popup-surface: rgb(48 49 53 / 79%);
+  --popup-rim: rgb(255 255 255 / 17%);
+}
+:root[data-theme='light'] {
+  --popup-surface: rgb(249 249 250 / 82%);
+  --popup-rim: rgb(0 0 0 / 14%);
+}
+:root
+  body
+  :is(
+    .dropdown-menu,
+    .context-menu,
+    .theme-switcher-panel,
+    .history-popup,
+    .el-select__popper,
+    .el-dropdown__popper,
+    .el-dialog,
+    .el-message-box
+  ) {
+  background: var(--popup-surface) !important;
+  border: 1px solid var(--popup-rim) !important;
+  box-shadow: 0 8px 26px rgb(0 0 0 / 22%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  border-radius: 10px !important;
+}
+:root
+  body
+  :is(.el-select__popper, .el-dropdown__popper)
+  :is(
+    .el-select-dropdown,
+    .el-dropdown-menu,
+    .el-dropdown-menu__item:not(:hover, :focus),
+    .el-select-dropdown__item:not(:hover, .is-hovering)
+  ),
+:root body .el-dialog > :is(.el-dialog__header, .el-dialog__body, .el-dialog__footer) {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root body {
+    --popup-surface: var(--bg-secondary);
+  }
+}
+
+/* 长列表与确认弹窗随窗口缩放。底部操作区常驻，滚动只发生在内容区域。 */
+:root body .el-overlay .el-dialog {
+  max-width: calc(100vw - 24px);
+
+  margin: clamp(12px, 8vh, 64px) auto 12px;
+  max-height: calc(100vh - clamp(12px, 8vh, 64px) - 14px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+:root body .el-dialog > .el-dialog__body {
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 20px !important;
+}
+:root body .el-dialog > .el-dialog__footer {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 12px 20px !important;
+  gap: 8px;
+}
+:root body .el-dialog .el-dialog__footer button.el-button,
+:root body .el-message-box__btns button.el-button {
+  min-width: 76px !important;
+  width: auto !important;
+  margin: 0 !important;
+  flex: none;
+  letter-spacing: normal;
+}
+:root body .el-dialog .el-dialog__footer button.el-button > span {
+  letter-spacing: normal;
+  margin: 0;
+}
+:root body .scx-choice {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 4px;
+  overflow: hidden;
+  font: 13px/28px system-ui;
+  color: var(--text-primary);
+  background: var(--popup-surface);
+  border: 1px solid var(--popup-rim);
+  box-shadow: 0 6px 24px #0003;
+  border-radius: 9px;
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+}
+:root body .scx-choice > input {
+  flex: none;
+  width: calc(100% - 8px);
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-input);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: inherit;
+  margin: 4px 4px 8px;
+  font: inherit;
+}
+.scx-choice [role='listbox'] {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.scx-choice [role='option'] {
+  padding: 0 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  cursor: default;
+}
+.scx-choice [role='option']::before {
+  content: ' ';
+  display: inline-block;
+  width: 18px;
+}
+.scx-choice [aria-selected='true']::before {
+  content: '✓';
+}
+.scx-choice [aria-disabled='true'] {
+  opacity: 0.55;
+}
+.scx-choice .pointed {
+  color: white;
+  background: #176bd8;
+}
+
+:root body .settings-page button.el-button:not(.is-text, .is-link) {
+  width: auto !important;
+  max-width: 100%;
+  margin: 0 !important;
+  letter-spacing: normal;
+}
+:root
+  body
+  .settings-page
+  :is(.setting-item, .path-input-wrapper, .settings-search-bar, .settings-json-toolbar) {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+:root body .settings-page .setting-label {
+  min-width: min(165px, 100%);
+  flex: 1 1 165px;
+  overflow-wrap: anywhere;
+}
+:root body .settings-page .path-input-wrapper {
+  flex: 1 1 260px;
+  justify-content: flex-end;
+}
+:root body .settings-page .path-input {
+  min-width: min(145px, 100%);
+  flex: auto;
+}
+:root body .settings-page :is(.el-checkbox-group, .el-radio-group) {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+:root body .settings-page .el-radio-button__inner {
+  height: 28px;
+  padding: 7px 9px;
+  font-size: 12px;
+}
+:root body .el-dialog__header {
+  flex: none;
+  padding: 12px 20px !important;
+}
+:root body .el-dialog :is(.el-input, select, .el-input-number) {
+  max-width: 100%;
+}
+:root body .el-dialog .el-form-item__content {
+  min-width: 0;
+}
+:root body .el-dialog .update-footer {
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: 8px;
+}
+:root body .el-message-box {
+  max-height: calc(100vh - 24px);
+  max-width: calc(100vw - 24px);
+  overflow: auto;
+}

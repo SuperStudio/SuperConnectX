@@ -1,389 +1,123 @@
-name: CI Build
-
+name: SuperConnectX CI
 on:
   push:
-    branches:
-      - '**'
+    branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: CI ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+  # CLI 只使用 Rust 和 Python 标准库，先在无前端依赖的环境独立验收。
+  cli:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows
-            os: windows-2022
-            builder-target: --win nsis zip
-          - name: Linux
-            os: ubuntu-22.04
-            builder-target: --linux
-          # Apple Silicon：macos-14 已宣布弃用，改用 macos-15 arm64
-          # Intel：继续用 macos-15-intel；macOS 27 / xcode-27 仅 arm64，不代表停发 x64
-          - name: macOS (Apple Silicon)
-            os: macos-15
-            builder-target: --mac --arm64
-            mac-arch: arm64
-          - name: macOS (Intel)
-            os: macos-15-intel
-            builder-target: --mac --x64
-            mac-arch: x64
-
+        os: [macos-15, macos-15-intel, ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      SCX_UPDATE_REPO: ${{ github.repository }}
+      SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      # pnpm 版本从根 package.json 的 packageManager 字段读取（pnpm@12.5.1），本地与 CI 单一真相
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: rustup component add rustfmt clippy
+      - name: 校验纯 Rust 依赖、脚本输出、PTY、签名更新逻辑和单文件
+        run: python -B scripts/python/cx_release.py verify
+      - name: Linux 最小系统单文件验证
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm --network none -v "$PWD/native/cx/target/release/cx:/cx:ro" ubuntu:24.04 sh -ec '
+            unset DISPLAY WAYLAND_DISPLAY
+            /cx -v
+            printf "ready\r\nERROR timeout\r\n" | /cx rec - -o /tmp/demo.log
+            /cx search ERROR -f /tmp/demo.log --json | grep -F "\"line\":2"
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.os }}
+          path: native/cx/target/distribution/SuperConnectX-v*-cli.*
+          if-no-files-found: error
+  verify:
+    needs: cli
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      SCX_UPDATE_REPO: ${{ github.repository }}
+      SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
+      SCX_CLI_ASSET_DIR: ${{ github.workspace }}/cx-artifacts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-${{ matrix.os }}
+          path: cx-artifacts
+      - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: 'pnpm' # pnpm store 缓存由 setup-node 原生接管
-
-      # Electron 二进制缓存：install.js 下载的解压产物（Electron 体积大，命中可省大量时间）
-      - name: Cache Electron binary
-        uses: actions/cache@v4
-        with:
-          path: node_modules/electron/dist
-          key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            electron-${{ runner.os }}-
-
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
+      - uses: pnpm/action-setup@v4
+      - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y rpm libarchive-tools
-
-      - name: Install Python setuptools
-        if: runner.os != 'macOS'
-        run: python3 -m pip install setuptools
-
-      - name: Install Python setuptools (macOS)
-        if: runner.os == 'macOS'
-        run: python3 -m pip install setuptools --break-system-packages
-
-      # pnpm + frozen-lockfile：依赖版本与 pnpm-lock.yaml 严格一致，构建可复现
-      # --ignore-scripts：与原 npm 流水线语义一致，跳过原生模块构建，由后续 install-app-deps 兜底
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      # cpu-features / dtrace-provider（ssh2 的 optional 加速依赖）已通过 pnpm-workspace.yaml 的
-      # ignoredOptionalDependencies 根本不安装 —— electron-builder install-app-deps 扫描不到，
-      # 无需再在 CI 里手动删除（旧删除步骤写的是 npm 布局路径，pnpm 布局下本来就是无效操作）。
-      - name: Build and test MCP packages
-        run: npm run test:mcp
-
-
-      # ---- 测试与覆盖率：Linux 上额外生成覆盖率报告（用于上传可视化）----
-      - name: Run unit tests
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth
+      - run: rustup component add rustfmt clippy
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - name: 新版桌面入口、Rust 格式、升级签名、终端与串口逻辑
+        run: npm run verify:desktop
+      - name: Rust 核心、压测、兼容测试和类型检查
+        run: npm run verify:core
+      - name: 桌面打包、隐藏窗口验收及 Rust 会话回归
         if: runner.os != 'Linux'
-        run: npm test
-
-      - name: Run unit tests with coverage (Linux)
+        run: npm run verify:packaged
+      - name: 桌面打包、隐藏窗口验收及 Rust 会话回归（虚拟显示器）
         if: runner.os == 'Linux'
-        run: npm run test:coverage
-
-      - name: Run integration tests
-        if: runner.os != 'Linux'
-        run: npm run test:integration
-
-      - name: Run integration tests with coverage (Linux)
-        if: runner.os == 'Linux'
-        run: npm run test:integration:coverage
-
-      - name: Rebuild native modules
-        run: npx electron-builder install-app-deps
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Build renderer and main
-        run: npx electron-vite build --config apps/superconnectx/electron.vite.config.ts
-
-      # CI 用 --ignore-scripts 安装，跳过了 electron 的 postinstall，导致二进制未下载。
-      # 这里显式触发 electron 安装脚本下载二进制（会读取 .npmrc 的 electron_mirror 镜像）。
-      # 显式走镜像，避免 install.js 回落到 github.com 时偶发 ENOTFOUND
-      - name: Install Electron binary
+        run: xvfb-run -a npm run verify:packaged
         env:
-          ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
-        run: node node_modules/electron/install.js
-
-      # Electron 测试复用其自带二进制，无需下载 Chromium。
-      # Linux 上用 install-deps 安装运行 Electron 所需的系统库（Chromium 依赖即覆盖 Electron 运行库）。
-      # 另装 xvfb：Electron 在 Linux 上即使 headless 也仍需一个显示服务器来初始化。
-      - name: Install Playwright system deps (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          npx playwright install-deps
-          sudo apt-get install -y xvfb
-
-      - name: Install Playwright (Windows/macOS)
-        if: runner.os != 'Linux'
-        run: npx playwright install
-
-      - name: Run E2E tests
-        if: runner.os != 'Linux'
-        run: npm run test:e2e
-        env:
-          E2E_HEADLESS: '1'
-
-      - name: Run E2E tests (Linux, via xvfb)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:e2e
-        env:
-          E2E_HEADLESS: '1'
-
-      # ---- 测试报告与覆盖率可视化（仅 Linux，避免矩阵 4 平台重复上传）----
-      - name: Print coverage summary (Linux)
-        if: runner.os == 'Linux'
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+      - name: 汇总程序体积、日志回放和桌面 MCP
         shell: bash
         run: |
-          echo "== Unit coverage (tests/coverage/unit) =="
-          if [ -f tests/coverage/unit/coverage-summary.json ]; then
-            node -e "const c=require('./tests/coverage/unit/coverage-summary.json').total; \
-              console.log('lines:', c.lines.pct + '%  statements:', c.statements.pct + '%  functions:', c.functions.pct + '%  branches:', c.branches.pct + '%')"
-          fi
-          echo "== Integration coverage (tests/coverage/integration) =="
-          if [ -f tests/coverage/integration/coverage-summary.json ]; then
-            node -e "const c=require('./tests/coverage/integration/coverage-summary.json').total; \
-              console.log('lines:', c.lines.pct + '%  statements:', c.statements.pct + '%  functions:', c.functions.pct + '%  branches:', c.branches.pct + '%')"
-          fi
-
-      - name: Upload test reports and coverage (Linux)
-        if: runner.os == 'Linux'
+          node --input-type=module <<'JS'
+          import { appendFileSync, readFileSync } from 'node:fs'
+          const report = JSON.parse(readFileSync('tests/report/desktop-smoke.json', 'utf8'))
+          const { uiBytes, executableBytes, replay, mcp } = report
+          const mb = (n) => (n / 1000000).toFixed(2)
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### ' + report.platform + ' ' + report.arch,
+            '- 运行程序 ' + mb(executableBytes) + ' MB，已包含界面资源',
+            '- 界面资源嵌入前 ' + mb(uiBytes) + ' MB',
+            '- MCP 只读、读写、完整权限分别开放 ' + [mcp.toolCounts.read, mcp.toolCounts.write, mcp.toolCounts.full].join(' / ') + ' 个工具',
+            '- 串口回归 ' + (mcp.serialAliasTested ? '独占 PTY 和 COM 编号' : '内存回环'),
+            '- 回放 ' + replay.rows + ' 行，用时 ' + replay.millis + ' ms，末批挂载 ' + replay.mounted + ' 行',
+            ''
+          ].join('\n'))
+          JS
+      # 发布任务只下载 desktop-*，避免将测试报告混入安装包。
+      - name: 保留测试报告和覆盖率摘要
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports-linux
+          name: test-reports-${{ matrix.os }}
           path: |
-            tests/report/
-            tests/coverage/
+            tests/report/*-junit.xml
+            tests/report/desktop-smoke.json
+            tests/report/desktop-modules.json
+            tests/coverage/*/coverage-summary.json
           retention-days: 14
-          if-no-files-found: warn
-
-      - name: Build packages
-        run: npx electron-builder ${{ matrix.builder-target }} --config electron-builder.yml --publish never
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Verify macOS DMG artifact
-        if: runner.os == 'macOS'
-        run: |
-          shopt -s nullglob
-          dmg_files=(release/*${{ matrix.mac-arch }}.dmg)
-          if [ ${#dmg_files[@]} -eq 0 ]; then
-            echo "Expected macOS ${{ matrix.mac-arch }} DMG was not generated"
-            ls -la release
-            exit 1
-          fi
-
-      # 每个安装包一个独立 artifact，下载下来就是单独的包
-      - name: Upload Windows installer
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: windows-x64-setup
-          path: |
-            release/*-setup.exe
-            release/*-setup.exe.blockmap
-            release/latest.yml
-          retention-days: 7
-          if-no-files-found: error
-
-      - name: Upload Windows portable
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64-portable
-          path: release/*-portable.zip
-          retention-days: 7
-          if-no-files-found: error
-
-      - name: Upload Linux AppImage
-        if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-x64-appimage
-          path: |
-            release/*.AppImage
-            release/latest-linux.yml
-          retention-days: 7
-          if-no-files-found: error
-
-      - name: Upload Linux deb
-        if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-x64-deb
-          path: release/*.deb
-          retention-days: 7
-          if-no-files-found: error
-
-      - name: Upload Linux snap
-        if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-x64-snap
-          path: release/*.snap
-          retention-days: 7
-          if-no-files-found: error
-
-      - name: Upload macOS dmg
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-${{ matrix.mac-arch }}-dmg
-          path: release/*${{ matrix.mac-arch }}.dmg
-          retention-days: 7
-          if-no-files-found: error
-
-  # Electron 38 构建的包在 Ubuntu 24.04 上无法运行，降级 Electron 35 单独构建一版兼容包
-  build-ubuntu24:
-    name: CI Linux (Ubuntu 24 compatible)
-    runs-on: ubuntu-22.04
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y rpm libarchive-tools
-
-      - name: Install Python setuptools
-        run: python3 -m pip install setuptools
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Downgrade Electron to 35 for Ubuntu 24 compatibility
-        run: pnpm add -w electron@35.7.5 --save-dev
-
-      # Electron 35 二进制缓存：与 build job 的 Electron 38 缓存 key 区分，避免互串
-      - name: Cache Electron binary (Electron 35)
-        uses: actions/cache@v4
-        with:
-          path: node_modules/electron/dist
-          key: electron-ubuntu24-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            electron-ubuntu24-
-
-      - name: Remove problematic cpu-features
-        run: |
-          rm -rf node_modules/cpu-features
-          rm -rf node_modules/ssh2/node_modules/cpu-features
-
-      # ---- 测试与覆盖率：Linux 上额外生成覆盖率报告（用于上传可视化）----
-      - name: Run unit tests
-        if: runner.os != 'Linux'
-        run: npm test
-
-      - name: Run unit tests with coverage (Linux)
-        if: runner.os == 'Linux'
-        run: npm run test:coverage
-
-      - name: Run integration tests
-        if: runner.os != 'Linux'
-        run: npm run test:integration
-
-      - name: Run integration tests with coverage (Linux)
-        if: runner.os == 'Linux'
-        run: npm run test:integration:coverage
-
-      - name: Rebuild native modules
-        run: npx electron-builder install-app-deps
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Build renderer and main
-        run: npx electron-vite build --config apps/superconnectx/electron.vite.config.ts
-
-      # 确保 Electron 35 二进制已就绪（--ignore-scripts 可能跳过了下载）
-      - name: Install Electron binary
-        env:
-          ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
-        run: node node_modules/electron/install.js
-
-      # Linux 上用 install-deps 补齐 Electron 运行所需的系统库；
-      # 另装 xvfb：Electron 在 Linux 上即使 headless 也仍需一个显示服务器来初始化。
-      - name: Install Playwright system deps
-        run: |
-          npx playwright install-deps
-          sudo apt-get install -y xvfb
-
-      - name: Run E2E tests (Linux, via xvfb)
-        run: xvfb-run -a npm run test:e2e
-        env:
-          E2E_HEADLESS: '1'
-
-      # ---- 测试报告与覆盖率可视化 ----
-      - name: Print coverage summary
-        shell: bash
-        run: |
-          echo "== Unit coverage (tests/coverage/unit) =="
-          if [ -f tests/coverage/unit/coverage-summary.json ]; then
-            node -e "const c=require('./tests/coverage/unit/coverage-summary.json').total; \
-              console.log('lines:', c.lines.pct + '%  statements:', c.statements.pct + '%  functions:', c.functions.pct + '%  branches:', c.branches.pct + '%')"
-          fi
-          echo "== Integration coverage (tests/coverage/integration) =="
-          if [ -f tests/coverage/integration/coverage-summary.json ]; then
-            node -e "const c=require('./tests/coverage/integration/coverage-summary.json').total; \
-              console.log('lines:', c.lines.pct + '%  statements:', c.statements.pct + '%  functions:', c.functions.pct + '%  branches:', c.branches.pct + '%')"
-          fi
-
-      - name: Upload test reports and coverage
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-reports-ubuntu24
-          path: |
-            tests/report/
-            tests/coverage/
-          retention-days: 14
-          if-no-files-found: warn
-
-      - name: Build package (Linux Ubuntu 24)
-        run: npx electron-builder --linux AppImage deb --config electron-builder.yml --publish never
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Rename Ubuntu 24 artifacts
-        run: |
-          cd release
-          for f in *.AppImage; do mv "$f" "${f%.AppImage}-ubuntu24.AppImage"; done
-          for f in *.deb; do mv "$f" "${f%.deb}-ubuntu24.deb"; done
-
-      - name: Upload Ubuntu 24 AppImage
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-ubuntu24-x64-appimage
-          path: release/*-ubuntu24.AppImage
-          retention-days: 7
-          if-no-files-found: error
-
-      - name: Upload Ubuntu 24 deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-ubuntu24-x64-deb
-          path: release/*-ubuntu24.deb
-          retention-days: 7
+          name: desktop-${{ matrix.os }}
+          path: native/desktop/target/distribution/SuperConnectX-v*
           if-no-files-found: error

@@ -6,13 +6,25 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 
-export type SerialPortType = 'virtual' | 'usb' | 'bluetooth' | 'none'
+import { parseSerialPortType, serialPortTypes, type SerialPortType } from '../../../../shared/SerialPortType'
+export type { SerialPortType } from '../../../../shared/SerialPortType'
 
 export function getSerialPortDisplayName(path: string): string {
   return path.replace(/\\/g, '/').split('/').pop() || path
 }
 
-export function useConnectionSidebar() {
+/** 系统调试口仍归入“其他”筛选，避免改变已保存的类型偏好。 */
+export function isSystemDebugPort(path: string): boolean {
+  return /^\/dev\/(?:tty|cu)\.debug-console$/.test(path)
+}
+
+// 显式注入桌面存储与设备枚举。无宿主时只提供内存中的过滤和排序。
+export interface SidebarHost {
+  storage: Pick<Window['storageApi'], 'getConnections' | 'getSettings' | 'getAppSettings' | 'saveAppSettings'>
+  listSerialPorts: Window['connectApi']['listSerialPorts']
+}
+
+export function useConnectionSidebar(host?: SidebarHost) {
   const { t } = useI18n()
   const connections = ref<any[]>([])
   const searchKeyword = ref('')
@@ -30,13 +42,7 @@ export function useConnectionSidebar() {
   const connectionSortBy = ref<'name' | 'addOrder'>('addOrder')
   const connectionSortDir = ref<'asc' | 'desc'>('asc')
 
-  const parseSerialPortType = (port: SerialPortInfo): SerialPortType => {
-    const text = [port.path, port.friendlyName, port.manufacturer, port.pnpId].filter(Boolean).join(' ').toLowerCase()
-    if (text.includes('virtual')) return 'virtual'
-    if (text.includes('usb')) return 'usb'
-    if (text.includes('蓝牙') || text.includes('ble') || text.includes('bluetooth low energy') || text.includes('bluetooth smart') || text.includes('bluetooth le')) return 'bluetooth'
-    return 'none'
-  }
+  const visiblePortTypes = ref<SerialPortType[]>([...serialPortTypes])
 
   const filterList = (): void => {
     if (!searchKeyword.value) {
@@ -50,15 +56,15 @@ export function useConnectionSidebar() {
   }
   const filteredSerialPorts = computed(() => {
     const keyword = searchKeyword.value.toLowerCase()
-    let ports = serialPorts.value
+    let ports = serialPorts.value.filter(port => visiblePortTypes.value.includes(port.type ?? 'none'))
     if (keyword) {
-      ports = ports.filter(port => [port.path, port.friendlyName, port.manufacturer, port.vendorId, port.productId, port.serialNumber, port.pnpId, port.locationId].some(value => value?.toLowerCase().includes(keyword)))
+      ports = ports.filter(port => [port.displayName, port.path, port.friendlyName, port.manufacturer, port.vendorId, port.productId, port.serialNumber, port.pnpId, port.locationId].some(value => value?.toLowerCase().includes(keyword)))
     }
     // 按名称排序时使用自然排序（COM2 < COM10），按添加顺序保持原始顺序
     if (connectionSortBy.value === 'name') {
       const dir = connectionSortDir.value === 'asc' ? 1 : -1
       ports = ports.slice().sort((a, b) => {
-        const cmp = String(a.path || '').localeCompare(String(b.path || ''), undefined, { numeric: true, sensitivity: 'base' })
+        const cmp = (a.displayName || a.path).localeCompare(b.displayName || b.path, undefined, { numeric: true, sensitivity: 'base' })
         return cmp * dir
       })
     }
@@ -83,8 +89,9 @@ export function useConnectionSidebar() {
   const handleSearch = (keyword: string): void => { searchKeyword.value = keyword }
 
   const loadConnections = async (): Promise<void> => {
+    if (!host) return
     try {
-      const savedConnections = await window.storageApi.getConnections()
+      const savedConnections = await host.storage.getConnections()
       connections.value = Array.isArray(savedConnections) ? savedConnections : []
     } catch (error) {
       ElMessage.error(t('dialog.loadFailed'))
@@ -92,10 +99,11 @@ export function useConnectionSidebar() {
       connections.value = []
     }
   }
-  const applySerialPortTypes = (ports: SerialPortInfo[]): SerialPortInfo[] => ports.map(port => ({ ...port, type: parseSerialPortType(port) }))
+  const applySerialPortTypes = (ports: SerialPortInfo[]): SerialPortInfo[] => ports.map(port => ({ ...port, type: port.type ?? parseSerialPortType(port) }))
   const loadSerialPorts = async (): Promise<void> => {
+    if (!host) return
     try {
-      serialPorts.value = applySerialPortTypes(await window.connectApi.listSerialPorts())
+      serialPorts.value = applySerialPortTypes(await host.listSerialPorts())
     } catch (error) {
       console.error(t('notification.scanPortsFailed'), error)
       serialPorts.value = []
@@ -104,8 +112,9 @@ export function useConnectionSidebar() {
   const handleSerialPortsChanged = (ports: SerialPortInfo[]): void => { serialPorts.value = applySerialPortTypes(ports) }
 
   const loadSidebarState = async (): Promise<void> => {
+    if (!host) return
     try {
-      const savedState = await window.storageApi.getAppSettings()
+      const savedState = await host.storage.getAppSettings()
       if (savedState?.sidebar) {
         showConnectionList.value = savedState.sidebar.showConnectionList ?? true
         showBottomPanel.value = savedState.sidebar.showBottomPanel ?? true
@@ -119,8 +128,9 @@ export function useConnectionSidebar() {
           connectionSortDir.value = savedState.sidebar.connectionSortDir
         }
       }
-      const settings = await window.storageApi.getSettings()
+      const settings = await host.storage.getSettings()
       showPortType.value = settings.showPortType ?? true
+      visiblePortTypes.value = Array.isArray(settings.visiblePortTypes) ? settings.visiblePortTypes : [...serialPortTypes]
       showSerialPortFriendlyName.value = settings.showSerialPortFriendlyName ?? true
       showSerialPortDetails.value = settings.showSerialPortDetails ?? false
     } catch (error) {
@@ -128,9 +138,10 @@ export function useConnectionSidebar() {
     }
   }
   const saveSidebarState = async (): Promise<void> => {
+    if (!host) return
     try {
-      const currentSettings = await window.storageApi.getAppSettings()
-      await window.storageApi.saveAppSettings({
+      const currentSettings = await host.storage.getAppSettings()
+      await host.storage.saveAppSettings({
         ...currentSettings,
         sidebar: {
           showConnectionList: Boolean(showConnectionList.value),
@@ -155,10 +166,12 @@ export function useConnectionSidebar() {
   /** 应用设置更新（settings-updated 事件 detail）中与侧栏展示相关的偏好 */
   const applySettings = (settings: {
     showPortType?: boolean
+    visiblePortTypes?: SerialPortType[]
     showSerialPortFriendlyName?: boolean
     showSerialPortDetails?: boolean
   } | null | undefined): void => {
     if (!settings) return
+    if (Array.isArray(settings.visiblePortTypes)) visiblePortTypes.value = settings.visiblePortTypes
     if ('showPortType' in settings) showPortType.value = !!settings.showPortType
     if ('showSerialPortFriendlyName' in settings) showSerialPortFriendlyName.value = !!settings.showSerialPortFriendlyName
     if ('showSerialPortDetails' in settings) showSerialPortDetails.value = !!settings.showSerialPortDetails

@@ -1,0 +1,11 @@
+[package]
+name = "scx-log-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+crc32fast = "1"
+memchr = "2"
+tempfile = "3"

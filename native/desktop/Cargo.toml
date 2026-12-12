@@ -1,0 +1,46 @@
+[package]
+name = "superconnectx"
+version = "2.0.0-11"
+edition = "2021"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+same-file = "1"
+scx-core = { path = "../cx/core" }
+sysinfo = {version="0.37", default-features=false, features=["system"]}
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+semver = "1"
+serde_json = "1"
+suppaftp = "13.1"
+zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
+russh = { version = "0.66.1", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "key-rsa", "key-encryption"] }
+tokio = { version = "1", features = ["rt", "time", "net", "sync", "macros"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+subtle = "2"
+getrandom = "0.4"
+regex = "1"
+scx-terminal-core = { path = "../terminal-core" }
+tauri = { version = "2", features = ["custom-protocol", "tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2.14.1"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+scx-log-engine = { path = "../log-engine" }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+strip = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+socket2 = "0.6"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_Foundation","Win32_System_Power"]}

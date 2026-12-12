@@ -1,323 +1,71 @@
-name: Build and Release
-
+name: SuperConnectX Release
 on:
   push:
-    tags:
-      - 'v*'
-  workflow_dispatch:   # 允许手动触发（仅构建，不发布）
-
+    tags: ['v*']
+  workflow_dispatch:
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 核对发布版本和当前仓库公钥
+        env:
+          SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test -n "$SCX_UPDATER_PUBLIC_KEY" || { echo "请先运行 npm run updater:setup -- $GITHUB_REPOSITORY"; exit 1; }
+          fi
+          node scripts/check-desktop.mjs
+          version="v$(node -p "require('./package.json').version")"
+          test "$(head -n 1 latest.md | tr -d '\r')" = "# $version"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "$version"; fi
   build:
-    name: Build ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows
-            os: windows-2022
-            builder-target: --win
-            artifact-name: windows-release
-            artifact-path: |
-              release/*.exe
-              release/*.zip
-              release/*.yml
-              release/*.blockmap
-          - name: Linux
-            os: ubuntu-22.04
-            builder-target: --linux
-            artifact-name: linux-release
-            artifact-path: |
-              release/*.AppImage
-              release/*.snap
-              release/*.deb
-              release/*.yml
-              release/*.blockmap
-          # Apple Silicon：macos-14 已宣布弃用（2026-11 退役），改用 macos-15 arm64
-          # Intel：仍单独用 macos-15-intel 出 x64 包；macOS 27 / xcode-27 镜像只有 arm64，不代表要停发 x64
-          - name: macOS (Apple Silicon)
-            os: macos-15
-            builder-target: --mac --arm64
-            mac-arch: arm64
-            artifact-name: macos-arm64
-            artifact-path: |
-              release/*arm64.dmg
-          - name: macOS (Intel)
-            os: macos-15-intel
-            builder-target: --mac --x64
-            mac-arch: x64
-            artifact-name: macos-x64
-            artifact-path: |
-              release/*x64.dmg
-
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+  publish:
+    needs: build
+    environment: scx-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      # pnpm 版本从根 package.json 的 packageManager 字段读取（pnpm@12.5.1），本地与 CI 单一真相
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      # 使用 Node 24：Electron 38 等原生依赖在低版本 Node 下工具链兼容性欠佳
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: '24'
-          cache: 'pnpm' # pnpm store 缓存由 setup-node 原生接管
-
-      # Electron 二进制缓存：install.js 下载的解压产物（Electron 体积大，命中可省大量时间）
-      - name: Cache Electron binary
-        uses: actions/cache@v4
-        with:
-          path: node_modules/electron/dist
-          key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            electron-${{ runner.os }}-
-
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y rpm libarchive-tools
-
-      - name: Install Python setuptools
-        if: runner.os != 'macOS'
-        run: python3 -m pip install setuptools
-
-      - name: Install Python setuptools (macOS)
-        if: runner.os == 'macOS'
-        run: python3 -m pip install setuptools --break-system-packages
-
-      # pnpm + frozen-lockfile：依赖版本与 pnpm-lock.yaml 严格一致，构建可复现
-      # --ignore-scripts：跳过原生模块构建，由后续 install-app-deps 兜底（与原流水线语义一致）
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      # cpu-features / dtrace-provider（ssh2 的 optional 加速依赖）已通过 pnpm-workspace.yaml 的
-      # ignoredOptionalDependencies 根本不安装 —— electron-builder install-app-deps 扫描不到，
-      # 无需再在 CI 里手动删除（旧删除步骤写的是 npm 布局路径，pnpm 布局下本来就是无效操作）。
-      - name: Build and test MCP packages
-        run: npm run test:mcp
-
-
-      - name: Run tests
-        run: npm test
-
-      - name: Run integration tests
-        run: npm run test:integration
-
-      - name: Rebuild native modules
-        run: npx electron-builder install-app-deps
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Build renderer and main
-        run: npx electron-vite build --config apps/superconnectx/electron.vite.config.ts
-
-      - name: Build package (Windows)
-        if: runner.os == 'Windows'
-        run: npx electron-builder --win nsis zip --publish never
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build package (Linux)
-        if: runner.os == 'Linux'
-        run: npx electron-builder --linux --config electron-builder.yml --publish never
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build package (macOS)
-        if: runner.os == 'macOS'
-        run: npx electron-builder ${{ matrix.builder-target }} --config electron-builder.yml --publish never
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Verify macOS DMG artifact
-        if: runner.os == 'macOS'
-        run: |
-          shopt -s nullglob
-          dmg_files=(release/*${{ matrix.mac-arch }}.dmg)
-          if [ ${#dmg_files[@]} -eq 0 ]; then
-            echo "Expected macOS ${{ matrix.mac-arch }} DMG was not generated"
-            ls -la release
-            exit 1
-          fi
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact-name }}
-          path: ${{ matrix.artifact-path }}
-          if-no-files-found: error
-
-  # Electron 38 构建的包在 Ubuntu 24.04 上无法运行，降级 Electron 35 单独构建一版兼容包
-  build-ubuntu24:
-    name: Build Linux (Ubuntu 24 compatible)
-    runs-on: ubuntu-22.04
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y rpm libarchive-tools
-
-      - name: Install Python setuptools
-        run: python3 -m pip install setuptools
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Downgrade Electron to 35 for Ubuntu 24 compatibility
-        run: pnpm add -w electron@35.7.5 --save-dev
-
-      # Electron 35 二进制缓存：与 build job 的 Electron 38 缓存 key 区分，避免互串
-      - name: Cache Electron binary (Electron 35)
-        uses: actions/cache@v4
-        with:
-          path: node_modules/electron/dist
-          key: electron-ubuntu24-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            electron-ubuntu24-
-
-      # cpu-features 已通过 pnpm-workspace.yaml 的 ignoredOptionalDependencies 不安装，无需删除
-      - name: Run tests
-        run: npm test
-
-      - name: Run integration tests
-        run: npm run test:integration
-
-      - name: Rebuild native modules
-        run: npx electron-builder install-app-deps
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Build renderer and main
-        run: npx electron-vite build --config apps/superconnectx/electron.vite.config.ts
-
-      - name: Build package (Linux Ubuntu 24)
-        run: npx electron-builder --linux AppImage deb --config electron-builder.yml --publish never
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Rename Ubuntu 24 artifacts
-        run: |
-          cd release
-          for f in *.AppImage; do mv "$f" "${f%.AppImage}-ubuntu24.AppImage"; done
-          for f in *.deb; do mv "$f" "${f%.deb}-ubuntu24.deb"; done
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-ubuntu24-release
-          path: |
-            release/*-ubuntu24.AppImage
-            release/*-ubuntu24.deb
-          if-no-files-found: error
-
-  release:
-    name: Create GitHub Release
-    needs: [build, build-ubuntu24]
-    if: startsWith(github.ref, 'refs/tags/v')   # 仅打 tag 时发布，手动触发只构建
-    runs-on: ubuntu-22.04
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: release-assets
+          pattern: desktop-*
           merge-multiple: true
-
-      - name: Generate combined latest-mac.yml
-        run: |
-          cd release-assets
-          if ls *.dmg 1>/dev/null 2>&1; then
-            VERSION="${GITHUB_REF_NAME#v}"
-            echo "version: $VERSION" > latest-mac.yml
-            echo "releaseDate: '$(date -u +%Y-%m-%dT%H:%M:%S.000Z)'" >> latest-mac.yml
-            echo "files:" >> latest-mac.yml
-            for dmg in *.dmg; do
-              SIZE=$(stat -c%s "$dmg" 2>/dev/null || stat -f%z "$dmg" 2>/dev/null || echo 0)
-              SHA512=$(openssl dgst -sha512 -binary "$dmg" | base64 -w0)
-              echo "  - url: $dmg" >> latest-mac.yml
-              echo "    sha512: $SHA512" >> latest-mac.yml
-              echo "    size: $SIZE" >> latest-mac.yml
-            done
-            VERSION="$VERSION" node -e '
-              const fs = require("fs");
-              const text = fs.readFileSync("latest-mac.yml", "utf8");
-              const version = text.match(/^version:\s*(\S+)$/m)?.[1];
-              if (version !== process.env.VERSION) throw new Error("invalid version");
-              const entries = [...text.matchAll(/^  - url:\s*(\S+)\n    sha512:\s*(\S+)\n    size:\s*(\d+)$/gm)];
-              if (!entries.length || !text.includes("files:")) throw new Error("missing files");
-              for (const [, url, sha512, size] of entries) {
-                if (!url.endsWith(".dmg") || Number(size) <= 0) throw new Error("invalid mac update entry");
-                if (!/^[A-Za-z0-9+/]{86}==$/.test(sha512)) throw new Error("invalid sha512");
-              }
-              console.log("Validated latest-mac.yml");
-            '
-          fi
-
-      # 生成 SHA256 校验和文件：让用户下载后能自证安装包完整性（开源项目无代码签名时的可信度补充）
-      - name: Generate SHA256 checksums
-        working-directory: release-assets
-        run: |
-          shopt -s nullglob
-          files=(*)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "No assets to checksum"
-            exit 1
-          fi
-          : > SHA256SUMS
-          for f in *; do
-            [ -f "$f" ] || continue
-            [ "$f" = "SHA256SUMS" ] && continue
-            sha256sum "$f" >> SHA256SUMS
-          done
-          echo "Generated SHA256SUMS with $(wc -l < SHA256SUMS) entry(s)"
-          cat SHA256SUMS
-
-      - name: Create Release and Upload Assets
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: cli-assets
+      - name: 检查单文件附件格式与 CPU 架构
+        run: python3 -B scripts/python/check_cli_assets.py cli-assets
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # 私钥只在标签签名步骤可见。普通 CI 和来自 fork 的 PR 只使用公钥或临时测试密钥。
+      - name: 分别签名并核验桌面与独立 CLI，更新清单仅包含桌面安装包
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
+          SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/sign-updates.mjs
+      - name: 发布已验证的版本
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          tag="$GITHUB_REF_NAME"
-
-          shopt -s nullglob
-          assets=(release-assets/*)
-          if [ ${#assets[@]} -eq 0 ]; then
-            echo "No build artifacts found"
-            exit 1
-          fi
-          echo "Assets found: ${#assets[@]} file(s)"
-
-          # Delete existing release/draft if any (ignore errors)
-          gh release delete "$tag" --repo "$REPO" --cleanup-tag --yes 2>/dev/null || true
-
-          # Create release with notes from latest.md and upload all assets
-          gh release create "$tag" \
-            --repo "$REPO" \
-            --target "$GITHUB_SHA" \
-            --title "$tag" \
-            --notes-file latest.md \
-            "${assets[@]}"
+          options=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then options+=(--prerelease --latest=false); fi
+          gh release create "${options[@]}" "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file latest.md release-assets/*

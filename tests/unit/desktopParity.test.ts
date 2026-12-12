@@ -1,0 +1,86 @@
+import { expect, it } from 'vitest'
+import { SETTINGS_INDEX } from '../../apps/superconnectx/src/renderer/src/features/settings/settingsIndex'
+import { enabled } from '../../native/desktop/ui/settingsSupport.js'
+import { journalItems, endingItems, nativeMenu } from '../../native/desktop/ui/nativeMenu'
+import { vi } from 'vitest'
+import { choiceBounds } from '../../native/desktop/ui/choicePopup.js'
+
+it('长列表按可见空间上下翻转，并为窄窗口、滚动和筛选留出边距', () => {
+  for (const top of [12, 160, 197, 380]) {
+    const rect = { left: 302, width: 88, top, bottom: top + 26 }
+    const b = choiceBounds(rect, 400, 440, 58, true)
+    const y = b.above ? b.top - b.maxHeight : b.top
+    expect(y).toBeGreaterThanOrEqual(8)
+    expect(y + b.maxHeight).toBeLessThanOrEqual(432)
+    expect(b.left + b.width).toBeLessThanOrEqual(392)
+    expect(b.above).toBe(top > 207)
+    expect(b.maxHeight).toBeLessThanOrEqual(276)
+  }
+  expect(
+    choiceBounds({ left: 0, width: 200, top: 260, bottom: 290 }, 320, 440, 2, false).above
+  ).toBe(false)
+})
+
+// 旧版 46 项 + 迁移新增 2 项。新增控件必须明确列为支持或未实现，不能悄悄消失。
+it('设置开放清单与迁移差异表一致', () => {
+  const missing = SETTINGS_INDEX.filter((item) => !enabled(item.id)).map((item) => item.id)
+  expect(missing).toEqual([
+    'basic.minimizeToTray',
+    'basic.preventSleep',
+    'log.logPath',
+    'log.maxLogAgeDays',
+    'log.maxLogCount',
+    'log.exportTimeRange',
+    'log.cleanupNow',
+    'backup.manualBackup',
+    'backup.autoBackup',
+    'backup.backupInterval',
+    'mcp.allowExport'
+  ])
+  expect(SETTINGS_INDEX).toHaveLength(48)
+  for (const item of SETTINGS_INDEX.filter((row) => enabled(row.id))) {
+    expect(enabled(item.category)).toBe(true)
+    if (item.group) expect(enabled(item.group)).toBe(true)
+  }
+})
+it('原生菜单按端口状态启用操作，取消或失败后释放资源', async () => {
+  const close = vi.fn()
+  const popup = vi.fn().mockResolvedValueOnce(null).mockRejectedValueOnce(Error('cancelled'))
+  const create = vi.fn().mockResolvedValue({ popup, close })
+  class LogicalPosition {
+    constructor(
+      readonly x: number,
+      readonly y: number
+    ) {}
+  }
+  vi.stubGlobal('window', {
+    __TAURI__: { menu: { Menu: { new: create } }, dpi: { LogicalPosition } }
+  })
+  try {
+    const select = vi.fn()
+    const pos = { left: 22, bottom: 64 }
+    await nativeMenu(journalItems(false, true), select, pos)
+    const { items } = create.mock.calls[0][0]
+    expect(items.map((item: { enabled: boolean }) => item.enabled)).toEqual([
+      true,
+      true,
+      false,
+      undefined,
+      true,
+      false
+    ])
+    expect(journalItems(true, false)).toHaveLength(5)
+    items[0].action()
+    expect(select).toHaveBeenCalledWith('file')
+    expect(popup).toHaveBeenCalledWith(new LogicalPosition(22, 67))
+    await expect(nativeMenu(endingItems('CR'), select, pos)).rejects.toThrow('cancelled')
+    expect(create.mock.calls[1][0].items.map((i: { checked: boolean }) => i.checked)).toEqual([
+      false,
+      true,
+      false
+    ])
+    expect(close).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

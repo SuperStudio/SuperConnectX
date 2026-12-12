@@ -6,7 +6,8 @@
         class="sidebar-footer-gear"
         :class="{ active: showMenu }"
         :title="menuTitle"
-        @click.stop="showMenu = !showMenu"
+        role="button" tabindex="0" aria-haspopup="menu" :aria-label="menuTitle"
+        @click.stop="toggleMenu" @keydown.enter.prevent="toggleMenu" @keydown.space.prevent="toggleMenu"
       >
         <svg viewBox="0 0 1024 1024" fill="currentColor" width="16" height="16">
           <path d="M919.6 405.6l-57.2-8c-12.7-1.8-23-10.4-28-22.1-11.3-26.7-25.7-51.7-42.9-74.5-7.7-10.2-10-23.5-5.2-35.3l21.7-53.5c6.7-16.4 0.2-35.3-15.2-44.1L669.1 96.6c-15.4-8.9-34.9-5.1-45.8 8.9l-35.4 45.3c-7.9 10.2-20.7 14.9-33.5 13.3-14-1.8-28.3-2.8-42.8-2.8-14.5 0-28.8 1-42.8 2.8-12.8 1.6-25.6-3.1-33.5-13.3l-35.4-45.3c-10.9-14-30.4-17.8-45.8-8.9L230.4 168c-15.4 8.9-21.8 27.7-15.2 44.1l21.7 53.5c4.8 11.9 2.5 25.1-5.2 35.3-17.2 22.8-31.7 47.8-42.9 74.5-5 11.8-15.3 20.4-28 22.1l-57.2 8C86 408 72.9 423 72.9 440.8v142.9c0 17.7 13.1 32.7 30.6 35.2l57.2 8c12.7 1.8 23 10.4 28 22.1 11.3 26.7 25.7 51.7 42.9 74.5 7.7 10.2 10 23.5 5.2 35.3l-21.7 53.5c-6.7 16.4-0.2 35.3 15.2 44.1L354 927.8c15.4 8.9 34.9 5.1 45.8-8.9l35.4-45.3c7.9-10.2 20.7-14.9 33.5-13.3 14 1.8 28.3 2.8 42.8 2.8 14.5 0 28.8-1 42.8-2.8 12.8-1.6 25.6 3.1 33.5 13.3l35.4 45.3c10.9 14 30.4 17.8 45.8 8.9l123.7-71.4c15.4-8.9 21.8-27.7 15.2-44.1l-21.7-53.5c-4.8-11.8-2.5-25.1 5.2-35.3 17.2-22.8 31.7-47.8 42.9-74.5 5-11.8 15.3-20.4 28-22.1l57.2-8c17.6-2.5 30.6-17.5 30.6-35.2V440.8c0.2-17.8-12.9-32.8-30.5-35.2z m-408 245.5c-76.7 0-138.9-62.2-138.9-138.9s62.2-138.9 138.9-138.9 138.9 62.2 138.9 138.9-62.2 138.9-138.9 138.9z"/>
@@ -27,7 +28,8 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { popupKey } from './popup'
 
 /**
  * SidebarFooter — 侧边栏底部工具栏：品牌名 + 设置齿轮下拉菜单。
@@ -44,7 +46,7 @@ interface SidebarFooterItem {
   divider?: boolean
 }
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     /** 品牌名（如 SuperStudio） */
     brand: string
@@ -67,6 +69,19 @@ const wrapperRef = ref<HTMLElement | null>(null)
 const handleCommand = (id: string): void => {
   showMenu.value = false
   emit('command', id)
+}
+
+const popup = inject(popupKey, null)
+const toggleMenu = () => {
+  if (popup && wrapperRef.value) {
+    const bounds = wrapperRef.value.getBoundingClientRect()
+    popup(
+      props.items.map(item => item.divider ? null : [item.id ?? '', item.label ?? '']),
+      handleCommand, bounds
+    )
+    return
+  }
+  showMenu.value = !showMenu.value
 }
 
 const handleDocumentClick = (event: MouseEvent): void => {

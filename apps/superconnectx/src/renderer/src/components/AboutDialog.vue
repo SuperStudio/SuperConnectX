@@ -2,7 +2,7 @@
   <el-dialog
     :title="t('about.title')"
     v-model="dialogVisible"
-    width="400px"
+    width="min(488px, calc(100vw - 32px))"
     class="about-dialog"
     :close-on-click-modal="true"
   >
@@ -12,7 +12,7 @@
       </div>
       <h2 class="about-title">SuperConnectX</h2>
       <p class="about-version">{{ t('about.version', { version }) }}</p>
-      <p v-if="publishDate" class="about-publish-date">{{ t('about.publishDate', { date: publishDate }) }}</p>
+      <p v-if="buildDate" class="about-version">{{ t('about.buildDate', { date: buildDate }) }}</p>
       <p class="about-desc">{{ t('about.description') }}</p>
       <div class="about-divider"></div>
       <div class="about-contributors">
@@ -48,20 +48,11 @@ const { t } = useI18n()
 
 const dialogVisible = defineModel<boolean>()
 
-const version = ref('')
-
-/**
- * 发布时间：构建时由 electron.vite.config.ts 内联的 __APP_BUILD_DATE__，
- * 打包即发版，因此以构建时刻作为发布时间展示（YYYY-MM-DD）。
- */
-const formatPublishDate = (iso: string): string => {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
-
-const publishDate = ref(formatPublishDate(__APP_BUILD_DATE__))
+const props = defineProps<{ appVersion?: string; openLink?: (url: string) => void }>()
+const openLink = (url: string) =>
+  props.openLink ? props.openLink(url) : window.toolApi.openExternalUrl(url)
+const version = ref(props.appVersion || '')
+const buildDate = typeof __APP_BUILD_DATE__ === 'string' ? __APP_BUILD_DATE__ : ''
 
 const loadVersion = async () => {
   try {
@@ -71,23 +62,26 @@ const loadVersion = async () => {
   }
 }
 
-loadVersion()
+if (!props.appVersion) loadVersion()
 
 const openGithub = () => {
-  window.toolApi.openExternalUrl(__APP_REPOSITORY_URL__)
+  openLink(__APP_REPOSITORY_URL__)
 }
 
 const joinGroupUrl = __APP_JOIN_GROUP_URL__
 const openGroup = () => {
-  if (joinGroupUrl) window.toolApi.openExternalUrl(joinGroupUrl)
+  if (joinGroupUrl) openLink(joinGroupUrl)
 }
 
 const openContributor = (github: string) => {
-  window.toolApi.openExternalUrl(github)
+  openLink(github)
 }
 
 // 构建时收集 about 目录下的本地头像，按贡献者 name 拼接查找（支持 .png/.jpg）
-const avatarModules = import.meta.glob('../assets/about/*.{png,jpg}', { eager: true, import: 'default' }) as Record<string, string>
+const avatarModules = import.meta.glob('../assets/about/*.{png,jpg}', {
+  eager: true,
+  import: 'default'
+}) as Record<string, string>
 const resolveLocalAvatar = (name: string): string => {
   const found = Object.entries(avatarModules).find(([path]) => {
     const base = path.split('/').pop()?.split('.')[0]
@@ -110,9 +104,9 @@ const contributors = __APP_CONTRIBUTORS__.map((c) => ({ ...c, avatar: resolveLoc
 }
 
 .about-logo {
-  width: 80px;
-  height: 80px;
-  margin: 0 auto 12px;
+  width: clamp(40px, 10vh, 72px);
+  height: clamp(40px, 10vh, 72px);
+  margin: 0 auto 16px;
 }
 
 .about-logo img {
@@ -124,31 +118,25 @@ const contributors = __APP_CONTRIBUTORS__.map((c) => ({ ...c, avatar: resolveLoc
 .about-title {
   color: var(--about-title-color);
   font-size: 20px;
-  margin: 0 0 6px 0;
+  margin: 0 0 8px 0;
 }
 
 .about-version {
   color: var(--about-version-color);
   font-size: 14px;
-  margin: 0 0 6px 0;
-}
-
-.about-publish-date {
-  color: var(--about-desc-color);
-  font-size: 13px;
-  margin: 0 0 6px 0;
+  margin: 0 0 8px 0;
 }
 
 .about-desc {
   color: var(--about-desc-color);
   font-size: 13px;
-  margin: 0 0 12px 0;
+  margin: 0 0 16px 0;
 }
 
 .about-divider {
   height: 1px;
   background: var(--about-divider-bg);
-  margin: 12px 0;
+  margin: 16px 0;
 }
 
 .about-author,
@@ -177,14 +165,14 @@ const contributors = __APP_CONTRIBUTORS__.map((c) => ({ ...c, avatar: resolveLoc
 .about-contributors-title {
   color: var(--about-desc-color);
   font-size: 13px;
-  margin: 0 0 10px 0;
+  margin: 0 0 12px 0;
 }
 
 .contributor-list {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 16px;
+  gap: 8px;
 }
 
 .contributor-item {
@@ -202,12 +190,14 @@ const contributors = __APP_CONTRIBUTORS__.map((c) => ({ ...c, avatar: resolveLoc
 }
 
 .contributor-avatar {
-  width: 52px;
-  height: 52px;
+  width: clamp(32px, 7vh, 48px);
+  height: clamp(32px, 7vh, 48px);
   border-radius: 50%;
   object-fit: cover;
   border: 2px solid transparent;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .contributor-item:hover .contributor-avatar {
@@ -223,5 +213,21 @@ const contributors = __APP_CONTRIBUTORS__.map((c) => ({ ...c, avatar: resolveLoc
 
 .contributor-item:hover .contributor-name {
   color: var(--about-link-color);
+}
+@media (max-height: 550px) {
+  .about-content
+    :is(
+      .about-logo,
+      .about-title,
+      .about-version,
+      .about-desc,
+      .about-contributors-title,
+      .about-links
+    ) {
+    margin-bottom: 5px;
+  }
+  .about-divider {
+    margin: 7px 0;
+  }
 }
 </style>

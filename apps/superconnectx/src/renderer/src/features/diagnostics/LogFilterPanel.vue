@@ -27,8 +27,19 @@
     <div v-if="regexError" class="filter-error">{{ regexError }}</div>
 
     <div class="filter-count">
-      <span>{{ t('terminal.logFilterMatch', { count: matchedLines.length, total: lines.length }) }}</span>
+      <span>{{
+        t('terminal.logFilterMatch', { count: matchedLines.length, total: lines.length })
+      }}</span>
       <div class="filter-nav" v-if="matchedLines.length > 0">
+        <el-button
+          size="small"
+          class="filter-icon-btn"
+          :title="copyTitle"
+          :aria-label="copyTitle"
+          @click="copyRows"
+        >
+          <el-icon :size="13"><CopyDocument /></el-icon>
+        </el-button>
         <el-button size="small" class="filter-icon-btn" @click="locatePrev">
           <el-icon :size="13"><ArrowUp /></el-icon>
         </el-button>
@@ -38,14 +49,29 @@
       </div>
     </div>
 
-    <div class="filter-list" ref="listRef" @scroll="closeLineMenu">
+    <div
+      class="filter-list"
+      ref="listRef"
+      tabindex="0"
+      role="listbox"
+      aria-multiselectable="true"
+      :aria-label="t('terminal.logFilter')"
+      @keydown="listKey"
+      @copy="onCopy"
+      @scroll="closeLineMenu"
+    >
       <template v-if="matchedLines.length > 0">
         <div
           v-for="line in matchedLines"
           :key="line.lineNumber"
           class="filter-item"
-          :class="{ 'filter-item-active': line.lineNumber === activeLineNumber }"
-          @click="locateLine(line.lineNumber)"
+          role="option"
+          :aria-selected="selected.has(line.lineNumber)"
+          :class="{
+            'filter-item-active': line.lineNumber === activeLineNumber,
+            'filter-item-selected': selected.has(line.lineNumber)
+          }"
+          @click="selectLine(line.lineNumber, $event)"
           @contextmenu.prevent="openLineMenu(line, $event)"
         >
           <span class="filter-item-num">{{ line.lineNumber }}</span>
@@ -57,7 +83,9 @@
           </span>
         </div>
       </template>
-      <div v-else-if="pattern.trim()" class="filter-empty">{{ t('terminal.logFilterNoMatch') }}</div>
+      <div v-else-if="pattern.trim()" class="filter-empty">
+        {{ t('terminal.logFilterNoMatch') }}
+      </div>
       <div v-else class="filter-empty">{{ t('terminal.logFilterHint') }}</div>
     </div>
 
@@ -70,7 +98,7 @@
       @contextmenu.prevent
     >
       <div class="line-menu">
-        <div class="line-menu-item" @click="copyLine">{{ t('common.copy') }}</div>
+        <div class="line-menu-item" @click="copyRows">{{ copyTitle }}</div>
       </div>
     </div>
   </div>
@@ -79,7 +107,8 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Close, ArrowUp, ArrowDown } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { Close, ArrowUp, ArrowDown, CopyDocument } from '@element-plus/icons-vue'
 
 const { t } = useI18n()
 
@@ -126,6 +155,7 @@ interface LogFilterLine {
 const props = defineProps<{
   visible: boolean
   lines: LogFilterLine[]
+  store?: Pick<Window['storageApi'], 'getLogFilter' | 'saveLogFilter'>
 }>()
 
 const emit = defineEmits<{
@@ -142,8 +172,8 @@ const filterInputRef = ref<{ focus: () => void } | null>(null)
 
 // ===== 日志行右键菜单 =====
 // 菜单尺寸（用于靠近视口边缘时翻转），与 .line-menu 样式保持一致
-const LINE_MENU_HEIGHT = 32
-const LINE_MENU_WIDTH = 120
+const LINE_MENU_HEIGHT = 48
+const LINE_MENU_WIDTH = 188
 const lineMenuVisible = ref(false)
 const lineMenuLeft = ref(0)
 const lineMenuTop = ref(0)
@@ -159,6 +189,7 @@ const openLineMenu = (line: LogFilterLine, event: MouseEvent): void => {
   event.stopPropagation()
 
   // 右键即选中该行，给用户明确的复制目标
+  if (!selected.value.has(line.lineNumber)) chooseOne(line.lineNumber)
   activeLineNumber.value = line.lineNumber
   lineMenuLine.value = line
 
@@ -177,14 +208,66 @@ const openLineMenu = (line: LogFilterLine, event: MouseEvent): void => {
   lineMenuVisible.value = true
 }
 
-const copyLine = async (): Promise<void> => {
-  const line = lineMenuLine.value
+// 选区只保存日志序号。切换筛选或回滚裁剪后，复制范围不能包含已经看不见的旧行。
+const selected = shallowRef(new Set<number>())
+let anchor: number | null = null
+const chooseOne = (id: number) => {
+  selected.value = new Set([id])
+  anchor = id
+}
+function selectLine(id: number, e: MouseEvent) {
+  listRef.value?.focus({ preventScroll: true })
+  if (e.shiftKey && anchor !== null) {
+    const [a, b] = [Math.min(anchor, id), Math.max(anchor, id)]
+    selected.value = new Set(
+      matchedLines.value
+        .filter((l) => l.lineNumber >= a && l.lineNumber <= b)
+        .map((l) => l.lineNumber)
+    )
+  } else if (e.ctrlKey || e.metaKey) {
+    const next = new Set(selected.value)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    selected.value = next
+    anchor = id
+  } else chooseOne(id)
+  locateLine(id)
+}
+function listKey(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+    e.preventDefault()
+    e.stopPropagation()
+    selected.value = new Set(matchedLines.value.map((line) => line.lineNumber))
+  } else if (e.key === 'Escape') {
+    selected.value = new Set()
+    anchor = null
+    closeLineMenu()
+  }
+}
+const copyTitle = computed(() =>
+  selected.value.size
+    ? t('terminal.copyFilteredSelection', { count: selected.value.size })
+    : t('terminal.copyFilteredAll')
+)
+function plainText() {
+  const ids = selected.value
+  return matchedLines.value
+    .filter((line) => !ids.size || ids.has(line.lineNumber))
+    .map((line) => line.text)
+    .join('\n')
+}
+function onCopy(e: ClipboardEvent) {
+  if (!e.clipboardData || !matchedLines.value.length) return
+  e.preventDefault()
+  e.stopPropagation()
+  e.clipboardData.setData('text/plain', plainText())
+}
+async function copyRows() {
   closeLineMenu()
-  if (!line) return
   try {
-    await navigator.clipboard.writeText(line.text)
-  } catch (err) {
-    console.error('copy log line failed:', err)
+    await navigator.clipboard.writeText(plainText())
+  } catch {
+    ElMessage.error(t('terminal.copyFilteredError'))
   }
 }
 
@@ -217,7 +300,7 @@ const compileRegex = () => {
     return
   }
   try {
-    // 正则默认区分大小写；如需忽略大小写，用户可在正则中使用 (?i) 内联修饰符
+    // 遵循当前 WebView 的 JavaScript 正则语法。
     regex.value = new RegExp(raw)
     regexGlobal.value = new RegExp(raw, 'g')
     regexError.value = ''
@@ -230,6 +313,9 @@ const compileRegex = () => {
 
 const onPatternInput = () => {
   compileRegex()
+  selected.value = new Set()
+  anchor = null
+  closeLineMenu()
   activeLineNumber.value = null
 }
 
@@ -284,6 +370,12 @@ watch(matchedLines, (lines, oldLines) => {
   // 内容没变就什么都不做：终端持续输出时 props.lines 会不断变化，computed 随之重新求值
   // 并返回新的数组引用，若不做内容比较就直接关闭菜单，右键菜单会在一瞬间被关掉。
   if (oldLines && isSameMatchedLines(lines, oldLines)) return
+  if (selected.value.size || anchor !== null) {
+    const ids = new Set(lines.map((line) => line.lineNumber))
+    if (anchor !== null && !ids.has(anchor)) anchor = null
+    const kept = new Set([...selected.value].filter((id) => ids.has(id)))
+    if (kept.size !== selected.value.size) selected.value = kept
+  }
 
   if (
     activeLineNumber.value !== null &&
@@ -327,6 +419,7 @@ const locatePrev = () => {
   if (idx < 0) idx = 0 // 未选中时从末尾开始
   idx = (idx - 1 + len) % len
   const line = lines[idx]
+  chooseOne(line.lineNumber)
   activeLineNumber.value = line.lineNumber
   emit('locate', line.lineNumber)
   scrollActiveIntoView()
@@ -340,6 +433,7 @@ const locateNext = () => {
   if (idx < 0) idx = -1 // 未选中时从开头开始
   idx = (idx + 1) % len
   const line = lines[idx]
+  chooseOne(line.lineNumber)
   activeLineNumber.value = line.lineNumber
   emit('locate', line.lineNumber)
   scrollActiveIntoView()
@@ -365,7 +459,7 @@ let loaded = false // 防止加载时触发保存覆盖存储
 
 const loadPersisted = async () => {
   try {
-    const saved = await window.storageApi.getLogFilter()
+    const saved = await (props.store ?? window.storageApi).getLogFilter()
     if (saved?.panelWidth) {
       panelWidth.value = Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, saved.panelWidth))
     }
@@ -384,7 +478,7 @@ const loadPersisted = async () => {
 const persist = async () => {
   if (!loaded) return
   try {
-    await window.storageApi.saveLogFilter({
+    await (props.store ?? window.storageApi).saveLogFilter({
       pattern: pattern.value,
       panelWidth: panelWidth.value
     })
@@ -424,6 +518,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
+  max-width: 100%;
   height: 100%;
   background: var(--terminal-bg);
   border-left: 1px solid var(--vertical-splitter-bg);
@@ -546,8 +641,11 @@ onBeforeUnmount(() => {
   background: var(--history-item-hover-bg);
 }
 
+.filter-item.filter-item-selected {
+  background: color-mix(in srgb, var(--el-color-primary) 28%, var(--terminal-bg));
+}
 .filter-item-active {
-  background: var(--terminal-control-auto-scroll-active) !important;
+  box-shadow: inset 3px 0 var(--el-color-primary);
 }
 
 .filter-item-num {
@@ -590,7 +688,7 @@ onBeforeUnmount(() => {
 }
 
 .line-menu {
-  min-width: 120px;
+  min-width: 150px;
   padding: 4px 0;
   background-color: var(--menu-bg-color);
   border: 1px solid var(--menu-border-color);

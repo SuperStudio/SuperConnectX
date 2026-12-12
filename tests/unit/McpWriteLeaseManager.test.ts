@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import McpWriteLeaseManager from '../../apps/superconnectx/src/main/mcp/McpWriteLeaseManager'
+import McpWriteLeaseManager from '../../tests/reference/apps/superconnectx/src/main/mcp/McpWriteLeaseManager'
 
 describe('McpWriteLeaseManager', () => {
   it('allows one owner to renew and rejects a competing owner', () => {

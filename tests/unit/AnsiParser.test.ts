@@ -326,3 +326,9 @@ describe('AnsiParser', () => {
     })
   })
 })
+
+it('按 UTF-16 偏移合并相邻同色片段，保留中间无样式的间隔', () => {
+  const { cleanText, segments } = parseAnsiToSegments('A\x1b[31m😀\x1b[31m中\r\x1b[0m-\x1b[31m文')
+  expect(cleanText).toBe('A😀中-文')
+  expect(segments.map(({ start, end }) => [start, end])).toEqual([[1, 4], [5, 6]])
+})

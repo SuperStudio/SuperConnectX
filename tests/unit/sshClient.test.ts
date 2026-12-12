@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterEach, afterAll } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
@@ -6,7 +6,7 @@ import crypto from 'crypto'
 import { Server, utils } from 'ssh2'
 import net from 'net'
 import type { AddressInfo } from 'net'
-import SshClient from '../../apps/superconnectx/src/main/protocol/SshClient'
+import SshClient from '../../tests/reference/apps/superconnectx/src/main/protocol/SshClient'
 
 /**
  * SshClient 集成测试
@@ -33,14 +33,20 @@ function makeHostKey(): string {
 }
 
 let keyPair: { private: Buffer | string; public: Buffer | string }
-let allowedPubSsh: string
+let allowedKey: import("ssh2").ParsedKey
 let tmpDir: string
 
 beforeAll(() => {
   keyPair = utils.generateKeyPairSync('ed25519')
-  allowedPubSsh = utils.parseKey(keyPair.public as any).toString('ssh')
+  const parsed = utils.parseKey(keyPair.public)
+  if (parsed instanceof Error || Array.isArray(parsed)) throw Error('生成测试公钥失败')
+  allowedKey = parsed
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scx-sshclient-'))
-  fs.writeFileSync(path.join(tmpDir, 'id_ed25519'), keyPair.private)
+  fs.writeFileSync(path.join(tmpDir, 'id_ed25519'), keyPair.private, { mode: 0o600 })
+})
+
+afterAll(() => {
+  if (tmpDir) fs.rmSync(tmpDir, {recursive:true,force:true})
 })
 
 interface Running {
@@ -80,14 +86,10 @@ function startServer(
         return
       }
       if (ctx.method === 'publickey' && ctx.username === 'scxkey' && opts.allowPublicKey) {
-        let offered
-        try {
-          offered = utils.parseKey(ctx.key.data)
-        } catch {
-          ctx.reject(['publickey'])
-          return
-        }
-        offered.toString('ssh') === allowedPubSsh ? ctx.accept() : ctx.reject(['publickey'])
+        // 对照 SSH 线上的原始公钥字节，避免把二进制重新当文本解析。签名请求必须验证签名。
+        const matches = ctx.key.data.equals(allowedKey.getPublicSSH())
+        if (matches && (!ctx.signature || allowedKey.verify(ctx.blob!, ctx.signature) === true)) ctx.accept()
+        else ctx.reject(['publickey'])
         return
       }
       ctx.reject(['password', 'publickey'])
@@ -206,7 +208,7 @@ describe('SshClient 认证方式', () => {
       () => {},
       () => {}
     )
-    expect(result.success).toBe(true)
+    expect(result.success, JSON.stringify(result)).toBe(true)
     await client.disconnect('s-key')
   })
 
@@ -442,7 +444,7 @@ describe('SshClient 终端模式支持（raw 发送 / PTY 尺寸同步）', () =
     )
 
     const echoes: string[] = []
-    // 终端模式下 xterm 是逐字符发送的：单条记录只有一个字符，
+    // 终端模式下 Rust 终端是逐字符发送的：单条记录只有一个字符，
     // 必须靠"本行已输入内容"拼接判断，否则密码会被拆散绕过特征匹配
     for (const ch of 'mysql -uroot -pSuperSecret123') {
       await client.send('s-mask3', ch, (s: string) => echoes.push(s), { raw: true })

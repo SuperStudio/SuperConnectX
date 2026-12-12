@@ -1,0 +1,48 @@
+// 使用 Tauri 的系统弹出菜单。macOS 由 AppKit 绘制，Windows 和 Linux 沿用各自的菜单主题。
+export function journalItems(connected, interactive) {
+  return [
+    ['file', '打开日志'],
+    ['folder', '日志目录'],
+    ['rotate', '新分卷', connected],
+    null,
+    ['save', '日志另存为'],
+    ...(interactive ? [['snapshot', '保存屏幕快照', connected]] : [])
+  ]
+}
+export function endingItems(current) {
+  return ['CRLF', 'CR', 'LF'].map((key) => [key, key, true, current === key])
+}
+
+// 自动回归使用同一份系统菜单资源和回调，截住最后的显示步骤，避免测试抢占焦点。
+let menuProbe
+export function observeMenus(probe) {
+  menuProbe = probe
+}
+let sequence = 0
+export async function nativeMenu(items, select, anchor) {
+  const {
+    menu: { Menu },
+    dpi: { LogicalPosition }
+  } = window.__TAURI__
+  const id = ++sequence
+  const menu = await Menu.new({
+    items: items.map((item) => {
+      if (!item) return { item: 'Separator' }
+      const [key, text, enabled = true, checked] = item
+      return {
+        id: 'scx-' + id + '-' + key,
+        text,
+        enabled,
+        ...(checked === undefined ? {} : { checked }),
+        action: () => select(key)
+      }
+    })
+  })
+  try {
+    // 隐藏窗口只创建和释放原生资源，禁止弹出系统菜单或抢焦点。
+    if (anchor && menuProbe) menuProbe(items, select)
+    else if (anchor) await menu.popup(new LogicalPosition(anchor.left, anchor.bottom + 3))
+  } finally {
+    await menu.close()
+  }
+}

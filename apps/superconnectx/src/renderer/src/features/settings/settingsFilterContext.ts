@@ -36,9 +36,9 @@ export interface SettingsFilterContext {
 
 const SETTINGS_FILTER: InjectionKey<SettingsFilterContext> = Symbol('settings-filter')
 
-export function provideSettingsFilter(t: TranslateFn): SettingsFilterContext {
+export function provideSettingsFilter(t: TranslateFn, enabled?: (id: string) => boolean): SettingsFilterContext {
   const query = ref('')
-  const result = computed(() => searchSettings(query.value, t))
+  const result = computed(() => searchSettings(query.value, t, enabled))
 
   const hits = computed(() => result.value.hits)
   const visibleIds = computed(() => result.value.visibleIds)
@@ -46,6 +46,7 @@ export function provideSettingsFilter(t: TranslateFn): SettingsFilterContext {
   const resultCount = computed(() => hits.value.length)
 
   const isVisible = (id: string): boolean => {
+    if (id && enabled && !enabled(id)) return false
     if (!isFiltering.value || !id) return true
     return visibleIds.value.has(id)
   }

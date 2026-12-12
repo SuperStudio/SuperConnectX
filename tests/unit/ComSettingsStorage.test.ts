@@ -15,6 +15,37 @@ describe('ComSettingsStorage', () => {
     })
   })
 
+  describe('macOS USB aliases', () => {
+    it('retains numbers through unplug, reorder, path change and another device taking the old path', () => {
+      const first = { path: '/dev/tty.usb-1', vendorId: '0403', productId: '6001', serialNumber: 'first' }
+      const second = { ...first, path: '/dev/tty.usb-2', serialNumber: 'second' }
+      expect(storage.getMacUsbAliases([second, first]).get(first.path)).toBe('COM1')
+      expect(storage.getMacUsbAliases([second]).get(second.path)).toBe('COM2')
+      const moved = { ...first, path: '/dev/tty.usb-3' }
+      const replacement = { ...first, serialNumber: 'third' }
+      expect(storage.getMacUsbAliases([moved, replacement])).toEqual(new Map([[moved.path, 'COM1'], [replacement.path, 'COM3']]))
+    })
+
+    it('uses unique locations to recover aliases for shared serial numbers after renaming', () => {
+      const ports = ['1', '2'].map(locationId => ({ locationId, serialNumber: 'shared', path: '/dev/tty.usb' + locationId }))
+      const aliases = storage.getMacUsbAliases(ports)
+      const renamed = ports.map(port => ({ ...port, path: port.path + '-new' }))
+      const updated = storage.getMacUsbAliases(renamed)
+      expect(updated.get(renamed[0].path)).toBe(aliases.get(ports[0].path))
+      expect(updated.get(renamed[1].path)).toBe(aliases.get(ports[1].path))
+    })
+
+    it('keeps separate interfaces and unidentified adapters distinct by path', () => {
+      for (const serialNumber of ['shared', '']) {
+        const ports = ['A', 'B'].map(suffix => ({ serialNumber, path: '/dev/tty.usb' + suffix }))
+        const aliases = storage.getMacUsbAliases(ports)
+        expect(new Set(aliases.values()).size).toBe(2)
+        expect(storage.getMacUsbAliases([ports[1]]).get(ports[1].path)).toBe(aliases.get(ports[1].path))
+        expect(storage.getMacUsbAliases(ports.reverse())).toEqual(aliases)
+      }
+    })
+  })
+
   describe('saveBaudRates', () => {
     it('保存自定义波特率', () => {
       storage.saveBaudRates([4800, 9600, 38400])

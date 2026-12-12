@@ -1,18 +1,33 @@
 {
-  "extends": "@electron-toolkit/tsconfig/tsconfig.web.json",
   "include": [
     "apps/superconnectx/src/renderer/src/env.d.ts",
     "apps/superconnectx/src/renderer/src/**/*",
     "apps/superconnectx/src/renderer/src/**/*.vue",
-    "apps/superconnectx/src/preload/*.d.ts",
     "apps/superconnectx/src/shared/**/*",
     "packages/shared/src/**/*",
-    "packages/foundation/src/**/*"
+    "packages/foundation/src/**/*",
+    "native/desktop/ui/**/*.vue",
+    "native/desktop/ui/**/*.js"
   ],
   "exclude": [
     "packages/foundation/src/main"
   ],
   "compilerOptions": {
+    "target": "esnext",
+    "module": "esnext",
+    "sourceMap": false,
+    "strict": true,
+    "jsx": "preserve",
+    "esModuleInterop": true,
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitAny": false,
+    "noImplicitReturns": true,
     "composite": true,
     "baseUrl": ".",
     "paths": {
@@ -25,6 +40,16 @@
       "@superx/foundation/*": [
         "packages/foundation/src/*"
       ]
-    }
+    },
+    "allowJs": true,
+    "lib": [
+      "ESNext",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node",
+      "vite/client"
+    ]
   }
 }

@@ -2,14 +2,9 @@
   <div class="ascii-tab">
     <div class="ascii-toolbar">
       <SearchInput :placeholder="t('ascii.search')" class="ascii-search" @search="onSearch" />
-      <el-select v-model="searchMode" class="ascii-select">
-        <el-option
-          v-for="opt in searchOptions"
-          :key="opt.value"
-          :label="opt.label"
-          :value="opt.value"
-        />
-      </el-select>
+      <select v-model="searchMode" class="ascii-select" :aria-label="t('ascii.search')">
+        <option v-for="opt in searchOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+      </select>
     </div>
     <div class="ascii-table-wrap">
       <div class="ascii-table-head">

@@ -99,6 +99,25 @@ describe('ProtocolLogger', () => {
     })
   })
 
+  it('yields between timed writes and drains queued ports exactly once on exit', async () => {
+    const logger = await createLogger()
+    logger.setLogDir(TEST_ROOT)
+    const files = ['A', 'B', 'C'].map(id => {
+      const file = logger.createConnLogFile(id, id)
+      logger.appendToConnLog(id, id, false)
+      return path.join(TEST_ROOT, file)
+    })
+    const read = () => files.map(file => fs.readFileSync(file, 'utf8'))
+    logger.scheduleBatchWrites()
+    logger.scheduleBatchWrites()
+    await new Promise(resolve => setImmediate(resolve))
+    expect(read()).toEqual(['A\n', '', ''])
+    expect(logger.flushConnLog('B')).toBe(true)
+    logger.flush()
+    await new Promise(resolve => setImmediate(resolve))
+    expect(read()).toEqual(['A\n', 'B\n', 'C\n'])
+  })
+
   describe('立即写入模式', () => {
     it('追加后无需等待定时器，在下一个 tick 落盘', async () => {
       const logger = await createLogger()
@@ -130,6 +149,12 @@ describe('ProtocolLogger', () => {
   })
 
   describe('setLogDir / getLogDir', () => {
+    it('resolves a literal relative directory against the default log directory', async () => {
+      const logger = await createLogger()
+      const expected = path.join(logger.getLogDir(), 'device')
+      logger.setLogDir('device')
+      expect(logger.getLogDir()).toBe(expected)
+    })
     it('获取默认日志目录', async () => {
       const logger = await createLogger()
       const dir = logger.getLogDir()
@@ -324,7 +349,7 @@ describe('ProtocolLogger', () => {
       const logPath = path.join(logger.getLogDir(), fileName)
       fs.unlinkSync(logPath)
       fs.mkdirSync(logPath)
-      logger.flushAllLogs(true)
+      logger.flushAllLogs()
       logger.writeToConnLog('new batch', 'conn-order')
 
       fs.rmdirSync(logPath)
@@ -342,7 +367,7 @@ describe('ProtocolLogger', () => {
       fs.mkdirSync(logPath)
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-      logger.flushAllLogs(true)
+      logger.flushAllLogs()
 
       expect(logger.failedCacheEntries).toBe(10000)
       expect(logger.failedCache.get('conn-cap')).toHaveLength(10000)
@@ -416,6 +441,20 @@ describe('ProtocolLogger', () => {
   })
 
   describe('openLogDir', () => {
+    it('reports an operating system error when opening a directory or file', async () => {
+      const logger = await createLogger()
+      logger.setLogDir(TEST_ROOT)
+      logger.createConnLogFile('conn-open', 'Test')
+      const { shell } = await import('electron')
+      const open = vi.spyOn(shell, 'openPath').mockResolvedValue('No application available')
+      try {
+        const failure = { success: false, message: 'No application available' }
+        expect(await logger.openLogDir()).toEqual(failure)
+        expect(await logger.openConnLog('conn-open', 'file')).toEqual(failure)
+      } finally {
+        open.mockRestore()
+      }
+    })
     it('可以打开日志目录', async () => {
       const logger = await createLogger()
       const result = await logger.openLogDir()
@@ -424,6 +463,85 @@ describe('ProtocolLogger', () => {
   })
 
   describe('copyLogFile', () => {
+    it.each([undefined, { hours: 1 }])('rejects an already missing fragment without overwriting (%j)', async options => {
+      const logger = await createLogger()
+      logger.setLogDir(TEST_ROOT)
+      const first = logger.createConnLogFile('missing', 'Missing')
+      expect((await logger.rotateLogFile('missing')).success).toBe(true)
+      fs.unlinkSync(path.join(TEST_ROOT, first))
+      const target = path.join(TEST_ROOT, 'existing.log')
+      fs.writeFileSync(target, 'previous')
+      const result = await logger.copyLogFile('missing', target, undefined, options)
+      expect(result.success).toBe(false)
+      expect(result.message).toContain(first)
+      expect(fs.readFileSync(target, 'utf8')).toBe('previous')
+    })
+
+    it('handles millisecond cutoffs across chunks without adding blank lines', async () => {
+      const logger = await createLogger()
+      logger.setLogDir(TEST_ROOT)
+      const file = logger.createConnLogFile('range', 'Range')
+      const source = path.join(TEST_ROOT, file)
+      const target = path.join(TEST_ROOT, 'range-export.log')
+      const header = 'a'.repeat(65514) + '\n'
+      const retained = '[2026-01-01 10:00:00.500] keep\n'
+      const expired = '[2026-01-01 10:00:00.499] discard\n'
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 0, 1, 11, 0, 0, 500).getTime())
+      try {
+        for (const [input, expected] of [[header + retained + expired, header + retained],
+          [expired, ''], [expired.trimEnd(), ''], ['[short', '[short\n'], ['', '']]) {
+          fs.writeFileSync(source, input)
+          expect((await logger.copyLogFile('range', target, undefined, { hours: 1 })).success).toBe(true)
+          expect(fs.readFileSync(target, 'utf8')).toBe(expected)
+        }
+      } finally {
+        clock.mockRestore()
+      }
+    })
+
+    it.each([undefined, { hours: 1 }])('keeps the original destination if a later fragment disappears (%j)', async options => {
+      const logger = await createLogger()
+      logger.setLogDir(TEST_ROOT)
+      const first = logger.createConnLogFile('export', 'Export')
+      const rotation = await logger.rotateLogFile('export')
+      const second = path.join(TEST_ROOT, rotation.newFileName)
+      fs.writeFileSync(path.join(TEST_ROOT, first), 'first fragment\n')
+      fs.writeFileSync(second, 'second fragment\n')
+      const target = path.join(TEST_ROOT, 'previous-export.log')
+      fs.writeFileSync(target, 'original export')
+      const progress: number[] = []
+      const result = await logger.copyLogFile('export', target, (percent: number) => {
+        progress.push(percent)
+        if (progress.length === 1) fs.unlinkSync(second)
+      }, options)
+      expect(progress.length).toBeGreaterThan(0)
+      expect(progress).not.toContain(100)
+      expect(result.success).toBe(false)
+      expect(fs.readFileSync(target, 'utf8')).toBe('original export')
+      expect(fs.readdirSync(TEST_ROOT).filter(name => name.startsWith('.scx-export-'))).toEqual([])
+    })
+
+    it('streams long lines and split timestamp prefixes before replacing the destination', async () => {
+      const logger = await createLogger()
+      logger.setLogDir(TEST_ROOT)
+      const file = logger.createConnLogFile('stream', 'Stream')
+      const header = 'a'.repeat(65530) + '\r\n'
+      const expired = '[2000-01-01 00:00:00] ' + 'old'.repeat(50000) + '\n'
+      const retained = '[2099-01-01 00:00:00] ' + '中文'.repeat(50000)
+      fs.writeFileSync(path.join(TEST_ROOT, file), header + expired + retained)
+      const target = path.join(TEST_ROOT, 'target.log')
+      fs.writeFileSync(target, 'previous')
+      const expected = header + retained + '\n'
+      const progress: number[] = []
+      const result = await logger.copyLogFile('stream', target, (percent: number) => {
+        progress.push(percent)
+        expect(fs.readFileSync(target, 'utf8')).toBe(percent === 100 ? expected : 'previous')
+      }, { hours: 1 })
+      expect(result.success).toBe(true)
+      expect(progress.at(-1)).toBe(100)
+      expect(fs.readFileSync(target, 'utf8')).toBe(expected)
+    })
+
     it('日志存储关闭时返回明确错误', async () => {
       const logger = await createLogger()
       logger.setEnableLogStorage(false)
@@ -521,9 +639,9 @@ describe('ProtocolLogger', () => {
       logger.setLogSplitSize(0.00001)
       logger.createConnLogFile('conn-1', 'Test')
       logger.writeToConnLog('first chunk', 'conn-1')
-      logger.flushAllLogs(true)
+      logger.flushAllLogs()
       logger.writeToConnLog('second chunk', 'conn-1')
-      logger.flushAllLogs(true)
+      logger.flushAllLogs()
 
       const destPath = path.join(TEST_ROOT, 'copy-merged.log')
       const result = await logger.copyLogFile('conn-1', destPath)
@@ -532,6 +650,21 @@ describe('ProtocolLogger', () => {
       expect(result.success).toBe(true)
       expect(content).toContain('first chunk')
       expect(content).toContain('second chunk')
+    })
+
+    it('preserves source contents when a time-range export targets a hard link', async () => {
+      const logger = await createLogger()
+      logger.setLogDir(TEST_ROOT)
+      const filename = logger.createConnLogFile('linked', 'Test')
+      logger.writeToConnLog('retain this line', 'linked')
+      logger.flushAllLogs()
+      const source = path.join(TEST_ROOT, filename)
+      const alias = path.join(TEST_ROOT, 'alias.log')
+      fs.linkSync(source, alias)
+      const before = fs.readFileSync(source, 'utf8')
+      expect(before).toContain('retain this line')
+      expect((await logger.copyLogFile('linked', alias, undefined, { hours: 1 })).success).toBe(false)
+      expect(fs.readFileSync(source, 'utf8')).toBe(before)
     })
 
     it('另存为不能覆盖当前源日志文件', async () => {
@@ -563,11 +696,11 @@ describe('ProtocolLogger', () => {
       logger.setLogSplitSize(0.00001)
       const firstFileName = logger.createConnLogFile('conn-1', 'Test')
       logger.writeToConnLog('first chunk', 'conn-1')
-      logger.flushAllLogs(true)
+      logger.flushAllLogs()
       logger.writeToConnLog('second chunk', 'conn-1')
-      logger.flushAllLogs(true)
+      logger.flushAllLogs()
       logger.writeToConnLog('third chunk', 'conn-1')
-      logger.flushAllLogs(true)
+      logger.flushAllLogs()
 
       const baseName = firstFileName.replace(/\.log$/, '')
       const logDir = logger.getLogDir()
@@ -580,10 +713,10 @@ describe('ProtocolLogger', () => {
       logger.setLogSplitSize(0.00001)
       const first = logger.createConnLogFile('conn-size', 'Size')
       logger.writeToConnLog('x'.repeat(100), 'conn-size')
-      logger.flushAllLogs(true)
+      logger.flushAllLogs()
       const second = logger.createConnLogFile('conn-size-2', 'Size2')
       logger.writeToConnLog('small', 'conn-size-2')
-      logger.flushAllLogs(true)
+      logger.flushAllLogs()
       expect(fs.existsSync(path.join(logger.getLogDir(), first))).toBe(true)
       expect(fs.existsSync(path.join(logger.getLogDir(), second))).toBe(true)
       expect(fs.readFileSync(path.join(logger.getLogDir(), first), 'utf8')).toContain('x'.repeat(100))

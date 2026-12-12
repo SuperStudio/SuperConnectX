@@ -10,7 +10,7 @@
         <el-button class="btn-primary" icon="Plus" @click="$emit('openCreateDialog')">
           {{ t('sidebar.newConnection') }}
         </el-button>
-        <SearchInput @search="$emit('search', $event)" />
+        <SearchInput @search="handleSearch" />
         <!-- 搜索下方工具栏：刷新、排序 -->
         <div class="connection-toolbar">
           <el-button
@@ -73,15 +73,12 @@
                 class="connection-card serial-port-card"
                 v-for="port in filteredSerialPorts"
                 :key="port.path"
+                :data-state="serialStatus?.(port.path)?.phase"
                 @dblclick="$emit('connectToSerialPort', port)"
                 @contextmenu.prevent="$emit('serialPortContextMenu', { event: $event, port })"
               >
                 <div class="serial-port-content">
                   <div class="serial-port-left">
-                    <span
-                      class="connection-dot"
-                      :class="isSerialPortConnected(port.path) ? 'connected' : 'disconnected'"
-                    ></span>
                     <div class="serial-port-info">
                       <el-tooltip
                         :disabled="!showSerialPortDetails || !hasPortDetails(port)"
@@ -102,12 +99,13 @@
                         </template>
                         <div class="serial-port-device" tabindex="0">
                           <div class="serial-port-row">
-                            <span class="conn-name" :title="port.path">{{ getSerialPortDisplayName(port.path) }}</span>
+                            <span class="connection-dot" :class="isSerialPortConnected(port.path) ? 'connected' : 'disconnected'" />
+                            <span class="conn-name" :title="port.path">{{ port.displayName || serialName(port.path) }}</span>
                             <span v-if="showPortType" class="serial-port-type">
                               <el-tag v-if="port.type === 'virtual'" type="info" size="small" effect="dark">{{ t('sidebar.virtual') }}</el-tag>
                               <el-tag v-else-if="port.type === 'usb'" type="success" size="small" effect="dark">{{ t('sidebar.usb') }}</el-tag>
                               <el-tag v-else-if="port.type === 'bluetooth'" class="bluetooth-tag" size="small" effect="dark">{{ t('sidebar.bluetooth') }}</el-tag>
-                              <el-tag v-else type="info" size="small" effect="dark">{{ t('sidebar.noType') }}</el-tag>
+                              <el-tag v-else type="info" size="small" effect="dark">{{ t(isSystemDebugPort(port.path) ? 'sidebar.systemDebug' : 'serialSettings.otherPorts') }}</el-tag>
                             </span>
                           </div>
                           <span
@@ -122,25 +120,33 @@
                       </el-tooltip>
                     </div>
                   </div>
-                  <div class="serial-port-right">
+                  <div class="serial-port-right" @dblclick.stop>
+                    <span v-if="serialStatus" class="port-state">{{ serialStatus(port.path).text }}</span>
                     <el-button
                       v-if="!isSerialPortConnected(port.path)"
-                      type="text"
-                      class="icon-text-button serial-port-btn"
+                      class="serial-port-btn"
+                      type="primary"
                       icon="Link"
-                      @click="$emit('connectToSerialPort', port)"
+                      :disabled="serialStatus?.(port.path).busy"
+                      @click.stop="$event.detail < 2 && $emit('connectToSerialPort', port)"
                     >{{ t('common.connect') }}</el-button>
                     <el-button
                       v-else
-                      type="text"
-                      class="icon-text-button serial-port-btn disconnect-btn"
+                      class="serial-port-btn disconnect-btn"
+                      type="danger"
                       icon="Close"
-                      @click="$emit('disconnectSerialPort', port.path)"
+                      :disabled="serialStatus?.(port.path).busy"
+                      @click.stop="$event.detail < 2 && $emit('disconnectSerialPort', port.path)"
                     >{{ t('common.disconnect') }}</el-button>
                   </div>
                 </div>
               </el-card>
-              <div v-if="filteredSerialPorts.length === 0" class="no-ports-tip">{{ t('sidebar.noPorts') }}</div>
+              <div v-if="!searching && serialPorts.length > filteredSerialPorts.length" class="no-ports-tip">
+                <el-button link @click="$emit('sidebarMenuCommand', 'settings')">
+                  {{ t('sidebar.hiddenPorts', { count: serialPorts.length - filteredSerialPorts.length }) }}
+                </el-button>
+              </div>
+              <div v-else-if="filteredSerialPorts.length === 0" class="no-ports-tip">{{ t('sidebar.noPorts') }}</div>
             </div>
           </div>
 
@@ -172,23 +178,23 @@
                 <div class="connection-info">
                   <div class="conn-name">{{ conn.name }}</div>
                   <div class="conn-detail">
-                    <span>{{ t('sidebar.address') }}: {{ conn.host }}:{{ conn.port }}</span>
+                    <span :title="conn.host">{{ t('sidebar.address') }}: {{ conn.connectionType === 'serial' ? (portLabel?.(conn.host) || serialName(conn.host)) : conn.host }}<template v-if="conn.port">:{{ conn.port }}</template></span>
                     <span v-if="conn.username">{{ t('sidebar.user') }}: {{ conn.username }}</span>
                   </div>
                 </div>
-                <div class="connection-actions">
+                <div class="connection-actions" @dblclick.stop>
                   <div class="connection-btn">
-                    <el-button type="text" class="el-button--primary" icon="Link" @click="$emit('connectToServer', conn)">
+                    <el-button type="primary" icon="Link" @click="$event.detail < 2 && $emit('connectToServer', conn)">
                       {{ t('common.connect') }}
                     </el-button>
                   </div>
                   <div class="connection-btn">
-                    <el-button class="el-button--primary" type="text" style="color: var(--sidebar-edit-color)" icon="edit" @click="$emit('editCreateDialog', conn)">
+                    <el-button icon="Edit" @click="$emit('editCreateDialog', conn)">
                       {{ t('common.edit') }}
                     </el-button>
                   </div>
                   <div class="connection-btn">
-                    <el-button type="text" class="el-button--primary" icon="Delete" @click="$emit('deleteConnection', conn)" style="color: var(--sidebar-delete-color)">
+                    <el-button type="danger" icon="Delete" @click="$emit('deleteConnection', conn)">
                       {{ t('common.delete') }}
                     </el-button>
                   </div>
@@ -208,7 +214,7 @@
       <SidebarFooter
         brand="SuperStudio"
         :menu-title="t('sidebar.settings')"
-        :items="sidebarMenuItems"
+        :items="props.menuItems ?? sidebarMenuItems"
         @command="handleSidebarMenuCommand"
       />
     </template>
@@ -216,17 +222,25 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, inject, ref, onMounted, onUnmounted } from 'vue'
+import { popupKey } from '@superx/foundation/shell/popup'
 import { useI18n } from 'vue-i18n'
 import SearchInput from '../../components/SearchInput.vue'
 import { TOOLTIP_SHOW_AFTER } from '../../utils/constants'
 import SidebarLayout from '@superx/foundation/shell/SidebarLayout.vue'
 import SidebarFooter from '@superx/foundation/shell/SidebarFooter.vue'
-import { getSerialPortDisplayName } from './useConnectionSidebar'
+import { serialName } from '../../../../shared/SerialPortName'
+import { isSystemDebugPort } from './useConnectionSidebar'
 
 const { t } = useI18n()
+const searching = ref(false)
+function handleSearch(keyword: string) {
+  searching.value = !!keyword
+  emit('search', keyword)
+}
 
 const props = defineProps<{
+  menuItems?: Array<{ id: string; label: string }>
   showConnectionList: boolean
   sidebarWidth: number
   serialPorts: SerialPortInfo[]
@@ -240,6 +254,8 @@ const props = defineProps<{
   serialRemarks: Record<string, string>
   connections: any[]
   isSerialPortConnected: (path: string) => boolean
+  portLabel?: (path: string) => string
+  serialStatus?: (path: string) => { phase: string; text: string; busy: boolean }
   connectionSortBy: 'name' | 'addOrder'
   connectionSortDir: 'asc' | 'desc'
 }>()
@@ -268,7 +284,17 @@ const sortOptions = computed<{ value: 'name' | 'addOrder'; label: string }[]>(()
   { value: 'name', label: t('sidebar.sortByName') },
   { value: 'addOrder', label: t('sidebar.sortByAddOrder') }
 ])
+const popup = inject(popupKey, null)
 const toggleSortMenu = () => {
+  if (popup && sortControlRef.value) {
+    const arrow = props.connectionSortDir === 'asc' ? ' ↑' : ' ↓'
+    popup(
+      sortOptions.value.map(opt => [opt.value, opt.label + (opt.value === props.connectionSortBy ? arrow : '')]),
+      key => { if (key === 'name' || key === 'addOrder') setSortField(key) },
+      sortControlRef.value.getBoundingClientRect()
+    )
+    return
+  }
   if (!sortMenuVisible.value && sortControlRef.value) {
     const rect = sortControlRef.value.getBoundingClientRect()
     const margin = 4
@@ -358,11 +384,16 @@ const toggleGroupExpanded = (type: string) => {
 
 .connection-list-fixed {
   flex-shrink: 0;
-  padding: 8px 8px 2px 8px;
-  display: flex;
-  flex-direction: column;
+  padding: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: 8px;
 }
+.connection-list-fixed .btn-primary { grid-column: 1 / -1; }
+.connection-list-fixed :deep(.sidebar-search) { margin-top: 0; }
+.connection-list-fixed :deep(.search-inner) { height: 28px; }
+.connection-list-fixed :deep(.search-input) { border-radius: 6px; }
 
 .connection-list-scroll {
   flex: 1;
@@ -429,7 +460,7 @@ const toggleGroupExpanded = (type: string) => {
 }
 
 .conn-name {
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-secondary);
   display: inline-block;
@@ -454,24 +485,12 @@ const toggleGroupExpanded = (type: string) => {
 
 .connection-actions {
   display: flex;
-  justify-content: left;
+  flex-wrap: wrap;
+  gap: 6px;
   padding: 8px 0;
   margin-top: 8px;
   border-top: 1px solid var(--divider-dark);
   flex-shrink: 0;
-}
-
-.connection-actions button {
-  margin-left: 8px;
-}
-
-.connection-btn:deep(.el-button--primary) {
-  background-color: transparent;
-  padding: 5px;
-}
-
-.connection-btn:deep(.el-button--primary:hover) {
-  background-color: var(--sidebar-btn-hover-bg);
 }
 
 /* 斜角绑带式标签 */
@@ -518,14 +537,12 @@ const toggleGroupExpanded = (type: string) => {
 }
 
 .serial-port-content {
-  position: relative;
   display: flex;
+  flex-direction: column;
+  gap: 6px;
   width: 100%;
-  justify-content: space-between;
-  align-items: center;
-  overflow: hidden;
+  min-width: 0;
 }
-
 .serial-port-left {
   flex: 1;
   min-width: 0;
@@ -566,42 +583,31 @@ const toggleGroupExpanded = (type: string) => {
   background-color: var(--connect-dot-disconnected);
 }
 
+/* 状态和操作占用自己的行，避免悬停按钮遮住识别设备用的后缀。 */
 .serial-port-right {
-  position: absolute;
-  z-index: 2;
-  top: 50%;
-  right: -2px;
-  transform: translateY(-50%);
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  padding-left: 14px;
-  background: linear-gradient(90deg, transparent 0, var(--sidebar-card-bg) 14px);
-  transition: opacity 0.2s ease, visibility 0.2s ease;
 }
-
-.serial-port-card:hover .serial-port-right {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
+.port-state {
+  color: var(--text-secondary);
+  font-size: 12px;
+  margin-left: 14px;
 }
-
-.serial-port-btn {
-  padding: 4px 8px !important;
-  font-size: 12px !important;
-  background-color: transparent !important;
+.serial-port-card[data-state="connected"] .port-state { color: var(--session-online); }
+.serial-port-card[data-state="failed"] .port-state { color: var(--session-error); }
+.serial-port-card[data-state="failed"] .connection-dot { background: var(--session-error); }
+.serial-port-card:is([data-state="connecting"], [data-state="disconnecting"]) .connection-dot {
+  background: var(--accent-blue);
 }
-
-.disconnect-btn {
-  color: var(--sidebar-disconnect-color) !important;
+.serial-port-card[data-state="connected"] {
+  border-color: var(--session-online) !important;
 }
-
-.disconnect-btn:hover {
-  color: var(--sidebar-disconnect-hover) !important;
+.serial-port-info :is(.serial-friendly-name, .serial-remark) {
+  margin: 2px 0 0 14px;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
-
 .serial-port-card:hover {
   border: 1px solid var(--accent-blue) !important;
   box-shadow: var(--sidebar-card-hover-shadow) !important;
@@ -644,8 +650,7 @@ const toggleGroupExpanded = (type: string) => {
 }
 
 .serial-port-type {
-  margin-top: 4px;
-  margin-left: 22px;
+  flex-shrink: 0;
   font-size: 11px;
 }
 

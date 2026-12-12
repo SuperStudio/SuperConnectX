@@ -23,6 +23,12 @@ export interface UpdateInfo {
   progress?: ProgressInfo
 }
 
+export function macDmgUrl(repo: string, info: Pick<UpdateInfo, 'version' | 'files'>, arch: string): string | null {
+  if (arch !== 'arm64' && arch !== 'x64') return null
+  const filename = info.files?.find(file => /^[\w.-]+$/.test(file.url) && file.url.endsWith(`-macos-${arch}.dmg`))?.url
+  return filename ? `${repo}/releases/download/v${encodeURIComponent(info.version)}/${filename}` : null
+}
+
 export interface ProgressInfo {
   percent: number
   transferred: number

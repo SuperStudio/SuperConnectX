@@ -1,7 +1,57 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import * as codec from '@/main/utils/NativeCodec'
 import { getPlugins, checkData } from '@/main/utils/DataCheckEngine'
 
 describe('DataCheckEngine', () => {
+  it.each([
+    ['CRC-16/MODBUS', '4B37'], ['CRC-16/MODBUS-LE', '374B'],
+    ['CRC-32', 'CBF43926'], ['CRC-64/ECMA-182', '6C40DF5F0B497347']
+  ])('checks %s against the 123456789 vector', (name, expected) => {
+    expect(checkData(name, '31 32 33 34 35 36 37 38 39').hexResult).toBe(expected)
+  })
+
+  it.skipIf(!codec.getNativeCodec()?.crcUpdate)('matches all CRC variants across the native threshold', () => {
+    const native = codec.getNativeCodec()!
+    const update = vi.fn(native.crcUpdate!)
+    const loader = vi.spyOn(codec, 'getNativeCodec')
+    try {
+      const payload = Buffer.from(Array.from({ length: 257 }, (_, i) => i & 255))
+      const algorithms = getPlugins().filter(plugin => plugin.type === 'crc')
+      for (const { name } of algorithms) {
+        for (const size of [63, 64, 257]) {
+          const input = payload.subarray(0, size).toString('hex')
+          loader.mockReturnValue(null)
+          const expected = checkData(name, input)
+          loader.mockReturnValue({ ...native, crcUpdate: update })
+          expect(checkData(name, input), name).toEqual(expected)
+        }
+      }
+      expect(update).toHaveBeenCalledTimes(algorithms.length * 2)
+    } finally {
+      loader.mockRestore()
+    }
+  })
+
+  it('retries a failed native CRC from the initial state', async () => {
+    vi.resetModules()
+    const module = await import('@/main/utils/NativeCodec')
+    const engine = await import('@/main/utils/DataCheckEngine')
+    const input = 'AB CD '.repeat(64)
+    const loader = vi.spyOn(module, 'getNativeCodec').mockReturnValue(null)
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const fail = vi.fn(() => { throw new Error('unavailable') })
+    try {
+      const expected = engine.checkData('CRC-64/XZ', input)
+      loader.mockReturnValue({ split: vi.fn(), hex: vi.fn(), crcUpdate: fail })
+      expect(engine.checkData('CRC-64/XZ', input)).toEqual(expected)
+      expect(engine.checkData('CRC-64/XZ', input)).toEqual(expected)
+      expect(fail).toHaveBeenCalledTimes(1)
+    } finally {
+      loader.mockRestore()
+      warning.mockRestore()
+    }
+  })
+
   describe('getPlugins', () => {
     it('返回非空算法列表', () => {
       const plugins = getPlugins()
@@ -202,4 +252,23 @@ describe('DataCheckEngine', () => {
       expect(r1.hexResult).not.toBe(r2.hexResult)
     })
   })
+})
+
+it.skipIf(!codec.getNativeCodec()?.checksum)('六种非 CRC 校验在阈值及回卷边界与回退路径一致', () => {
+  const native = codec.getNativeCodec()!
+  const checksum = vi.fn(native.checksum!)
+  const loader = vi.spyOn(codec, 'getNativeCodec')
+  try {
+    for (const { name } of getPlugins().filter(p => p.type === 'native')) {
+      for (const input of ['ab'.repeat(1023), '00'.repeat(1024), 'ff'.repeat(1028), 'ff'.repeat(1028) + '02']) {
+        loader.mockReturnValue(null)
+        const expected = checkData(name, input)
+        loader.mockReturnValue({ ...native, checksum })
+        expect(checkData(name, input)).toEqual(expected)
+      }
+    }
+    expect(checksum).toHaveBeenCalledTimes(18)
+  } finally {
+    loader.mockRestore()
+  }
 })

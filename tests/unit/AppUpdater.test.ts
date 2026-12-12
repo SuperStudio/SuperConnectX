@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
+  macDmgUrl,
   mapUpdateErrorToFriendlyMessage,
   markUpdateDownloaded,
   normalizeReleaseNotes
@@ -40,6 +41,19 @@ const { autoUpdaterMock } = vi.hoisted(() => {
 vi.mock('electron-updater', () => ({ autoUpdater: autoUpdaterMock }))
 
 import AppUpdater from '@/main/updater/AppUpdater'
+
+describe('macDmgUrl', () => {
+  const repo = 'https://github.com/naiheSH/SuperConnectX'
+  const files = ['arm64', 'x64'].map(arch => ({ url: `superconnectx-1.2.14-naihe1-macos-${arch}.dmg`, size: 100 }))
+  it.each(['arm64', 'x64'])('selects the %s DMG from the checked release', arch => {
+    expect(macDmgUrl(repo, { version: '1.2.14-naihe1', files }, arch)).toBe(
+      `${repo}/releases/download/v1.2.14-naihe1/superconnectx-1.2.14-naihe1-macos-${arch}.dmg`
+    )
+  })
+  it('rejects a release missing the requested architecture', () => {
+    expect(macDmgUrl(repo, { version: '1', files: files.slice(0, 1) }, 'x64')).toBeNull()
+  })
+})
 
 describe('AppUpdater - mapErrorToFriendly', () => {
   describe('network errors', () => {
@@ -308,6 +322,13 @@ describe('AppUpdater - cached update state', () => {
     autoUpdaterMock.resetTest()
     autoUpdaterMock.downloadUpdate = async (): Promise<void> => {}
     autoUpdaterMock.checkForUpdates = async (): Promise<null> => null
+  })
+
+  it('drops the old download offer when a recheck finds no update', () => {
+    const { updater } = createUpdater()
+    autoUpdaterMock.emitTest('update-available', { version: '2.0.0' })
+    autoUpdaterMock.emitTest('update-not-available', { version: '1.0.0' })
+    expect(updater.cachedUpdateInfo).toBeNull()
   })
 
   it('marks cache as downloading with latest progress while download is running', async () => {

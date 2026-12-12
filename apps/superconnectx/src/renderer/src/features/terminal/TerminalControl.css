@@ -1,0 +1,212 @@
+.terminal-control {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background-color: var(--terminal-control-bg);
+  box-sizing: border-box;
+  border-radius: 0px 0px 6px 6px;
+  margin: 0px 4px 2px 2px;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.connection-status {
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: normal;
+}
+
+.connection-status.connected {
+  background-color: var(--connect-status-connected-bg);
+  color: var(--connect-dot-connected);
+}
+
+.connection-status.disconnected {
+  background-color: var(--connect-status-disconnected-bg);
+  color: var(--connect-dot-disconnected);
+}
+
+.close-btn {
+  width: 90px !important;
+  padding: 6px 12px !important;
+  border-radius: 4px !important;
+  transition: all 0.2s ease !important;
+  margin-left: 0 !important;
+  background-color: var(--terminal-control-close-bg) !important;
+  border-color: var(--terminal-control-close-border) !important;
+  color: var(--btn-danger-text) !important;
+}
+
+.clear-btn {
+  width: 72px !important;
+  height: 34px !important;
+  padding: 6px 12px !important;
+  border-radius: 4px !important;
+  transition: all 0.2s ease !important;
+  margin-left: 4px !important;
+  margin-right: 4px !important;
+  background-color: var(--terminal-control-clear-bg) !important;
+  border-color: var(--terminal-control-clear-border) !important;
+  color: var(--btn-danger-text) !important;
+}
+
+.clear-btn:hover {
+  transform: translateY(-1px);
+  background-color: var(--terminal-control-clear-hover-bg) !important;
+  border-color: var(--terminal-control-clear-hover-border) !important;
+}
+
+.add-preset-btn {
+  width: 90px !important;
+  padding: 6px 12px !important;
+  border-radius: 4px !important;
+  transition: all 0.2s ease !important;
+  margin-left: 0 !important;
+  background-color: var(--terminal-control-clear-bg) !important;
+  border-color: var(--terminal-control-clear-border) !important;
+}
+
+.log-btn {
+  width: 90px !important;
+  padding: 6px 12px !important;
+  border-radius: 4px !important;
+  transition: all 0.2s ease !important;
+  margin-left: 10px !important;
+}
+
+.log-btn:hover {
+  transform: translateY(-1px);
+}
+
+.syntax-group-select {
+  width: 130px !important;
+  margin-left: 4px !important;
+}
+
+.syntax-group-select :deep(.el-select__wrapper) {
+  border-color: transparent !important;
+  box-shadow: none !important;
+  background-color: var(--terminal-control-syntax-select-bg) !important;
+  min-height: 28px !important;
+  height: 28px !important;
+}
+
+.syntax-group-select :deep(.el-select__wrapper:hover),
+.syntax-group-select :deep(.el-select .is-focused .el-select__wrapper),
+.syntax-group-select :deep(.el-select.is-focused .el-select__wrapper) {
+  border-color: var(--focus-border-color) !important;
+  box-shadow: 0 0 0 1px var(--focus-border-color) inset !important;
+}
+
+
+
+.close-btn {
+  width: 72px !important;
+  height: 34px !important;
+  padding: 6px 12px !important;
+}
+
+.reconnect-btn {
+  width: 72px !important;
+  height: 34px !important;
+  padding: 6px 12px !important;
+}
+
+.close-btn:hover {
+  transform: translateY(-1px);
+}
+
+.reconnect-btn:hover {
+  transform: translateY(-1px);
+}
+
+.reconnect-btn:disabled {
+  cursor: not-allowed !important;
+}
+
+/* 连接中图标旋转动画 */
+.reconnect-btn.is-connecting :deep(.el-icon) {
+  animation: connecting-spin 1s linear infinite;
+}
+
+@keyframes connecting-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.auto-scroll-btn {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  padding: 0 !important;
+  border-radius: 4px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background-color: transparent !important;
+  border: 1px solid transparent !important;
+  color: var(--text-white) !important;
+  transition: all 0.2s ease !important;
+  margin-left: 0px !important;
+  margin-right: 0px !important;
+}
+
+.auto-scroll-btn:hover {
+  background-color: var(--overlay-btn-hover) !important;
+  color: var(--text-white) !important;
+}
+
+.auto-scroll-active {
+  background-color: var(--terminal-control-auto-scroll-active) !important;
+  border-color: transparent !important;
+  color: var(--text-white) !important;
+}
+
+.auto-scroll-active:hover {
+  background-color: var(--terminal-control-auto-scroll-active) !important;
+  color: var(--text-white) !important;
+}
+
+.icon-action-btn {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  padding: 0 !important;
+  border-radius: 4px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background-color: transparent !important;
+  border: 1px solid transparent !important;
+  color: var(--text-white) !important;
+  transition: all 0.2s ease !important;
+  margin-left: 0px !important;
+  margin-right: 2px !important;
+}
+
+.icon-action-btn:hover {
+  background-color: var(--overlay-btn-hover) !important;
+  color: var(--text-white) !important;
+}
+
+.icon-action-btn.filter-active {
+  background-color: var(--terminal-control-auto-scroll-active) !important;
+  color: var(--text-white) !important;
+}
+
+:deep(.el-switch) {
+  --el-switch-on-color: var(--terminal-control-switch-on);
+  --el-switch-off-color: var(--terminal-control-switch-off);
+}
+
+:deep(.el-switch__label) {
+  color: var(--text-secondary);
+}

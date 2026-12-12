@@ -1,3 +1,5 @@
+> 历史实现说明。以下旧版桌面入口已停用，当前桌面能力见 [Tauri 桌面端](Tauri桌面端.md)。
+
 # SuperConnectX MCP / Skill / CLI
 
 当前交付入口只有一个：`doc/MCP-DELIVERY.md`。

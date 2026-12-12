@@ -1,0 +1,44 @@
+{
+  "productName": "SuperConnectX",
+  "version": "../../package.json",
+  "identifier": "superconnectx.superstudio",
+  "build": {
+    "frontendDist": "dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "SuperConnectX · 连接终端与日志检索",
+        "width": 1040,
+        "height": 680,
+        "minWidth": 640,
+        "minHeight": 440,
+        "visible": false,
+        "focus": false
+      }
+    ],
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "local-terminal-menus",
+          "windows": ["main"],
+          "permissions": ["core:menu:allow-new", "core:menu:allow-popup", "core:resources:allow-close"]
+        }
+      ],
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "plugins": { "updater": { "pubkey": "", "requireSignedVersion": true } },
+  "bundle": {
+    "active": true,
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true }
+    },
+    "icon": [
+      "../../apps/superconnectx/build/icon.png",
+      "../../apps/superconnectx/build/icon.ico",
+      "../../apps/superconnectx/build/icon.icns"
+    ]
+  }
+}

@@ -8,6 +8,7 @@ declare module '*.vue' {
 }
 
 interface SerialPortInfo {
+  displayName?: string
   path: string
   manufacturer?: string
   serialNumber?: string

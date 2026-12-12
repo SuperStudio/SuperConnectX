@@ -105,6 +105,55 @@ describe('IpcSerialPort', () => {
   })
 
   describe('listSerialPorts', () => {
+    it('detects same-path device replacement and alias changes independent of order', () => {
+      const ipc = new IpcSerialPort()
+      const a = { path: '/dev/tty.usb1', serialNumber: 'A', displayName: 'COM1' }
+      const b = { path: '/dev/tty.usb2' }
+      const baseline = ipc.buildPortSignature([a, b])
+      expect(ipc.buildPortSignature([b, a])).toBe(baseline)
+      for (const change of [{ serialNumber: 'B' }, { displayName: 'COM3' }, { locationId: '2' }]) {
+        expect(ipc.buildPortSignature([{ ...a, ...change }, b])).not.toBe(baseline)
+      }
+    })
+
+    it('classifies anonymous macOS ports by their Bluetooth ancestor and refreshes after hotplug', async () => {
+      const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+      try {
+        const { SerialPort } = await import('serialport')
+        const { execFile } = await import('child_process')
+        const instance = new IpcSerialPort()
+        for (const model of ['FieldProbe', 'Station42']) {
+          const path = '/dev/tty.' + model
+          vi.mocked(SerialPort.list).mockResolvedValueOnce([{ path }, { path: path + 'X' }] as any)
+          vi.mocked(execFile).mockImplementationOnce(((_command, args, _options, callback) => {
+            expect(args).toContain('IOBluetoothDevice')
+            callback(null, `"IOCalloutDevice" = "/dev/cu.${model}"\n"IODialinDevice" = "${path}"`)
+          }) as typeof execFile)
+          expect(await instance.listSerialPorts(false)).toMatchObject([
+            { path, type: 'bluetooth' }, { path: path + 'X', type: 'none' }
+          ])
+        }
+      } finally {
+        platform.mockRestore()
+      }
+    })
+
+    it('uses Linux device nodes even when the product description suggests a different transport', async () => {
+      const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+      try {
+        const { SerialPort } = await import('serialport')
+        vi.mocked(SerialPort.list).mockResolvedValueOnce([
+          { path: '/dev/rfcomm2', manufacturer: 'Instrument' },
+          { path: '/dev/ttyACM0', friendlyName: 'Bluetooth development kit' },
+          { path: '/dev/ttyXRUSB1' }, { path: '/dev/ttyWCH0' }, { path: '/dev/ttyAMA0' }
+        ] as any)
+        expect((await new IpcSerialPort().listSerialPorts()).map((port: any) => port.type))
+          .toEqual(['bluetooth', 'usb', 'usb', 'usb', 'none'])
+      } finally {
+        platform.mockRestore()
+      }
+    })
+
     it('should return mapped port list', async () => {
       const instance = IpcSerialPort.getInstance()
       const ports = await instance.listSerialPorts()
@@ -179,6 +228,7 @@ describe('IpcSerialPort', () => {
 
       // COM1 from serialport + COM55, COM56 from registry
       expect(ports).toHaveLength(3)
+      expect(ports.find((port: any) => port.path === 'COM55').type).toBe('virtual')
       expect(ports.map((p: any) => p.path).sort()).toEqual(['COM1', 'COM55', 'COM56'])
 
       platformStub.mockRestore()
@@ -190,20 +240,21 @@ describe('IpcSerialPort', () => {
       const { SerialPort } = await import('serialport')
       ;(SerialPort.list as any).mockResolvedValueOnce([
         { path: 'COM1', manufacturer: 'USB' },
-        { path: 'COM55', manufacturer: 'Virtual' }
+        { path: 'COM55', friendlyName: 'Field instrument' }
       ])
 
       const { execFile } = await import('child_process')
       // registry returns COM55 (duplicate) and COM56 (new)
       ;(execFile as any).mockImplementationOnce(
         (_cmd: string, _args: string[], _opts: object, cb: (err: Error | null, stdout: string) => void) =>
-          cb(null, '    \\Device\\com0com10    REG_SZ    COM55\r\n    \\Device\\com0com20    REG_SZ    COM56\r\n')
+          cb(null, '    \\Device\\BthModem0    REG_SZ    COM55\r\n    \\Device\\com0com20    REG_SZ    COM56\r\n')
       )
 
       const instance = IpcSerialPort.getInstance()
       const ports = await instance.listSerialPorts()
 
       // COM1 + COM55 (from serialport) + COM56 (from registry, not duplicate)
+      expect(ports.find((port: any) => port.path === 'COM55')).toMatchObject({ type: 'bluetooth', friendlyName: 'Field instrument' })
       expect(ports).toHaveLength(3)
       expect(ports.map((p: any) => p.path).sort()).toEqual(['COM1', 'COM55', 'COM56'])
 
@@ -281,6 +332,7 @@ describe('IpcSerialPort', () => {
       expect(ports).toHaveLength(3)
       const paths = ports.map((p: any) => p.path).sort()
       expect(paths).toEqual(['COM20', 'COM66', 'COM7'])
+      expect(ports.find((port: any) => port.path === 'COM7').type).toBe('bluetooth')
 
       platformStub.mockRestore()
     })
@@ -338,6 +390,29 @@ describe('IpcSerialPort', () => {
     afterEach(() => {
       IpcSerialPort.getInstance().stopHotplugWatch()
       vi.useRealTimers()
+    })
+
+    it('退出等待当前枚举，禁止新请求和退出后的热插拔通知', async () => {
+      const { SerialPort } = await import('serialport')
+      const instance = new IpcSerialPort()
+      const send = vi.fn()
+      instance.windows = { mainWindow: { webContents: { send } } }
+      let finish!: () => void
+      vi.mocked(SerialPort.list).mockImplementationOnce(() => new Promise(resolve => {
+        finish = () => resolve([])
+      }))
+      const poll = instance.checkPortChanges()
+      const refresh = instance.listSerialPorts()
+      const done = vi.fn()
+      const shutdown = instance.shutdown().then(done)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(done).not.toHaveBeenCalled()
+      expect(await instance.listSerialPorts()).toEqual([])
+      expect(SerialPort.list).toHaveBeenCalledTimes(1)
+      finish()
+      await Promise.all([poll, refresh, shutdown])
+      expect(done).toHaveBeenCalledOnce()
+      expect(send).not.toHaveBeenCalled()
     })
 
     it('should notify renderer when ports change', async () => {

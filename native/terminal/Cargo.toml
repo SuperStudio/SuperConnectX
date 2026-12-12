@@ -1,0 +1,13 @@
+[package]
+name = "scx-terminal"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "system_fonts", "wgpu", "x11", "wayland", "clipboard"] }
+alacritty_terminal = { version = "0.26", default-features = false }
+serde_json = "1"
+
+[profile.release]
+strip = true

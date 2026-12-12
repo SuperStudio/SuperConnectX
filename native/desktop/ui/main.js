@@ -1,0 +1,94 @@
+import { installChoicePopup } from './choicePopup'
+import { createApp } from 'vue'
+import { popupKey } from '@superx/foundation/shell/popup'
+import { nativeMenu } from './nativeMenu'
+import {
+  ElMessage,
+  ElSlider,
+  ElCheckbox,
+  ElCheckboxGroup,
+  ElSwitch,
+  ElInputNumber,
+  ElRadioGroup,
+  ElRadioButton,
+  ElDialog,
+  ElForm,
+  ElFormItem,
+  ElInput,
+  ElButton,
+  ElCard,
+  ElIcon,
+  ElTag,
+  ElTooltip
+} from 'element-plus'
+import {
+  Monitor,
+  Lock,
+  Cpu,
+  FolderOpened,
+  EditPen,
+  Operation,
+  Setting,
+  Plus,
+  Refresh,
+  Sort,
+  ArrowRight,
+  Link,
+  Edit,
+  Delete,
+  Close,
+  Check
+} from '@element-plus/icons-vue'
+import 'element-plus/dist/index.css'
+import '@renderer/assets/main.css'
+import { i18n } from '@renderer/locales'
+import App from './App.vue'
+import './buttons.css'
+
+// 仅注册共享组件实际使用的控件，不加载 Electron preload 或整套编辑器。
+const app = createApp(App)
+app.provide(popupKey, (items, select, anchor) => {
+  nativeMenu(items, select, anchor).catch((e) => ElMessage.error(String(e)))
+})
+for (const [name, icon] of Object.entries({
+  Monitor,
+  Lock,
+  Cpu,
+  FolderOpened,
+  EditPen,
+  Operation,
+  Setting,
+  Plus,
+  Refresh,
+  Sort,
+  ArrowRight,
+  Link,
+  Edit,
+  Delete,
+  Close,
+  Check
+}))
+  app.component(name, icon)
+for (const component of [
+  ElSlider,
+  ElCheckbox,
+  ElCheckboxGroup,
+  ElSwitch,
+  ElInputNumber,
+  ElRadioGroup,
+  ElRadioButton,
+  ElDialog,
+  ElForm,
+  ElFormItem,
+  ElInput,
+  ElButton,
+  ElCard,
+  ElIcon,
+  ElTag,
+  ElTooltip
+])
+  app.use(component)
+i18n.global.locale.value = 'zh-CN'
+app.use(i18n).mount('#app')
+
+installChoicePopup()

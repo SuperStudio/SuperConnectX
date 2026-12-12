@@ -1,0 +1,458 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! SuperConnectX 桌面入口。只处理系统选择器返回的文件或自建样本，前端不传文件路径。
+mod commands;
+mod desktop_ui;
+mod ftp;
+mod journal;
+mod mcp;
+mod profiles;
+mod redaction;
+mod releases;
+use scx_core::serial;
+mod sessions;
+mod settings;
+mod ssh;
+mod syntax;
+mod transport;
+mod upgrade;
+use scx_log_engine as logs;
+use serde::Serialize;
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tempfile::TempDir;
+
+const PAGE: usize = 100;
+type Session = Arc<Mutex<Option<Log>>>;
+
+struct Log {
+    source: PathBuf,
+    // 索引和模拟数据都随当前会话释放，不在源文件旁写入内容。
+    cache: TempDir,
+}
+
+#[derive(Serialize)]
+struct Summary {
+    name: String,
+    bytes: u64,
+    lines: u64,
+    millis: u128,
+}
+
+#[derive(Serialize)]
+struct Hit {
+    line: u64,
+    offset: u64,
+    before: String,
+    after: String,
+}
+
+#[derive(Serialize)]
+struct Results {
+    hits: Vec<Hit>,
+    next: Option<u64>,
+    micros: u128,
+}
+
+fn sample(cache: &TempDir) -> std::io::Result<PathBuf> {
+    let path = cache.path().join("串口回放.log");
+    let mut out = BufWriter::new(File::create(&path)?);
+    for i in 0..100_000 {
+        let status = if i % 512 == 0 {
+            "ERROR 接收超时"
+        } else {
+            "INFO 设备正常"
+        };
+        writeln!(
+            out,
+            "[{:02}:{:02}:{:02}.{:03}] COM{} RX  {}  seq={i}",
+            i / 3600000,
+            i / 60000 % 60,
+            i / 1000 % 60,
+            i % 1000,
+            i % 7 + 1,
+            status
+        )?;
+    }
+    out.flush()?;
+    Ok(path)
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn is_smoke() -> bool {
+    std::env::args_os().any(|s| s == "--smoke")
+}
+
+fn measure_idle() -> bool {
+    std::env::args_os().any(|s| s == "--measure-idle")
+}
+
+// 只在隐藏测量进程分配网格，不启动串口与网络。
+fn measure_grids() -> Vec<scx_terminal_core::EmbeddedTerminal> {
+    let mut grids = Vec::new();
+    if std::env::var("SCX_HISTORY").as_deref() == Ok("8") {
+        let limit = if std::env::var("SCX_HISTORY_LIMIT").as_deref() == Ok("1000") {
+            1000
+        } else {
+            10000
+        };
+        let batch = "日志 🚀 connected host=localhost bytes=1024\r\n".repeat(100);
+        for _ in 0..8 {
+            let mut grid = scx_terminal_core::EmbeddedTerminal::with_history(limit);
+            grid.resize(100, 30);
+            for _ in 0..110 {
+                grid.write(batch.as_bytes());
+            }
+            grid.scroll(10000);
+            assert_eq!(grid.render_frame().offset, limit);
+            grids.push(grid)
+        }
+    }
+    grids
+}
+// 仅在 Vue 挂载且指定负载准备完成后通知采样器。
+#[tauri::command]
+fn boot(app: AppHandle, window: tauri::WebviewWindow) -> &'static str {
+    if (is_smoke() || measure_idle()) && window.is_visible().unwrap_or(true) {
+        app.exit(1);
+        return "idle";
+    }
+    if measure_idle() {
+        std::thread::spawn(move || {
+            let grids = measure_grids();
+            println!("SCX_IDLE");
+            std::thread::sleep(std::time::Duration::from_millis(2500));
+            drop(grids);
+            app.exit(0);
+        });
+        return "idle";
+    }
+    if is_smoke() {
+        "smoke"
+    } else {
+        "desktop"
+    }
+}
+
+#[tauri::command]
+async fn open_log(
+    app: AppHandle,
+    state: State<'_, Session>,
+    demo: bool,
+) -> Result<Option<Summary>, String> {
+    let session = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut current = session.try_lock().map_err(|_| "任务进行中")?;
+        let cache = tempfile::tempdir().map_err(err)?;
+        let source = if demo {
+            sample(&cache).map_err(err)?
+        } else {
+            if is_smoke() || measure_idle() {
+                return Err("自动测试禁止打开文件选择器".into());
+            }
+            let Some(file) = app.dialog().file().blocking_pick_file() else {
+                return Ok(None);
+            };
+            file.into_path().map_err(err)?
+        };
+        if !source.is_file() {
+            return Err("请选择普通文件".into());
+        }
+        let start = Instant::now();
+        let stats = logs::build(&source, &cache.path().join("index")).map_err(err)?;
+        let name = source
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        // 仅在新索引成功后替换旧会话，取消选择和失败不丢失原结果。
+        *current = Some(Log { source, cache });
+        Ok(Some(Summary {
+            name,
+            bytes: stats.bytes,
+            lines: stats.lines,
+            millis: start.elapsed().as_millis(),
+        }))
+    })
+    .await
+    .map_err(err)?
+}
+
+fn query_log(log: &Log, query: &str, from: u64) -> Result<Results, String> {
+    if query.len() > 512 || query.is_empty() || query.contains(['\r', '\n']) || from == 0 {
+        return Err("请输入 1 至 512 字节的单行关键词".into());
+    }
+    let start = Instant::now();
+    let mut hits = Vec::with_capacity(PAGE);
+    let mut next = None;
+    logs::search(
+        &log.source,
+        query,
+        Some(&log.cache.path().join("index")),
+        from,
+        PAGE as u64 + 1,
+        |line, offset, bytes, pos| {
+            if hits.len() == PAGE {
+                next = Some(line);
+                return Ok(());
+            }
+            // 按命中位置截断长行，最多传输 100 个片段，不把整个日志或 8 MiB 长行转给 WebView。
+            let mut left = pos.saturating_sub(128);
+            let end = pos + query.len();
+            let mut right = bytes.len().min(end + 256);
+            while left < pos && bytes[left] & 0xc0 == 0x80 {
+                left += 1;
+            }
+            while right > end && right < bytes.len() && bytes[right] & 0xc0 == 0x80 {
+                right -= 1;
+            }
+            let mut before = String::from_utf8_lossy(&bytes[left..pos]).into_owned();
+            let mut after = String::from_utf8_lossy(&bytes[end..right]).into_owned();
+            if left > 0 {
+                before.insert(0, '…');
+            }
+            if right < bytes.len() {
+                after.push('…');
+            }
+            hits.push(Hit {
+                line,
+                offset,
+                before,
+                after,
+            });
+            Ok(())
+        },
+    )
+    .map_err(err)?;
+    Ok(Results {
+        hits,
+        next,
+        micros: start.elapsed().as_micros(),
+    })
+}
+
+#[tauri::command]
+async fn search_log(
+    state: State<'_, Session>,
+    query: String,
+    from: u64,
+) -> Result<Results, String> {
+    let session = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let current = session.try_lock().map_err(|_| "任务进行中")?;
+        query_log(current.as_ref().ok_or("请先打开日志")?, &query, from)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+fn restoring() -> bool {
+    is_smoke() && std::env::args_os().any(|s| s == "--restore")
+}
+#[tauri::command]
+fn smoke_pin() -> Result<String, String> {
+    if !is_smoke() {
+        return Err("仅供回归测试".into());
+    }
+    std::env::var("SCX_LAB_PIN").map_err(err)
+}
+// 只暴露当前隐藏测试的临时端口，不读取前端指定的环境变量。
+#[tauri::command]
+fn smoke_ports() -> Result<std::collections::HashMap<String, u16>, String> {
+    if !is_smoke() {
+        return Err("仅供回归测试".into());
+    }
+    ["TCP", "UDP", "TELNET", "SSH", "FTP"]
+        .into_iter()
+        .map(|kind| {
+            let port = std::env::var(format!("SCX_LAB_{kind}"))
+                .map_err(err)?
+                .parse()
+                .map_err(err)?;
+            Ok((kind.to_lowercase(), port))
+        })
+        .collect()
+}
+
+// 隐藏回归只报告计数和耗时。文件路径固定在本轮临时目录，禁止写入真实配置。
+#[tauri::command]
+async fn journal_replay(
+    app: AppHandle,
+    rows: u32,
+    batch_size: u32,
+    mounted: u32,
+    millis: u32,
+) -> Result<(), String> {
+    if !is_smoke() {
+        return Err("仅供隐藏窗口回归".into());
+    }
+    let summary = serde_json::json!({"rows":rows, "batchSize":batch_size, "mounted":mounted, "millis":millis});
+    profiles::save(
+        &profiles::directory(&app)?.join("journal-replay.json"),
+        &summary,
+    )?;
+    Ok(())
+}
+
+#[tauri::command]
+fn finish_smoke(app: AppHandle, state: State<'_, Session>, ok: bool, detail: String) {
+    if is_smoke() {
+        if let Ok(mut log) = state.lock() {
+            *log = None;
+        }
+        if !ok {
+            eprintln!("隐藏窗口回归失败：{detail}");
+        }
+        app.exit(if ok { 0 } else { 1 });
+    }
+}
+
+fn main() {
+    let mut context = tauri::generate_context!();
+    // 隐藏测试在慢速机器上可能跨过 WebKit 的后台挂起时间。仅回归进程禁用节流。
+    if is_smoke() {
+        for window in &mut context.config_mut().app.windows {
+            window.background_throttling =
+                Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+        }
+    }
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(false);
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(upgrade::Upgrade::default())
+        .manage(ftp::Client::default())
+        .manage(Session::default())
+        .manage(sessions::Sessions::default())
+        .manage(mcp::Host::default())
+        .invoke_handler(tauri::generate_handler![
+            sessions::serial_ports,
+            sessions::mcp_read,
+            sessions::mcp_wait,
+            mcp::mcp_lab,
+            mcp::mcp_analyze,
+            mcp::mcp_skill,
+            mcp::import_template,
+            mcp::mcp_config,
+            mcp::mcp_reply,
+            sessions::save_terminal,
+            sessions::session_failures,
+            sessions::forget_session,
+            sessions::open_journal,
+            desktop_ui::legacy_preferences,
+            desktop_ui::legacy_serial_tabs,
+            desktop_ui::resources,
+            desktop_ui::fullscreen,
+            desktop_ui::desktop_action,
+            sessions::session_open,
+            sessions::session_send,
+            sessions::session_serial,
+            sessions::session_frame,
+            sessions::session_find,
+            sessions::session_view,
+            sessions::session_close,
+            ftp::ftp_request,
+            profiles::profiles,
+            settings::desktop_settings,
+            settings::serial_preferences,
+            syntax::syntax_matches,
+            releases::check_release,
+            upgrade::download_upgrade,
+            upgrade::install_upgrade,
+            upgrade::cancel_upgrade,
+            releases::open_project_link,
+            commands::command_book,
+            restoring,
+            smoke_pin,
+            smoke_ports,
+            boot,
+            open_log,
+            search_log,
+            journal_replay,
+            finish_smoke
+        ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if !is_smoke() && !measure_idle() && sessions::request_close(window) {
+                    api.prevent_close();
+                }
+            }
+            // 关闭时显式移除临时索引，不依赖进程退出时的全局析构顺序。
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Err(e) = sessions::shutdown(&window.state::<sessions::Sessions>(), None) {
+                    eprintln!("{e}");
+                }
+                let session = window.state::<Session>();
+                if let Ok(mut log) = session.try_lock() {
+                    *log = None;
+                };
+            }
+        })
+        .setup(|app| {
+            if is_smoke() || measure_idle() {
+                #[cfg(target_os = "macos")]
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            } else {
+                app.get_webview_window("main").unwrap().show()?;
+            }
+            Ok(())
+        })
+        .run(context)
+        .expect("SuperConnectX 无法启动");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn indexed(bytes: &[u8]) -> Log {
+        let cache = tempfile::tempdir().unwrap();
+        let source = cache.path().join("设备.log");
+        std::fs::write(&source, bytes).unwrap();
+        logs::build(&source, &cache.path().join("index")).unwrap();
+        Log { source, cache }
+    }
+
+    #[test]
+    fn page_and_unicode_context() {
+        let text = format!("{}目标{}", "设备".repeat(1000), "🚀".repeat(500));
+        let log = indexed(text.as_bytes());
+        let page = query_log(&log, "目标", 1).unwrap();
+        let hit = &page.hits[0];
+        assert!(hit.before.starts_with('…') && hit.after.ends_with('…'));
+        assert!(!hit.before.contains('�') && !hit.after.contains('�'));
+        assert!(hit.before.len() <= 131 && hit.after.len() <= 259);
+        assert!(page.next.is_none());
+        assert!(query_log(&log, "x", 0).is_err());
+        assert!(query_log(&log, &"x".repeat(513), 1).is_err());
+        assert!(query_log(&log, "x\ny", 1).is_err());
+    }
+
+    #[test]
+    fn pagination_has_no_gaps_or_duplicates() {
+        let log = indexed("a\r\n命中\n".repeat(201).as_bytes());
+        let mut rows = Vec::new();
+        let mut from = 1;
+        loop {
+            let page = query_log(&log, "命中", from).unwrap();
+            assert!(page.hits.len() <= PAGE);
+            rows.extend(page.hits.into_iter().map(|hit| hit.line));
+            let Some(next) = page.next else { break };
+            assert!(next > from);
+            from = next;
+        }
+        assert_eq!(rows, (1..=201).map(|i| i * 2).collect::<Vec<_>>());
+    }
+}

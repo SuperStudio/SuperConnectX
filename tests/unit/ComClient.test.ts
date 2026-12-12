@@ -109,6 +109,27 @@ describe('ComClient', () => {
   })
 
   describe('receive buffer cap', () => {
+    it('preserves split UTF-8 through compaction and growth of the receive buffer', async () => {
+      const onData = vi.fn()
+      await startConnection('grow', onData)
+      const connection = client.serialConnections.get('grow')!
+      const send = (bytes: Buffer) => connection.port.emit('data', bytes)
+      const process = () => (client as any).processBuffer(connection)
+      const emoji = Buffer.from('😀')
+      send(Buffer.concat([Buffer.alloc(4000, 'a'), Buffer.from('\n'), emoji.subarray(0, 2)]))
+      process()
+      const storage = connection.buffer.buffer
+      send(emoji.subarray(2))
+      send(Buffer.alloc(1000, 'b'))
+      expect(connection.buffer.buffer).toBe(storage)
+      send(Buffer.alloc(5000, 'c'))
+      send(Buffer.from('\r'))
+      process()
+      send(Buffer.from('\n'))
+      process()
+      expect(onData.mock.calls.map(([event]) => event.data)).toEqual(['a'.repeat(4000), '😀' + 'b'.repeat(1000) + 'c'.repeat(5000)])
+    })
+
     it('should force-flush buffer exceeding 1MB when no newline arrives', async () => {
       const onData = vi.fn()
       const onLog = vi.fn()

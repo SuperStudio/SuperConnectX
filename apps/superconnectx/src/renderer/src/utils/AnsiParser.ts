@@ -109,108 +109,37 @@ export interface AnsiParseResult {
   segments: AnsiSegment[]
 }
 
-/**
- * 解析文本中的 ANSI SGR 序列，返回纯文本 + 样式段信息
- *
- * 两步法：
- * 1. 扫描原始文本，记录每个 cleanText 位置对应的样式状态
- * 2. 将连续的相同样式位置压缩为 segments
- */
+// Monaco 按 UTF-16 码元定位，直接使用字符串长度。每段只保存一次样式快照。
 export function parseAnsiToSegments(text: string): AnsiParseResult {
-  // 防御性去除 \r（回车符），避免其干扰 Monaco 的偏移计算
-  // Monaco 内部将 \r\n 归一化为 \n，但孤立的 \r 会导致位置偏移
   text = text.replace(/\r/g, '')
+  if (!text.includes('\u001b[')) return { cleanText: text, segments: [] }
 
-  // 快速路径：无 ANSI 序列
-  if (text.indexOf('\u001b') === -1 && text.indexOf('\u009b') === -1) {
-    return { cleanText: text, segments: [] }
-  }
-
-  // 第一步：扫描并构建 (cleanOffset → styleState) 映射
-  const styleAtOffset: Map<number, AnsiStyleState> = new Map()
+  const segments: AnsiSegment[] = []
+  const state = makeDefaultState()
   let cleanText = ''
-  let cleanLen = 0
-  let state = makeDefaultState()
+  const append = (plain: string): void => {
+    if (!plain) return
+    const start = cleanText.length
+    cleanText += plain
+    if (isDefaultState(state)) return
+    const prev = segments[segments.length - 1]
+    if (prev?.end === start && prev.style.fg === state.fg && prev.style.bg === state.bg &&
+        prev.style.bold === state.bold && prev.style.dim === state.dim &&
+        prev.style.italic === state.italic && prev.style.underline === state.underline) {
+      prev.end = cleanText.length
+    } else {
+      segments.push({ start, end: cleanText.length, style: cloneState(state) })
+    }
+  }
 
   const regex = new RegExp(ANSI_SGR_REGEX.source, 'g')
-  let lastRawIdx = 0
+  let last = 0
   let match: RegExpExecArray | null
-
   while ((match = regex.exec(text)) !== null) {
-    const escStart = match.index
-    const escEnd = regex.lastIndex
-    const paramStr = match[1]
-
-    // 转义序列之前的纯文本
-    if (escStart > lastRawIdx) {
-      const plain = text.slice(lastRawIdx, escStart)
-      // 为这段纯文本的每个位置记录当前样式
-      if (!isDefaultState(state)) {
-        for (let j = 0; j < plain.length; j++) {
-          styleAtOffset.set(cleanLen + j, cloneState(state))
-        }
-      }
-      cleanText += plain
-      cleanLen += plain.length
-    }
-
-    // 应用 SGR 参数
-    const params = paramStr ? paramStr.split(';').map(Number) : [0]
-    applySgr(params, state)
-
-    lastRawIdx = escEnd
+    append(text.slice(last, match.index))
+    applySgr(match[1] ? match[1].split(';').map(Number) : [0], state)
+    last = regex.lastIndex
   }
-
-  // 末尾剩余纯文本
-  if (lastRawIdx < text.length) {
-    const plain = text.slice(lastRawIdx)
-    if (!isDefaultState(state)) {
-      for (let j = 0; j < plain.length; j++) {
-        styleAtOffset.set(cleanLen + j, cloneState(state))
-      }
-    }
-    cleanText += plain
-    cleanLen += plain.length
-  }
-
-  // 第二步：压缩连续相同样式的位置为 segments
-  const segments: AnsiSegment[] = []
-  const sortedOffsets = Array.from(styleAtOffset.keys()).sort((a, b) => a - b)
-
-  let segStart = -1
-  let segEnd = -1
-  let segStyle: AnsiStyleState | null = null
-  let segStyleKey = ''
-
-  for (const offset of sortedOffsets) {
-    const curStyle = styleAtOffset.get(offset)!
-    const curKey = `${curStyle.fg}|${curStyle.bg}|${curStyle.bold}|${curStyle.dim}|${curStyle.italic}|${curStyle.underline}`
-
-    if (segStart === -1) {
-      // 开始第一个 segment
-      segStart = offset
-      segEnd = offset + 1
-      segStyle = curStyle
-      segStyleKey = curKey
-    } else if (offset === segEnd && curKey === segStyleKey) {
-      // 连续且样式相同，扩展当前 segment
-      segEnd = offset + 1
-    } else {
-      // 不连续或样式变化，闭合上一个，开始新的
-      if (segStyle && segStart < segEnd) {
-        segments.push({ start: segStart, end: segEnd, style: segStyle })
-      }
-      segStart = offset
-      segEnd = offset + 1
-      segStyle = curStyle
-      segStyleKey = curKey
-    }
-  }
-
-  // 闭合最后一个 segment
-  if (segStyle && segStart < segEnd) {
-    segments.push({ start: segStart, end: segEnd, style: segStyle })
-  }
-
+  append(text.slice(last))
   return { cleanText, segments }
 }

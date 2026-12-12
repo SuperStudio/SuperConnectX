@@ -8,6 +8,8 @@ release
 ICON.pptx
 tests/coverage
 tests/report
+.ruff_cache/
+__pycache__/
 *.tsbuildinfo
 pnpm-debug.log*
 .txt

@@ -1,6 +1,6 @@
 import http from 'node:http'
 import { describe, expect, it } from 'vitest'
-import McpHttpServer from '../../apps/superconnectx/src/main/mcp/McpHttpServer'
+import McpHttpServer from '../../tests/reference/apps/superconnectx/src/main/mcp/McpHttpServer'
 
 function request(
   port: number,

@@ -1,0 +1,9 @@
+[package]
+name = "scx-terminal-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+alacritty_terminal = { version = "0.26", default-features = false }
+regex-syntax = "0.8"

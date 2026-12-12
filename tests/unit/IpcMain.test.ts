@@ -14,6 +14,7 @@ const { mockAppHandlers, mockConnectorCleanup, mockBrowserWindows, mockDialogHan
 vi.mock('electron', () => ({
   app: {
     isPackaged: false,
+    setActivationPolicy: vi.fn(),
     getName: vi.fn(() => 'SuperConnectX'),
     getVersion: vi.fn(() => '1.0.0'),
     getAppPath: vi.fn(() => '/mock/app'),
@@ -31,9 +32,10 @@ vi.mock('electron', () => ({
   BrowserWindow: class {
     static getFocusedWindow() { return null }
     static getAllWindows() { return [] }
-    constructor() {
+    constructor(options: object) {
       const events = new Map<string, Function>()
       Object.assign(this, {
+        options,
         events,
         loadFile: vi.fn(),
         loadURL: vi.fn(),
@@ -150,6 +152,27 @@ describe('IpcMain', () => {
     })
   })
 
+  it('隔离测试窗口从创建时就不可见且不接受焦点，常规启动不受影响', async () => {
+    try {
+      vi.stubEnv('SCX_BACKGROUND_TEST', '1')
+      vi.stubEnv('SCX_USER_DATA_DIR', '/mock/test-profile')
+      ipcMainInst.init({ flush: vi.fn() }, {})
+      await Promise.resolve()
+      expect(mockBrowserWindows[0].options).toMatchObject({ show: false, focusable: false, skipTaskbar: true })
+      if (process.platform === 'darwin') {
+        const { app } = await import('electron')
+        expect(app.setActivationPolicy).toHaveBeenCalledWith('accessory')
+      }
+      vi.stubEnv('SCX_BACKGROUND_TEST', '0')
+      ipcMainInst.init({ flush: vi.fn() }, {})
+      await Promise.resolve()
+      expect(mockBrowserWindows[1].options.show).not.toBe(false)
+      expect(mockBrowserWindows[1].options.focusable).not.toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   describe('window close action', () => {
     it('keeps Windows/Linux behavior and quits macOS when tray mode is disabled', () => {
       expect(getWindowCloseAction('darwin', false)).toBe('quit')
@@ -165,15 +188,21 @@ describe('IpcMain', () => {
       mockConnectorCleanup.mockImplementationOnce(() => new Promise<void>((resolve) => {
         finishCleanup = resolve
       }))
-      ipcMainInst.init({ flush: vi.fn() }, {})
+      const flush = vi.fn()
+      ipcMainInst.init({ flush }, {})
       const preventDefault = vi.fn()
 
       const quitPromise = mockAppHandlers.get('before-quit')!({ preventDefault })
       expect(preventDefault).toHaveBeenCalledOnce()
+      // 第二次退出请求不能越过仍未完成的连接清理。
+      await mockAppHandlers.get('before-quit')!({ preventDefault })
+      expect(preventDefault).toHaveBeenCalledTimes(2)
       expect(mockConnectorCleanup).toHaveBeenCalledOnce()
+      expect(flush).not.toHaveBeenCalled()
 
       finishCleanup?.()
       await quitPromise
+      expect(flush).toHaveBeenCalledOnce()
       const { app } = await import('electron')
       expect(app.quit).toHaveBeenCalled()
     })

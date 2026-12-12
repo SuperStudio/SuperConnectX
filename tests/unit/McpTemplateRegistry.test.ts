@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { McpTemplateRegistry } from '../../apps/superconnectx/src/main/mcp/McpTemplateRegistry'
+import { McpTemplateRegistry } from '../../tests/reference/apps/superconnectx/src/main/mcp/McpTemplateRegistry'
 
 const template = {
   id: 'demo.device',

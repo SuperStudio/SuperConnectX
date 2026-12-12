@@ -1,0 +1,255 @@
+.custom-titlebar {
+  height: 30px;
+  background-color: var(--bg-titlebar);
+  color: var(--text-titlebar);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 0px;
+  -webkit-app-region: drag;
+  border-bottom: 1px solid var(--border-primary);
+  user-select: none;
+}
+
+.titlebar-left {
+  margin-left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.titlebar-left.is-mac {
+  margin-left: 82px;
+}
+
+.app-logo {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  overflow: hidden;
+
+  margin: 0;
+  padding: 0;
+  margin-left: -5px;
+}
+
+.logo-img {
+  width: 90%;
+  height: 90%;
+  object-fit: contain;
+
+  display: block;
+  transition: opacity 0.2s ease;
+}
+
+.app-title {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.titlebar-right {
+  display: flex;
+  -webkit-app-region: no-drag;
+}
+
+.titlebar-btn {
+  width: 40px;
+  height: 30px;
+  background: none;
+  border: none;
+  color: var(--text-white);
+  font-size: 16px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0px;
+  transition: background-color 0.2s;
+}
+
+.titlebar-btn:hover:not(.close-btn) {
+  background-color: var(--overlay-hover);
+}
+
+.close-btn:hover {
+  background-color: var(--btn-close-hover);
+}
+
+.min-btn {
+  font-size: 10px;
+}
+
+.titlebar-btn:focus {
+  outline: none;
+}
+
+.svg-box {
+  width: 30px;
+  height: 30px;
+}
+
+.titlebar-actions {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  -webkit-app-region: no-drag;
+}
+
+.layout-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+  -webkit-app-region: no-drag;
+}
+
+.titlebar-menu {
+  margin-left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.menu-button {
+  position: relative;
+  -webkit-app-region: no-drag;
+  margin: 0 4px;
+}
+
+.menu-btn {
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: var(--text-titlebar);
+  padding: 0 12px;
+  height: 22px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.menu-btn:hover {
+  background-color: var(--overlay-hover);
+}
+
+/* 下拉菜单 - 使用全局统一样式 */
+.dropdown-menu {
+  position: absolute;
+  top: 26px;
+  left: 0;
+  width: 160px;
+  z-index: 10000;
+}
+
+.menu-item {
+  color: var(--menu-item-color);
+  padding: 6px 16px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  white-space: nowrap;
+}
+
+.menu-item:hover {
+  background-color: var(--menu-item-hover-bg);
+  color: var(--menu-item-hover-color);
+}
+
+.menu-separator {
+  height: 1px;
+  background-color: var(--menu-divider-color);
+  margin: 4px 0;
+}
+
+.font-check {
+  color: var(--btn-icon-text);
+  font-weight: bold;
+  width: 16px;
+}
+
+/* 复选框菜单项 */
+.checkbox-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.checkbox-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 11px;
+  color: var(--btn-icon-text);
+  font-weight: bold;
+  flex-shrink: 0;
+}
+
+/* 当前选中字体项高亮 */
+.font-item-active {
+  background-color: var(--accent-blue-subtle) !important;
+  color: var(--btn-icon-text) !important;
+  font-weight: 600;
+}
+
+/* 子菜单触发器 */
+.submenu-trigger {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 子菜单触发器箭头 */
+.submenu-trigger::after {
+  content: '▶';
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  font-size: 10px;
+  transform: translateY(-50%) scaleX(0.7);
+}
+
+/* 子菜单样式 - 继承 dropdown-menu 基础样式 */
+.dropdown-submenu {
+  background-color: var(--menu-bg-color);
+  border: 1px solid var(--menu-border-color);
+  border-radius: var(--menu-border-radius);
+  box-shadow: var(--menu-box-shadow);
+  position: absolute;
+  top: 0;
+  left: 100%;
+  min-width: 150px;
+  max-height: 600px;
+  overflow-y: auto;
+  z-index: 10001;
+  padding: 4px 0;
+}
+
+/* 美化字体列表滚动条 */
+.dropdown-submenu::-webkit-scrollbar {
+  width: 6px;
+}
+
+.dropdown-submenu::-webkit-scrollbar-track {
+  background: var(--font-submenu-scrollbar-track);
+  border-radius: 3px;
+}
+
+.dropdown-submenu::-webkit-scrollbar-thumb {
+  background: var(--font-submenu-scrollbar-thumb);
+  border-radius: 3px;
+  transition: background 0.2s;
+}
+
+.dropdown-submenu::-webkit-scrollbar-thumb:hover {
+  background: var(--font-submenu-scrollbar-thumb-hover);
+}
+
+.dropdown-submenu::-webkit-scrollbar-corner {
+  background: transparent;
+}

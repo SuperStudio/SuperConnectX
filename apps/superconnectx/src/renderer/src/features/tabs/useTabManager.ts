@@ -233,7 +233,7 @@ export function useTabManager(
     const newTabId = `com-${sessionId}`
     const newTab: TabItem = {
       connectionType: 'com',
-      name: port.path,
+      name: port.displayName || port.path,
       comName: port.path,
       baudRate: 9600,
       host: '',

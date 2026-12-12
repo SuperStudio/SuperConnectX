@@ -1,7 +1,7 @@
 {
   "name": "@superx/foundation",
   "version": "0.1.0",
-  "description": "Framework-grade primitives for SuperStudio desktop apps: app shell chrome, workbench tabs/split, settings layout, theme controller (renderer) and tray runtime (main). Zero business knowledge.",
+  "description": "Shared Vue shell, workbench, settings and theme components",
   "type": "module",
   "license": "MIT",
   "peerDependencies": {
@@ -15,7 +15,6 @@
     "./shell/*": "./src/shell/*",
     "./workbench/*": "./src/workbench/*",
     "./settings/*": "./src/settings/*",
-    "./theme/*": "./src/theme/*",
-    "./main/*": "./src/main/*"
+    "./theme/*": "./src/theme/*"
   }
 }

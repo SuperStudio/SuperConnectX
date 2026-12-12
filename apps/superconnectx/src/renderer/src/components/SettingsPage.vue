@@ -35,7 +35,7 @@
       </template>
 
       <template #footer>
-          <el-button class="btn-primary" size="small" @click="resetSettings">{{ t('settings.reset') }}</el-button>
+          <el-button class="scx-button" size="small" @click="resetSettings">{{ t('settings.reset') }}</el-button>
       </template>
 
       <div>
@@ -47,24 +47,33 @@
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.language') }}</span>
               </div>
-              <el-select v-model="settings.language" size="small" style="width: 120px">
-                <el-option :label="t('languages.zh-CN')" value="zh-CN" />
-                <el-option :label="t('languages.en-US')" value="en-US" />
-              </el-select>
+              <select v-model="settings.language" style="width: 120px">
+                <option value="zh-CN">{{ t('languages.zh-CN') }}</option>
+                <option value="en-US">{{ t('languages.en-US') }}</option>
+              </select>
             </SettingItem>
-            <SettingItem id="basic.minimizeToTray">
+            <SettingItem v-if="!props.enabled || props.enabled('basic.minimizeToTray')" id="basic.minimizeToTray">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.minimizeToTray') }}</span>
               </div>
               <el-switch class="terminal-switch" v-model="settings.minimizeToTray" />
             </SettingItem>
-            <SettingItem id="basic.preventSleep">
+            <SettingItem v-if="!props.enabled || props.enabled('basic.preventSleep')" id="basic.preventSleep">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.preventSleep') }}</span>
               </div>
               <el-switch class="terminal-switch" v-model="settings.preventSleep" />
             </SettingItem>
-            <SettingItem id="basic.maxDisplayText">
+            <SettingItem id="basic.terminalHistoryLines">
+              <div class="setting-label">
+                <span class="label-text">{{ t('basicSettings.terminalHistoryLines') }}</span>
+                <span class="label-desc">{{ t('basicSettings.terminalHistoryLinesDesc') }}</span>
+              </div>
+              <select v-model="settings.terminalHistoryLines" style="width: 120px">
+                <option v-for="n in [0, 1000, 3000, 10000]" :key="n" :value="n">{{ String(n) }}</option>
+              </select>
+            </SettingItem>
+            <SettingItem v-if="!props.enabled || props.enabled('basic.maxDisplayText')" id="basic.maxDisplayText">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.maxDisplayText') }}</span>
                 <span class="label-desc">{{ t('basicSettings.maxDisplayTextDesc') }}</span>
@@ -81,7 +90,7 @@
                 <span class="slider-value">{{ settings.maxDisplayText }} MB</span>
               </div>
             </SettingItem>
-            <SettingItem id="basic.autoCheckUpdate">
+            <SettingItem v-if="!props.enabled || props.enabled('basic.autoCheckUpdate')" id="basic.autoCheckUpdate">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.autoCheckUpdate') }}</span>
                 <span class="label-desc">{{ t('basicSettings.autoCheckUpdateDesc') }}</span>
@@ -92,23 +101,23 @@
 
           <!-- 显示 -->
           <SettingGroup id="basic.display" :title="t('basicSettings.display')">
-            <SettingItem id="basic.autoScrollToast">
+            <SettingItem v-if="!props.enabled || props.enabled('basic.autoScrollToast')" id="basic.autoScrollToast">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.autoScrollToast') }}</span>
               </div>
               <el-switch class="terminal-switch" v-model="settings.autoScrollToast" />
             </SettingItem>
-            <SettingItem id="basic.notificationDuration">
+            <SettingItem v-if="!props.enabled || props.enabled('basic.notificationDuration')" id="basic.notificationDuration">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.notificationDuration') }}</span>
                 <span class="label-desc">{{ t('basicSettings.notificationDurationDesc') }}</span>
               </div>
-              <el-select v-model="settings.notificationDuration" size="small" style="width: 120px">
-                <el-option :label="t('basicSettings.notificationPermanent')" :value="0" />
-                <el-option :label="t('basicSettings.notificationOneSecond')" :value="1000" />
-                <el-option :label="t('basicSettings.notificationThreeSeconds')" :value="3000" />
-                <el-option :label="t('basicSettings.notificationFiveSeconds')" :value="5000" />
-              </el-select>
+              <select v-model="settings.notificationDuration" style="width: 120px">
+                <option :value="0">{{ t('basicSettings.notificationPermanent') }}</option>
+                <option :value="1000">{{ t('basicSettings.notificationOneSecond') }}</option>
+                <option :value="3000">{{ t('basicSettings.notificationThreeSeconds') }}</option>
+                <option :value="5000">{{ t('basicSettings.notificationFiveSeconds') }}</option>
+              </select>
             </SettingItem>
             <SettingItem id="basic.autoScrollOnFocus">
               <div class="setting-label">
@@ -122,7 +131,7 @@
               </div>
               <el-switch class="terminal-switch" v-model="settings.autoScrollAfterSend" />
             </SettingItem>
-            <SettingItem id="basic.autoScrollOnWheel">
+            <SettingItem v-if="!props.enabled || props.enabled('basic.autoScrollOnWheel')" id="basic.autoScrollOnWheel">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.autoScrollOnWheel') }}</span>
                 <span class="label-desc">{{ t('basicSettings.autoScrollOnWheelDesc') }}</span>
@@ -136,7 +145,7 @@
               </div>
               <el-switch class="terminal-switch" v-model="settings.clearInputAfterSend" />
             </SettingItem>
-            <SettingItem id="basic.sendDisplayText">
+            <SettingItem v-if="!props.enabled || props.enabled('basic.sendDisplayText')" id="basic.sendDisplayText">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.sendDisplayText') }}</span>
                 <span class="label-desc">{{ t('basicSettings.sendDisplayTextDesc') }}</span>
@@ -149,7 +158,7 @@
                 :spellcheck="false"
               />
             </SettingItem>
-            <SettingItem id="basic.recvDisplayText">
+            <SettingItem v-if="!props.enabled || props.enabled('basic.recvDisplayText')" id="basic.recvDisplayText">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.recvDisplayText') }}</span>
                 <span class="label-desc">{{ t('basicSettings.recvDisplayTextDesc') }}</span>
@@ -162,7 +171,7 @@
                 :spellcheck="false"
               />
             </SettingItem>
-            <SettingItem id="basic.confirmCloseWithActiveConnections">
+            <SettingItem v-if="!props.enabled || props.enabled('basic.confirmCloseWithActiveConnections')" id="basic.confirmCloseWithActiveConnections">
               <div class="setting-label">
                 <span class="label-text">{{
                   t('basicSettings.confirmCloseWithActiveConnections')
@@ -209,8 +218,19 @@
                   @keyup.enter="confirmAddBaudRate"
                   @blur="confirmAddBaudRate"
                 />
-                <el-button v-else size="small" text type="primary" @click="startAddBaudRate">+ {{ t('serialSettings.addNew') }}</el-button>
+                <el-button v-else size="small" class="scx-button" @click="startAddBaudRate">+ {{ t('serialSettings.addNew') }}</el-button>
               </div>
+            </SettingItem>
+            <SettingItem id="serial.visiblePortTypes">
+              <div class="setting-label">
+                <span class="label-text">{{ t('serialSettings.visiblePortTypes') }}</span>
+              </div>
+              <el-checkbox-group v-model="settings.visiblePortTypes" :aria-label="t('serialSettings.visiblePortTypes')">
+                <el-checkbox value="usb">USB</el-checkbox>
+                <el-checkbox value="bluetooth">{{ t('sidebar.bluetooth') }}</el-checkbox>
+                <el-checkbox value="virtual">{{ t('sidebar.virtual') }}</el-checkbox>
+                <el-checkbox value="none">{{ t('serialSettings.otherPorts') }}</el-checkbox>
+              </el-checkbox-group>
             </SettingItem>
             <SettingItem id="serial.showPortType">
               <div class="setting-label">
@@ -239,6 +259,7 @@
         <!-- 日志 -->
         <div v-else-if="activeCategory === 'log'" class="settings-group">
           <SettingGroup id="log.general" :title="t('logSettings.title')">
+            <p v-if="props.store">以下设置用于新建的串口会话。日志包含收发内容，请勿发送敏感信息。原始接收录制单独开启。</p>
             <SettingItem id="log.enableLogStorage">
               <div class="setting-label">
                 <span class="label-text">{{ t('logSettings.enableLogStorage') }}</span>
@@ -276,15 +297,15 @@
                 <span class="label-text">{{ t('logSettings.logWriteInterval') }}</span>
                 <span class="label-desc">{{ t('logSettings.logWriteIntervalDesc') }}</span>
               </div>
-              <el-select v-model="logWriteIntervalSelection" size="small" style="width: 140px" @change="handleLogWriteIntervalChange">
-                <el-option :label="t('logSettings.writeIntervalImmediate')" :value="0" />
-                <el-option label="100 ms" :value="100" />
-                <el-option label="500 ms" :value="500" />
-                <el-option label="1 s" :value="1000" />
-                <el-option label="2 s" :value="2000" />
-                <el-option label="5 s" :value="5000" />
-                <el-option label="10 s" :value="10000" />
-              </el-select>
+              <select v-model="logWriteIntervalSelection" style="width: 140px" @change="handleLogWriteIntervalChange(logWriteIntervalSelection)">
+                <option :value="0">{{ t('logSettings.writeIntervalImmediate') }}</option>
+                <option :value="100">100 ms</option>
+                <option :value="500">500 ms</option>
+                <option :value="1000">1 s</option>
+                <option :value="2000">2 s</option>
+                <option :value="5000">5 s</option>
+                <option :value="10000">10 s</option>
+              </select>
             </SettingItem>
             <SettingItem id="log.logPath">
               <div class="setting-label">
@@ -295,7 +316,7 @@
                 <el-button size="small" @click="selectLogDir" class="btn-primary path-btn">{{ t('logSettings.selectDir') }}</el-button>
               </div>
             </SettingItem>
-            <div class="setting-item filename-hint-item">
+            <div v-if="!props.store" class="setting-item filename-hint-item">
               <div class="filename-hint">
                 <span class="hint-title">{{ t('logSettings.dirNameHint') }}</span>
               </div>
@@ -306,7 +327,7 @@
               </div>
               <el-input v-model="settings.logFileName" size="small" :placeholder="t('logSettings.logFileNamePlaceholder')" style="width: 280px" :spellcheck="false" />
             </SettingItem>
-            <div class="setting-item filename-hint-item">
+            <div v-if="!props.enabled || props.enabled('log.logFileName')" class="setting-item filename-hint-item">
               <div class="filename-hint">
                 <span class="hint-title">{{ t('logSettings.fileNameHint') }}:</span>
                 <div class="hint-grid">
@@ -328,40 +349,40 @@
                 <span class="label-text">{{ t('logSettings.maxLogAgeDays') }}</span>
                 <span class="label-desc">{{ t('logSettings.maxLogAgeDaysDesc') }}</span>
               </div>
-              <el-select v-model="settings.maxLogAgeDays" size="small" style="width: 120px">
-                <el-option :label="t('logSettings.noLimit')" :value="0" />
-                <el-option label="7d" :value="7" />
-                <el-option label="30d" :value="30" />
-                <el-option label="90d" :value="90" />
-                <el-option label="180d" :value="180" />
-                <el-option label="365d" :value="365" />
-              </el-select>
+              <select v-model="settings.maxLogAgeDays" style="width: 120px">
+                <option :value="0">{{ t('logSettings.noLimit') }}</option>
+                <option :value="7">7d</option>
+                <option :value="30">30d</option>
+                <option :value="90">90d</option>
+                <option :value="180">180d</option>
+                <option :value="365">365d</option>
+              </select>
             </SettingItem>
             <SettingItem id="log.maxLogCount">
               <div class="setting-label">
                 <span class="label-text">{{ t('logSettings.maxLogCount') }}</span>
                 <span class="label-desc">{{ t('logSettings.maxLogCountDesc') }}</span>
               </div>
-              <el-select v-model="settings.maxLogCount" size="small" style="width: 120px">
-                <el-option :label="t('logSettings.noLimit')" :value="0" />
-                <el-option label="50" :value="50" />
-                <el-option label="100" :value="100" />
-                <el-option label="200" :value="200" />
-                <el-option label="500" :value="500" />
-              </el-select>
+              <select v-model="settings.maxLogCount" style="width: 120px">
+                <option :value="0">{{ t('logSettings.noLimit') }}</option>
+                <option :value="50">50</option>
+                <option :value="100">100</option>
+                <option :value="200">200</option>
+                <option :value="500">500</option>
+              </select>
             </SettingItem>
             <SettingItem id="log.exportTimeRange">
               <div class="setting-label">
                 <span class="label-text">{{ t('logSettings.exportTimeRange') }}</span>
                 <span class="label-desc">{{ t('logSettings.exportTimeRangeDesc') }}</span>
               </div>
-              <el-select v-model="settings.exportTimeRange" size="small" style="width: 120px">
-                <el-option :label="t('logSettings.exportAll')" :value="0" />
-                <el-option label="1h" :value="1" />
-                <el-option label="6h" :value="6" />
-                <el-option label="24h" :value="24" />
-                <el-option :label="t('logSettings.days').replace('{n}', '7')" :value="168" />
-              </el-select>
+              <select v-model="settings.exportTimeRange" style="width: 120px">
+                <option :value="0">{{ t('logSettings.exportAll') }}</option>
+                <option :value="1">1h</option>
+                <option :value="6">6h</option>
+                <option :value="24">24h</option>
+                <option :value="168">{{ t('logSettings.days').replace('{n}', '7') }}</option>
+              </select>
             </SettingItem>
             <SettingItem id="log.cleanupNow">
               <div class="setting-label">
@@ -388,7 +409,12 @@
           v-show="isSettingVisible('syntax.rules')"
           class="settings-group syntax-embed-group"
         >
-          <SyntaxHighlightPage />
+          <SyntaxHighlightPage
+            v-if="props.store?.syntaxMatches && settings.syntaxRuleGroups"
+            :initial="settings.syntaxRuleGroups"
+            :match="props.store.syntaxMatches"
+            @save="settings.syntaxRuleGroups = $event"
+          />
         </div>
 
         <!-- 命令历史 -->
@@ -455,15 +481,15 @@
                   </template>
                 </span>
               </div>
-              <el-select v-model="settings.backupInterval" size="small" style="width: 100px" @change="refreshNextBackupDate">
-                <el-option :label="`1 ${t('basicSettings.day')}`" :value="1" />
-                <el-option :label="`3 ${t('basicSettings.day')}`" :value="3" />
-                <el-option :label="`7 ${t('basicSettings.day')}`" :value="7" />
-                <el-option :label="`15 ${t('basicSettings.day')}`" :value="15" />
-                <el-option :label="`30 ${t('basicSettings.day')}`" :value="30" />
-                <el-option :label="`60 ${t('basicSettings.day')}`" :value="60" />
-                <el-option :label="`180 ${t('basicSettings.day')}`" :value="180" />
-              </el-select>
+              <select v-model="settings.backupInterval" style="width: 100px" @change="refreshNextBackupDate">
+                <option :value="1">{{ `1 ${t('basicSettings.day')}` }}</option>
+                <option :value="3">{{ `3 ${t('basicSettings.day')}` }}</option>
+                <option :value="7">{{ `7 ${t('basicSettings.day')}` }}</option>
+                <option :value="15">{{ `15 ${t('basicSettings.day')}` }}</option>
+                <option :value="30">{{ `30 ${t('basicSettings.day')}` }}</option>
+                <option :value="60">{{ `60 ${t('basicSettings.day')}` }}</option>
+                <option :value="180">{{ `180 ${t('basicSettings.day')}` }}</option>
+              </select>
             </SettingItem>
           </SettingGroup>
 
@@ -477,7 +503,7 @@
                 </span>
                 <span class="label-desc">{{ t('basicSettings.restoreListDesc') }}</span>
               </div>
-              <el-button type="text" icon="Refresh" @click="refreshBackupList" size="small" class="icon-text-button">
+              <el-button class="scx-button" icon="Refresh" @click="refreshBackupList" size="small">
                 {{ t('common.refresh') }}
               </el-button>
             </div>
@@ -538,7 +564,7 @@
                 <el-radio-button label="full">{{ t('mcpSettings.modeFull') }}</el-radio-button>
               </el-radio-group>
             </SettingItem>
-            <SettingItem id="mcp.allowExport">
+            <SettingItem v-if="!props.enabled || props.enabled('mcp.allowExport')" id="mcp.allowExport">
               <div class="setting-label">
                 <span class="label-text">{{ t('mcpSettings.allowExport') }}</span>
                 <span class="label-desc">{{ t('mcpSettings.allowExportDesc') }}</span>
@@ -577,7 +603,7 @@
                 <span class="label-desc">{{ t('mcpSettings.tokenDesc') }}</span>
               </div>
               <div class="path-input-wrapper">
-                <el-input :model-value="mcpConfig.token" readonly size="small" show-password class="path-input mcp-path-input" />
+                <el-input type="password" :model-value="mcpConfig.token" readonly size="small" show-password class="path-input mcp-path-input" />
                 <el-button size="small" class="btn-primary path-btn" @click="copyMcpConfig">{{ t('mcpSettings.copy') }}</el-button>
               </div>
             </SettingItem>
@@ -644,12 +670,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted, onUnmounted, nextTick, computed, h } from 'vue'
+import { defineAsyncComponent, ref, watch, onMounted, onUnmounted, nextTick, computed, h } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { EditPen } from '@element-plus/icons-vue'
 import { setLocale } from '../locales'
-import SyntaxHighlightPage from './SyntaxHighlightPage.vue'
 import SearchInput from './SearchInput.vue'
 import SettingGroup from './settings/SettingGroup.vue'
 import SettingItem from './settings/SettingItem.vue'
@@ -659,10 +684,26 @@ import { SettingsRegistry } from '@superx/foundation/settings/SettingsRegistry'
 import { useSerializedSettingsSave } from '@superx/foundation/settings/useSerializedSettingsSave'
 import { provideSettingsFilter } from '../features/settings/settingsFilterContext'
 
+const SyntaxHighlightPage = defineAsyncComponent(() => import('./SyntaxHighlightPage.vue'))
+
 const { t } = useI18n()
 
 // 设置搜索：提供过滤上下文，由 SettingGroup / SettingItem 消费
-const settingsFilter = provideSettingsFilter(t)
+// 不同宿主共享表单、搜索和序列化保存逻辑。仅展示当前宿主可执行的选项。
+import {parseBaud} from '../features/connections/serialForm'
+const props = defineProps<{
+  mcp?: Pick<Window['mcpApi'],'getSkillInstallInfo'|'rotateToken'|'saveSettings'> & {
+    status: () => Promise<{ settings: Awaited<ReturnType<Window['mcpApi']['getSettings']>>; enabled: boolean; endpoint: string|null; token:string|null }>
+    importTemplate: () => Promise<{name:string;version:number}|undefined>
+    installSkill: () => Promise<{installed: Array<{path:string}>}>
+  }
+  store?: Pick<Window['storageApi'], 'getSettings' | 'getDefaultSettings' | 'saveSettings' | 'getAppSettings' | 'saveAppSettings'> & {
+    syntaxMatches?: (rules:unknown[],lines:string[])=>Promise<number[][]>
+  }
+  enabled?: (id: string) => boolean
+}>()
+const storage = props.store ?? window.storageApi
+const settingsFilter = provideSettingsFilter(t, props.enabled)
 const isFiltering = computed(() => settingsFilter.isFiltering.value)
 const searchResultCount = computed(() => settingsFilter.resultCount.value)
 const isSettingVisible = (id: string) => settingsFilter.isVisible(id)
@@ -679,7 +720,7 @@ let pendingCategorySwitch: string | null = null
 // 加载上次选中的设置分类
 const loadActiveCategory = async () => {
   try {
-    const appSettings = await window.storageApi.getAppSettings()
+    const appSettings = await storage.getAppSettings()
     // 如果有 pending 切换，优先使用 pending 值
     if (pendingCategorySwitch) {
       activeCategory.value = pendingCategorySwitch
@@ -695,8 +736,8 @@ const loadActiveCategory = async () => {
 // 保存选中的设置分类
 const saveActiveCategory = async () => {
   try {
-    const currentSettings = await window.storageApi.getAppSettings()
-    await window.storageApi.saveAppSettings({
+    const currentSettings = await storage.getAppSettings()
+    await storage.saveAppSettings({
       ...currentSettings,
       settingsActiveCategory: activeCategory.value
     })
@@ -715,7 +756,7 @@ settingsRegistry.register({ key: 'backup', getLabel: () => t('settingsNav.backup
 settingsRegistry.register({ key: 'mcp', getLabel: () => t('settingsNav.mcp'), order: 60 })
 /** 搜索时左侧导航只保留有命中的分类 */
 const visibleCategories = computed(() => {
-  const all = settingsRegistry.getCategories()
+  const all = settingsRegistry.getCategories().filter(c => !props.enabled || props.enabled(c.key))
   if (!isFiltering.value) return all
   return all.filter((c) => settingsFilter.countByCategory(c.key) > 0)
 })
@@ -747,11 +788,19 @@ const mcpSkillInfo = ref({
 
 const loadMcpConfig = async () => {
   try {
+    if (props.mcp) {
+      const {settings,enabled,endpoint,token} = await props.mcp.status()
+      mcpSettings.value={...settings,enabled,allowExport:false}
+      mcpStatus.value={enabled,endpoint,port:enabled?settings.port:null}
+      mcpConfig.value={endpoint,token}
+      mcpSkillInfo.value=await props.mcp.getSkillInstallInfo()
+      return
+    }
     mcpSettings.value = await window.mcpApi.getSettings()
     mcpStatus.value = await window.mcpApi.getStatus()
     mcpConfig.value = await window.mcpApi.getClientConfig()
-    mcpSkillInfo.value = await window.mcpApi.getSkillInstallInfo()
-  } catch { /* MCP may be unavailable in tests */ }
+    mcpSkillInfo.value = await (props.mcp ?? window.mcpApi).getSkillInstallInfo()
+  } catch (e) { if(props.mcp) ElMessage.error(String(e)) }
 }
 const saveMcpSettings = async () => {
   try {
@@ -762,13 +811,21 @@ const saveMcpSettings = async () => {
       accessMode: mcpSettings.value.accessMode,
       allowExport: Boolean(mcpSettings.value.allowExport)
     }
-    await window.mcpApi.saveSettings(payload)
+    await (props.mcp ?? window.mcpApi).saveSettings(payload)
     await loadMcpConfig()
     ElMessage.success(t('mcpSettings.saved'))
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : t('mcpSettings.saveFailed')) }
+  } catch (error) {
+    await loadMcpConfig()
+    ElMessage.error(String(error))
+  }
 }
 const importMcpTemplate = async () => {
   try {
+    if (props.mcp) {
+      const template=await props.mcp.importTemplate()
+      if(template) ElMessage.success(t('mcpSettings.templateImported', { name: template.name, version: template.version }))
+      return
+    }
     const result = await window.dialogApi.openFileDialog({ properties: ['openFile'], filters: [{ name: 'MCP Template', extensions: ['json'] }] })
     const filePath = result?.filePaths?.[0]
     if (!filePath) return
@@ -786,7 +843,7 @@ const copyMcpConfig = async () => {
 const rotateMcpToken = async () => {
   try {
     await ElMessageBox.confirm(t('mcpSettings.rotateConfirm'), t('mcpSettings.rotateTitle'), { type: 'warning' })
-    const token = await window.mcpApi.rotateToken()
+    const token = await (props.mcp ?? window.mcpApi).rotateToken()
     if (token) {
       mcpConfig.value.token = token
       ElMessage.success(t('mcpSettings.rotateSuccess'))
@@ -795,27 +852,27 @@ const rotateMcpToken = async () => {
 }
 const installMcpSkill = async () => {
   try {
-    const result = await window.mcpApi.installSkill()
-    mcpSkillInfo.value = await window.mcpApi.getSkillInstallInfo()
+    const result = await (props.mcp ?? window.mcpApi).installSkill()
+    mcpSkillInfo.value = await (props.mcp ?? window.mcpApi).getSkillInstallInfo()
     ElMessage.success(t('mcpSettings.skillInstalled', { paths: result.installed.map((item) => item.path).join(' , ') }))
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : t('mcpSettings.skillInstallFailed'))
   }
 }
 const copySkillGitCommand = async () => {
-  if (!mcpSkillInfo.value.commands.gitClone) mcpSkillInfo.value = await window.mcpApi.getSkillInstallInfo()
+  if (!mcpSkillInfo.value.commands.gitClone) mcpSkillInfo.value = await (props.mcp ?? window.mcpApi).getSkillInstallInfo()
   await navigator.clipboard.writeText(mcpSkillInfo.value.commands.gitClone)
   ElMessage.success(t('mcpSettings.gitCopied'))
 }
 const copyCliInstallCommand = async () => {
-  if (!mcpSkillInfo.value.commands.cliInstall) mcpSkillInfo.value = await window.mcpApi.getSkillInstallInfo()
+  if (!mcpSkillInfo.value.commands.cliInstall) mcpSkillInfo.value = await (props.mcp ?? window.mcpApi).getSkillInstallInfo()
   await navigator.clipboard.writeText(mcpSkillInfo.value.commands.cliInstall)
   ElMessage.success(t('mcpSettings.cliCopied'))
 }
 
 const loadDefaultSettings = async () => {
   try {
-    const data = await window.storageApi.getDefaultSettings()
+    const data = await storage.getDefaultSettings()
     if (data && typeof data === 'object') {
       defaultSettings.value = data
     }
@@ -826,7 +883,7 @@ const loadDefaultSettings = async () => {
 
 const loadSettings = async () => {
   try {
-    const data = await window.storageApi.getSettings()
+    const data = await storage.getSettings()
     if (data && typeof data === 'object') {
       settings.value = { ...defaultSettings.value, ...data }
       // 兼容旧版使用 logSplitSize=0 表示“不分片”的配置。
@@ -834,6 +891,7 @@ const loadSettings = async () => {
         settings.value.logSplit = false
         settings.value.logSplitSize = defaultSettings.value.logSplitSize || 20
       }
+      if (props.store) await nextTick()
       isLoading = false
     }
   } catch (error) {
@@ -841,7 +899,7 @@ const loadSettings = async () => {
   }
 }
 
-const serializedSettingsSave = useSerializedSettingsSave((plainSettings) => window.storageApi.saveSettings(plainSettings))
+const serializedSettingsSave = useSerializedSettingsSave((plainSettings) => storage.saveSettings(plainSettings))
 const isSavingSettings = ref(0)
 
 /** JSON 编辑模式：编辑器内容解析通过后整体替换，由 deep watch 负责落盘与广播 */
@@ -953,7 +1011,7 @@ const handleCleanupLogs = async () => {
 // 监听设置变化，自动保存
 watch(settings, () => {
   if (!isLoading) {
-    saveSettings()
+    void saveSettings().then(ok => { if (!ok) ElMessage.error(t('common.saveFailed')) })
   }
 }, { deep: true })
 
@@ -973,7 +1031,7 @@ watch(
 // 监听语言设置变化，实时切换界面语言
 watch(() => settings.value.language, (newLocale) => {
   if (newLocale && (newLocale === 'zh-CN' || newLocale === 'en-US')) {
-    setLocale(newLocale)
+    if (!props.store) setLocale(newLocale)
   }
 })
 
@@ -1017,8 +1075,9 @@ const startAddBaudRate = () => {
 }
 
 const confirmAddBaudRate = () => {
-  const rate = parseInt(newBaudRate.value)
-  if (isNaN(rate) || rate <= 0) {
+  if(!addingBaudRate.value)return
+  const rate = parseBaud(newBaudRate.value)
+  if (!rate) {
     ElMessage.warning(t('serialSettings.invalidBaudRate'))
   } else if (settings.value.supportedBaudRates.includes(rate)) {
     ElMessage.warning(t('serialSettings.rateExists'))
@@ -1163,7 +1222,7 @@ onMounted(async () => {
   await loadDefaultSettings()
   await loadSettings()
   await loadActiveCategory()
-  await loadMcpConfig()
+  if (!props.enabled || props.enabled('mcp')) await loadMcpConfig()
 })
 
 onUnmounted(() => {
@@ -1183,7 +1242,11 @@ const handleSettingsUpdated = (event: Event) => {
   const updatedSettings = (event as CustomEvent).detail
   if (updatedSettings && 'supportedBaudRates' in updatedSettings) {
     // 刷新波特率列表显示（使用 splice 保持响应性）
+    if(!Array.isArray(settings.value.supportedBaudRates)) return
+    const prior=isLoading
+    isLoading=true
     settings.value.supportedBaudRates.splice(0, settings.value.supportedBaudRates.length, ...updatedSettings.supportedBaudRates)
+    nextTick(()=>{isLoading=prior})
   }
 }
 </script>
