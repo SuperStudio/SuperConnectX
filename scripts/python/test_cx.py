@@ -78,6 +78,7 @@ def smoke(source, version=None):
     with tempfile.TemporaryDirectory(prefix="cx-single-") as tmp:
         root = Path(tmp).resolve()
         exe = root / ("cx.exe" if os.name == "nt" else "cx")
+        config = root / "config"
         shutil.copy2(source, exe)
         env = {
             k: os.environ[k]
@@ -94,12 +95,13 @@ def smoke(source, version=None):
         original = Path.cwd()
         os.chdir(root)
 
-        def args(*parts):
-            return [str(exe), "--config-dir", str(root / "config"), *parts]
+        def args(*parts, program=exe):
+            # Windows 的系统配置目录在精简环境下可能不可用。所有副本都显式指定测试目录。
+            return [str(program), "--config-dir", str(config), *parts]
 
-        def run(*parts, data=b"", status=0):
+        def run(*parts, data=b"", status=0, program=exe):
             result = subprocess.run(
-                args(*parts),
+                args(*parts, program=program),
                 input=data,
                 env=env,
                 capture_output=True,
@@ -134,23 +136,33 @@ def smoke(source, version=None):
             )
             assert v["version"].encode() in run("--version")
             assert b"update" in run() and b"--check" in run("update", "--help")
-            run("doctor", "--json")
-            # 模拟完整包内的命令行。拒绝更新必须发生在发出任何网络请求之前。
-            managed = root / "SuperConnectX.app" / "Contents" / "MacOS" / exe.name
-            managed.parent.mkdir(parents=True)
-            shutil.copy2(exe, managed)
-            assert json.loads(
-                subprocess.check_output([str(managed), "doctor", "--json"], env=env)
-            )["managed"]
-            blocked = subprocess.run(
-                [str(managed), "update", "--yes"],
-                check=False,
-                env=env,
-                capture_output=True,
-                timeout=5,
-            )
-            assert blocked.returncode == 1 and "完整包".encode() in blocked.stderr
-            assert managed.read_bytes() == exe.read_bytes()
+
+            def check_doctor(program, managed):
+                result = json.loads(run("doctor", "--json", program=program))
+                assert Path(result["configDir"]) == config, result
+                assert result["managed"] is managed, result
+
+            check_doctor(exe, False)
+            # 同时覆盖 macOS 应用目录和 Windows 同目录安装。空文件只用于识别宿主。
+            windows = root / "Program Files" / "SuperConnectX"
+            windows.mkdir(parents=True)
+            (windows / "superconnectx.exe").touch()
+            macos = root / "SuperConnectX.app" / "Contents" / "MacOS"
+            macos.mkdir(parents=True)
+            for directory in (macos, windows):
+                managed = directory / exe.name
+                shutil.copy2(exe, managed)
+                check_doctor(managed, True)
+                # 完整包内的 cx 应在发出网络请求之前拒绝自行更新。
+                blocked = subprocess.run(
+                    args("update", "--yes", program=managed),
+                    check=False,
+                    env=env,
+                    capture_output=True,
+                    timeout=5,
+                )
+                assert blocked.returncode == 1 and "完整包".encode() in blocked.stderr
+                assert managed.read_bytes() == exe.read_bytes()
             raw = b"ready\r\nERROR timeout\r\n"
             assert json.loads(run("rec", "-", "-o", "demo.log", "--json", data=raw))[
                 "bytes"
@@ -182,7 +194,7 @@ def smoke(source, version=None):
                 assert run("send", "1", "--dry-run", *flags).strip() == expected
             run("send", "1", "0", "--hex", "--dry-run", status=2)
             run("send", "1", "--raw", "--dry-run", data=b"x" * 16385, status=2)
-            assert not Path("config").exists()
+            assert not config.exists()
             ports = (
                 ["COM10", "COM2"]
                 if os.name == "nt"
@@ -197,7 +209,6 @@ def smoke(source, version=None):
             with ThreadPoolExecutor(max_workers=2) as pool:
                 scans = list(pool.map(lambda _: ls(), range(2)))
             assert scans[0] == scans[1] and len(scans[0]["devices"]) == 2
-            config = Path("config")
             config.mkdir(exist_ok=True)
             if os.name != "nt":
                 assert scans[0]["aliases"][ports[0]] == "COM1"
