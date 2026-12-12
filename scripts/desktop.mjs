@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { join, relative, resolve } from 'node:path'
 import {
   cpSync,
+  existsSync,
   realpathSync,
   readdirSync,
   readFileSync,
@@ -268,6 +269,9 @@ if (mode === 'test' || mode === 'package') {
       )
     ])
     if (smokeResult.status === 'rejected') throw smokeResult.reason
+    // WebView 断言失败会连带终止 MCP，优先报告最先失败的断言。
+    const failure = join(fixture.dir, 'smoke-failure.json')
+    if (existsSync(failure)) throw Error('窗口回归失败 ' + JSON.parse(readFileSync(failure, 'utf8')))
     if (mcpResult.status === 'rejected') throw mcpResult.reason
     mcp = mcpResult.value
     const [code, signal] = smokeResult.value
@@ -287,12 +291,17 @@ if (mode === 'test' || mode === 'package') {
     fixture.checkFtp()
     finishPhase('重启并读取持久化配置')
     // 第二次启动仅检查持久化结果，避免复用同一进程的内存状态。
-    execFileSync(app, ['--smoke', '--restore'], {
-      ...options,
-      env,
-      timeout: 15000,
-      windowsHide: true
-    })
+    try {
+      execFileSync(app, ['--smoke', '--restore'], {
+        ...options,
+        env,
+        timeout: 15000,
+        windowsHide: true
+      })
+    } catch (error) {
+      if (existsSync(failure)) throw Error('配置恢复失败 ' + JSON.parse(readFileSync(failure, 'utf8')))
+      throw error
+    }
     finishPhase(null)
   } finally {
     fixture.ftp.close()

@@ -67,10 +67,12 @@ jobs:
       - name: 桌面打包、隐藏窗口验收及 Rust 会话回归
         if: runner.os != 'Linux'
         run: npm run verify:packaged
-      - name: 桌面打包、隐藏窗口验收及 Rust 会话回归（虚拟显示器）
+      - name: 桌面打包、Xvfb 窗口验收及 Rust 会话回归
         if: runner.os == 'Linux'
-        run: xvfb-run -a npm run verify:packaged
+        # 只在本轮 Xvfb 内映射 GTK 窗口，让 WebKit 获得可进行真实命中测试的视口。
+        run: xvfb-run -a -s "-screen 0 1280x900x24" sh -c "SCX_LAB_DISPLAY=\$DISPLAY exec npm run verify:packaged"
         env:
+          GDK_BACKEND: x11
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
       - name: 汇总程序体积、日志回放和桌面 MCP
         shell: bash

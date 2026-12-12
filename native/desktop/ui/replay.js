@@ -77,7 +77,8 @@ export async function clickMenu(target, key, expected = [], type = 'click') {
     const hit = document.elementFromPoint(x, y)
     if (target.contains(hit)) break
     if (performance.now() > ready) {
-      throw Error(`菜单按钮被遮挡 ${label} (${x},${y}) ${hit?.tagName}.${hit?.className}`)
+      const reason = hit ? `被 ${hit.tagName}.${hit.className} 遮挡` : '未命中页面元素'
+      throw Error(`菜单 ${label} ${reason}，坐标 (${x},${y})，视口 ${innerWidth}×${innerHeight}`)
     }
     await new Promise((r) => setTimeout(r, 20))
   }

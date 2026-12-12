@@ -98,6 +98,35 @@ fn measure_idle() -> bool {
     std::env::args_os().any(|s| s == "--measure-idle")
 }
 
+// Linux 未映射的 GTK 窗口可能只有 1×1 视口。只有脚本明确指定本次 Xvfb 显示器
+// 且进程处于回归模式时才显示窗口。本机默认回归和资源采样仍在后台进行。
+fn mapped_smoke() -> bool {
+    cfg!(target_os = "linux")
+        && is_smoke()
+        && !measure_idle()
+        && virtual_display(
+            std::env::var("DISPLAY").ok().as_deref(),
+            std::env::var("SCX_LAB_DISPLAY").ok().as_deref(),
+        )
+}
+
+fn virtual_display(display: Option<&str>, expected: Option<&str>) -> bool {
+    display == expected
+        && display
+            .and_then(|s| s.strip_prefix(':'))
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[test]
+fn only_explicit_matching_virtual_display_can_show_smoke() {
+    assert!(virtual_display(Some(":99"), Some(":99")));
+    assert!(!virtual_display(None, None));
+    assert!(!virtual_display(Some(":0"), None));
+    assert!(!virtual_display(Some(":0"), Some(":99")));
+    assert!(!virtual_display(Some(""), Some("")));
+    assert!(!virtual_display(Some("host:0"), Some("host:0")));
+}
+
 // 只在隐藏测量进程分配网格，不启动串口与网络。
 fn measure_grids() -> Vec<scx_terminal_core::EmbeddedTerminal> {
     let mut grids = Vec::new();
@@ -124,7 +153,7 @@ fn measure_grids() -> Vec<scx_terminal_core::EmbeddedTerminal> {
 // 仅在 Vue 挂载且指定负载准备完成后通知采样器。
 #[tauri::command]
 fn boot(app: AppHandle, window: tauri::WebviewWindow) -> &'static str {
-    if (is_smoke() || measure_idle()) && window.is_visible().unwrap_or(true) {
+    if (is_smoke() || measure_idle()) && !mapped_smoke() && window.is_visible().unwrap_or(true) {
         app.exit(1);
         return "idle";
     }
@@ -313,6 +342,10 @@ fn finish_smoke(app: AppHandle, state: State<'_, Session>, ok: bool, detail: Str
             *log = None;
         }
         if !ok {
+            // Windows GUI 进程未必有 stderr。失败原因交给父进程读取，避免被 MCP 退出错误覆盖。
+            if let Ok(dir) = profiles::directory(&app) {
+                let _ = profiles::save(&dir.join("smoke-failure.json"), &detail);
+            }
             eprintln!("隐藏窗口回归失败：{detail}");
         }
         app.exit(if ok { 0 } else { 1 });
@@ -411,6 +444,9 @@ fn main() {
             if is_smoke() || measure_idle() {
                 #[cfg(target_os = "macos")]
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                if mapped_smoke() {
+                    app.get_webview_window("main").unwrap().show()?;
+                }
             } else {
                 app.get_webview_window("main").unwrap().show()?;
                 #[cfg(target_os = "macos")]
