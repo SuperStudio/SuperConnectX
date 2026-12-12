@@ -95,6 +95,13 @@ const selected = ref(0),
   panels = new Map()
 const pinned = ref(null),
   direction = ref('row')
+// 点击标题栏会转移焦点，记住上一次操作的分屏。切换标签或合并分屏后回到当前标签。
+const lastPane = ref(null)
+watch([selected, pinned], () => (lastPane.value = null), { flush: 'sync' })
+function activePanel() {
+  if (currentTool.value) return
+  return panels.get(lastPane.value ?? selected.value)
+}
 // 固定一个面板，另一侧跟随标签切换。保持原来的组件实例，避免重连或丢失回滚。
 function split(axis) {
   if (!terminals.value.length || currentTool.value) return
@@ -223,7 +230,7 @@ function shortcut(e) {
   if ((zoom !== undefined || command === 'Terminal:find') && !currentTool.value) {
     // 分屏时按焦点找到目标，切换字号不会把按键发给设备或改变另一侧面板。
     const pane = e.target?.closest?.('[data-panel-key]')
-    const panel = panels.get(pane ? Number(pane.dataset.panelKey) : selected.value)
+    const panel = pane ? panels.get(Number(pane.dataset.panelKey)) : activePanel()
     if (!panel) return
     e.preventDefault()
     e.stopPropagation()
@@ -713,7 +720,7 @@ async function smoke() {
   if (tabs.value.length !== 2) throw Error('快捷键新建标签失败')
   const first = panels.get(tabs.value[0].key)
   const tab = document.querySelector('[data-tab-id]')
-  const { clickMenu } = await import('./replay')
+  const { clickMenu, chooseNativeItem } = await import('./replay')
   await clickMenu(tab, 'pin', ['close', 'moveToLast', 'splitToNewPanel'], 'contextmenu')
   await nextTick()
   if (!fixed.value.has(tabs.value[0].id)) throw Error('标签固定失败')
@@ -756,6 +763,23 @@ async function smoke() {
   await nextTick()
   if (divider.getAttribute('aria-valuenow') !== '55') throw Error('分屏比例按键无效')
   const firstPanel = document.querySelector('[data-panel-key="' + pinned.value + '"]')
+  // 标题菜单移走焦点后仍应只修改固定面板。快捷键可恢复默认值。
+  const otherPanel = panels.get(selected.value)
+  const otherSize = otherPanel.snapshot().fontSize
+  firstPanel.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  const editMenu = document.querySelector('[data-menu="编辑"]')
+  editMenu.focus()
+  await clickMenu(editMenu, 'fontSize')
+  await chooseNativeItem('18', ['bigger', 'smaller', '14'])
+  await nextTick()
+  if (firstPanel.dataset.fontSize !== '18' || otherPanel.snapshot().fontSize !== otherSize)
+    throw Error('分屏字号菜单修改了错误的终端')
+  window.dispatchEvent(
+    new KeyboardEvent('keydown', { key: '0', code: 'Digit0', metaKey: true, cancelable: true })
+  )
+  await nextTick()
+  if (firstPanel.dataset.fontSize !== '14' || otherPanel.snapshot().fontSize !== otherSize)
+    throw Error('分屏字号重置失败')
   firstPanel.querySelector('.find-btn').click()
   await nextTick()
   if (
@@ -967,8 +991,9 @@ defineExpose({
   sidebarVisible,
   toggleSidebar: () => sidebar.value.toggle(),
   showTool,
-  showFind: () => panels.get(selected.value)?.showFind(),
-  chooseFont: (anchor) => panels.get(selected.value)?.chooseFont(anchor),
+  showFind: () => activePanel()?.showFind(),
+  chooseFont: (anchor) => activePanel()?.chooseFont(anchor),
+  chooseFontSize: (anchor) => activePanel()?.chooseFontSize(anchor),
   saveLog: () => panels.get(selected.value)?.saveLog(),
   toggleMode: () => panels.get(selected.value)?.toggleMode(),
   toggleNumbers: () => panels.get(selected.value)?.toggleNumbers(),
@@ -1079,6 +1104,8 @@ defineExpose({
           :default-history="tab.history"
           :remarks="sidebar?.remarks"
           :occupied="!!portTab(tabs, tab.comName, portsMonitor.devices.value, tab.key)?.locked"
+          @pointerdown.capture="lastPane = tab.key"
+          @focusin="lastPane = tab.key"
           @label="tab.label = $event"
           @commands="showTool('commands')"
           @sent="emit('sent', $event)"

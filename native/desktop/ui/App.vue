@@ -102,6 +102,7 @@ async function menuAction(action, anchor) {
     return invoke('desktop_action', { action }).catch((e) => ElMessage.error(String(e)))
   }
   if (action === 'font') return panel.value.chooseFont(anchor)
+  if (action === 'fontSize') return panel.value.chooseFontSize(anchor)
   if (action === 'migrate') {
     migrating.value = true
     return
@@ -405,7 +406,7 @@ onMounted(async () => {
     if (!(await ftpPanel.value.smoke())) return
     detail = '帮助或检查更新弹窗失败'
     await (await import('./replay')).checkMenuHover()
-    await mainMenu('编辑', null, ['font', 'showFind'])
+    await mainMenu('编辑', null, ['font', 'fontSize', 'showFind'])
     await mainMenu('文件', 'migrate', ['appDir', 'dataDir', 'exit'])
     const { checkLegacyImport } = await import('./replay')
     await checkLegacyImport(nextTick)

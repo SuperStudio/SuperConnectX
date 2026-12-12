@@ -8,7 +8,7 @@ import { connectionState, stateText } from './connectionState'
 import { getDefaultTerminalFont, normalizeFontFamily } from '@renderer/utils/FontDetector'
 import { terminalFontSize } from './shortcuts'
 import { buildHex, createLoop, updateHistory, historyMatches } from './terminalActions'
-import { nativeMenu, journalItems, endingItems } from './nativeMenu'
+import { nativeMenu, journalItems, endingItems, fontSizeItems } from './nativeMenu'
 import {
   Promotion,
   More,
@@ -548,8 +548,22 @@ function chooseFont(anchor) {
   ).catch(report)
 }
 
+function chooseFontSize(anchor) {
+  return nativeMenu(
+    fontSizeItems(fontSize.value),
+    (key) => {
+      if (key === 'bigger' || key === 'smaller') zoom(key === 'bigger' ? 1 : -1)
+      else setFontSize(Number(key))
+    },
+    anchor
+  ).catch(report)
+}
 function zoom(step) {
-  const next = step === 0 ? 14 : terminalFontSize(fontSize.value, step)
+  setFontSize(step === 0 ? 14 : fontSize.value + step)
+}
+// 字号只属于当前面板。菜单和快捷键共用持久化与网格重排逻辑。
+function setFontSize(size) {
+  const next = terminalFontSize(size)
   if (next === fontSize.value) return
   fontSize.value = next
   persistSerial()
@@ -1658,6 +1672,7 @@ defineExpose({
   toggleWrap,
   showFind,
   chooseFont,
+  chooseFontSize,
   zoom,
   saveLog,
   clear,

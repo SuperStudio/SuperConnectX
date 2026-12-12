@@ -19,6 +19,7 @@ const menus = {
   编辑: {
     showFind: '搜索终端',
     font: '终端字体…',
+    fontSize: '终端字号…',
     toggleWrap: '自动换行',
     toggleNumbers: '串口日志行号',
     commands: '预设命令'
@@ -48,6 +49,7 @@ const requiresTab = new Set([
   'column',
   'showFind',
   'font',
+  'fontSize',
   'saveLog',
   'toggleWrap',
   'toggleMode',

@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'vitest'
+import { fontSizeItems } from '../../native/desktop/ui/nativeMenu.js'
 import {
   lookupShortcut,
   shortcutStore,
@@ -83,6 +84,18 @@ it('主键盘、小键盘及 macOS 的缩放组合键服从自定义映射', asy
   await shortcutStore.saveShortcuts(draft)
   expect(lookupShortcut(event)).toBeFalsy()
   expect(zoomStep(lookupShortcut({ ...event, key: 'k', code: 'KeyK' }))).toBe(1)
+})
+
+it('字号菜单勾选当前值，微调到边界时禁用对应操作', () => {
+  for (let current = 8; current <= 30; current++) {
+    const items = fontSizeItems(current).filter((item) => item !== null)
+    const keys = items.map((item) => item[0])
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(keys).toEqual(expect.arrayContaining(['8', '14', '30']))
+    expect(items.filter((item) => item[3]).map((item) => item[0])).toEqual([String(current)])
+    expect(items.find((item) => item[0] === 'bigger')?.[2]).toBe(current < 30)
+    expect(items.find((item) => item[0] === 'smaller')?.[2]).toBe(current > 8)
+  }
 })
 
 it('损坏的字号配置使用 14，超出上下限时截断', () => {

@@ -1,3 +1,5 @@
+import { terminalFontSize } from './shortcuts'
+
 // 使用 Tauri 的系统弹出菜单。macOS 由 AppKit 绘制，Windows 和 Linux 沿用各自的菜单主题。
 export function journalItems(connected, interactive) {
   return [
@@ -11,6 +13,22 @@ export function journalItems(connected, interactive) {
 }
 export function endingItems(current) {
   return ['CRLF', 'CR', 'LF'].map((key) => [key, key, true, current === key])
+}
+
+// 只列常用字号和当前值，避免小窗口菜单过长。用快捷键微调过的奇数字号也要有勾选项。
+export function fontSizeItems(current) {
+  const sizes = [...new Set([8, 10, 12, 14, 16, 18, 20, 24, 30, current])].sort((a, b) => a - b)
+  return [
+    ['bigger', '放大 1 px', terminalFontSize(current, 1) > current],
+    ['smaller', '缩小 1 px', terminalFontSize(current, -1) < current],
+    null,
+    ...sizes.map((size) => [
+      String(size),
+      size === 14 ? '14 px（默认）' : size + ' px',
+      true,
+      current === size
+    ])
+  ]
 }
 
 // 自动回归使用同一份系统菜单资源和回调，截住最后的显示步骤，避免测试抢占焦点。

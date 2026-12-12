@@ -109,6 +109,13 @@ export async function clickMenu(target, key, expected = [], type = 'click') {
     await Promise.resolve()
     return
   }
+  return chooseNativeItem(key, expected)
+}
+
+// 标题菜单还可以打开系统子菜单，等 Tauri 创建完成后再触发同一个回调。
+export async function chooseNativeItem(key, expected = []) {
+  const deadline = performance.now() + 3000
+  const label = key || expected.join('/')
   while (!menu) {
     if (performance.now() > deadline) throw Error('未创建系统菜单 ' + label)
     await new Promise((r) => setTimeout(r, 10))
