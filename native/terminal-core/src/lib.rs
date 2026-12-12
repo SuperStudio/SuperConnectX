@@ -84,6 +84,12 @@ impl EmbeddedTerminal {
         });
     }
 
+    // 绘制、选区和远端 PTY 共用实际网格尺寸，避免单独保存的列数与搜索坐标不一致。
+    pub fn size(&self) -> (u32, u32) {
+        let grid = self.term.grid();
+        (grid.columns() as u32, grid.screen_lines() as u32)
+    }
+
     pub fn resize(&mut self, cols: u32, rows: u32) {
         self.term.resize(TermSize::new(
             cols.clamp(2, 512) as usize,
@@ -380,6 +386,16 @@ impl Default for EmbeddedTerminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn size_reports_the_grid_after_clamping() {
+        let mut vt = EmbeddedTerminal::new();
+        assert_eq!(vt.size(), (80, 24));
+        vt.resize(0, 0);
+        assert_eq!(vt.size(), (2, 1));
+        vt.resize(4096, 2048);
+        assert_eq!(vt.size(), (512, 256));
+    }
+
     #[test]
     fn search_scrolls_history_and_preserves_wide_and_wrapped_text() {
         let mut vt = EmbeddedTerminal::new();

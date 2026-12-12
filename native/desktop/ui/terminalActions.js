@@ -9,6 +9,26 @@ export function buildHex(input, ending, method, checksum) {
   return { bytes: bytes + suffix, checksum: suffix }
 }
 
+// 每个面板只允许一个尺寸请求在途。等待期间只提交最后的尺寸，避免旧字号晚到覆盖新网格。
+export function createResizeQueue(apply) {
+  let generation = 0
+  let ready = Promise.resolve()
+  return {
+    get ready() {
+      return ready
+    },
+    schedule(request) {
+      const current = ++generation
+      const task = ready.then(() => {
+        if (current === generation) return apply(request)
+      })
+      // 原始任务向调用方报告异常，后续尺寸变化仍可继续提交。
+      ready = task.catch(() => {})
+      return task
+    }
+  }
+}
+
 // 每次执行只允许一个定时器，等上一包真正写完再安排下一包。
 // 停止、换组、断开都使旧回调失效，避免延迟命令落入新连接。
 export function createLoop(onStop) {

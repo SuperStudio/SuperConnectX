@@ -42,7 +42,6 @@ struct Screen {
     mcp_reply: Option<SyncSender<Vec<u8>>>,
     // 接收队列满时发送端会提前释放。等待端退出前不能让下一个请求占用同一槽位。
     mcp_waiting: bool,
-    size: (u32, u32),
     app_cursor: bool,
     bracketed: bool,
     revision: u64,
@@ -52,6 +51,9 @@ struct Screen {
 }
 #[derive(Serialize)]
 pub struct Frame {
+    // 搜索和选区坐标属于当前网格。日志模式没有网格，不增加日志帧的数据量。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<(u32, u32)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lines: Option<Vec<journal::Line>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,6 +104,7 @@ impl Screen {
         let lines = after.and_then(|seq| self.journal.as_ref().map(|j| j.after(seq)));
         if let Some(lines) = lines {
             return Some(Frame {
+                size: None,
                 lines: Some(lines),
                 highlight: None,
                 hits: Vec::new(),
@@ -122,6 +125,7 @@ impl Screen {
         }
         let f = self.grid.render_frame();
         Some(Frame {
+            size: Some(self.grid.size()),
             lines: None,
             highlight: self.grid.highlight(),
             hits: self.grid.visible_hits(),
@@ -288,7 +292,7 @@ fn run(
                 }
             }
             if let Transport::Ssh(shell) = p {
-                let size = screen.state.lock().unwrap().size;
+                let size = screen.state.lock().unwrap().grid.size();
                 shell.resize(size)?;
             }
             match p.receive(&mut buffer) {
@@ -495,7 +499,6 @@ pub async fn session_open(
             journal,
             codec,
             grid: EmbeddedTerminal::with_history(history.unwrap_or(10000)),
-            size,
             revision: 1,
             ..Default::default()
         };
@@ -732,10 +735,7 @@ pub async fn session_view(
     current(&state, id, |c| {
         let mut s = c.screen.state.lock().map_err(err)?;
         match action.as_str() {
-            "resize" => {
-                s.size = (cols.clamp(2, 512), rows.clamp(1, 256));
-                s.grid.resize(cols, rows)
-            }
+            "resize" => s.grid.resize(cols, rows),
             "scroll" => s.grid.scroll(delta),
             "clear" => {
                 s.grid.clear();
@@ -843,6 +843,23 @@ mod tests {
         })
     }
     #[test]
+    fn screen_frame_keeps_its_search_coordinates_after_a_resize() {
+        let mut screen = Screen::default();
+        screen.grid.resize(77, 17);
+        screen.receive("第一行\r\n串口🚀15".as_bytes()).unwrap();
+        screen.grid.find("串口🚀15", true, 0).unwrap();
+        let old = screen.frame(0, None).unwrap();
+        screen.grid.resize(82, 17);
+        screen.grid.find("串口🚀15", true, 0).unwrap();
+        screen.revision += 1;
+        let new = screen.frame(old.revision, None).unwrap();
+        assert_eq!(old.size, Some((77, 17)));
+        assert_eq!(new.size, Some((82, 17)));
+        assert_eq!(old.highlight, Some([77, 84]));
+        assert_eq!(new.highlight, Some([82, 89]));
+    }
+
+    #[test]
     fn loopback_drains_binary_queue_and_skips_unchanged_frames() {
         let (sender, receiver) = mpsc::sync_channel(16);
         let screen = Display::default();
@@ -900,6 +917,9 @@ mod tests {
         assert!(sent(Some("test-input\r"), b"test-input\r"));
         assert!(!sent(None, &[0x1a, 0xff]));
         let mut state = screen.state.lock().unwrap();
+        let frame = state.frame(0, Some(0)).unwrap();
+        assert!(frame.lines.is_some());
+        assert!(serde_json::to_value(frame).unwrap().get("size").is_none());
         let j = state.journal.as_mut().unwrap();
         j.finish().unwrap();
         let path = files.lock().unwrap().parts[0].clone();

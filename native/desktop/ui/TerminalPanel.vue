@@ -7,7 +7,13 @@ import { terminalTheme } from './terminalTheme'
 import { connectionState, stateText } from './connectionState'
 import { getDefaultTerminalFont, normalizeFontFamily } from '@renderer/utils/FontDetector'
 import { terminalFontSize } from './shortcuts'
-import { buildHex, createLoop, updateHistory, historyMatches } from './terminalActions'
+import {
+  buildHex,
+  createLoop,
+  createResizeQueue,
+  updateHistory,
+  historyMatches
+} from './terminalActions'
 import { nativeMenu, journalItems, endingItems, fontSizeItems } from './nativeMenu'
 import {
   Promotion,
@@ -198,6 +204,7 @@ function runFind(index) {
   // 后发请求优先，串行执行保证旧请求不能在清除高亮之后重新选中内容。
   searchQueue = searchQueue
     .then(async () => {
+      if (!log) await resizes.ready
       if (revision !== findRevision || session !== id.value) return
       const [current, count] = log
         ? log.find(query, exact, index)
@@ -590,9 +597,19 @@ function report(e) {
 async function refresh() {
   await portsMonitor.refresh()
 }
+const resizes = createResizeQueue(async (request) => {
+  // 回归中延迟首个放大请求，模拟连续按键时旧尺寸晚于重置到达的情况。
+  if (testing && kind.value === 'loop' && fontSize.value === 15)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  if (request.id === id.value) await invoke('session_view', request)
+})
 async function view(action, delta = 0) {
   clearSelection()
-  if (id.value) await invoke('session_view', { id: id.value, action, delta, cols, rows })
+  if (!id.value) return
+  const request = { id: id.value, action, delta, cols, rows }
+  if (action === 'resize') return resizes.schedule(request)
+  await resizes.ready
+  if (request.id === id.value) await invoke('session_view', request)
 }
 
 function fit(connecting = false) {
@@ -610,8 +627,9 @@ function fit(connecting = false) {
   ctx.setTransform(scale, 0, 0, scale, 0, 0)
   ctx.font = font(0)
   cell = ctx.measureText('M').width
-  cols = Math.max(2, Math.floor((el.clientWidth - padding * 2) / cell))
-  rows = Math.max(1, Math.floor((el.clientHeight - padding * 2) / height))
+  // 与 Rust 网格的上限一致，超宽屏和小字号组合也不能使用两种列宽。
+  cols = Math.min(512, Math.max(2, Math.floor((el.clientWidth - padding * 2) / cell)))
+  rows = Math.min(256, Math.max(1, Math.floor((el.clientHeight - padding * 2) / height)))
   seen = 0
   // 断开后的画面没有后续帧。切回后台标签或调整分屏时，重绘保留内容和当前主题。
   if (!id.value && !connecting && lastPainted && !logMode.value) renderFrame(lastPainted)
@@ -621,13 +639,24 @@ function fit(connecting = false) {
 async function draw(wait = true) {
   const session = id.value
   const token = epoch
+  const layout = resizes.ready
+  await layout
+  if (session !== id.value || token !== epoch || layout !== resizes.ready) return
   const frame = await invoke('session_frame', {
     id: session,
     seen,
     wait,
     ...(logMode.value ? { after: lastSeq } : {})
   })
-  if (session !== id.value || token !== epoch || !frame || !props.active) return
+  // 等待 Rust 帧时可能再次缩放，旧布局的帧不能覆盖刚刚调整的画布。
+  if (
+    session !== id.value ||
+    token !== epoch ||
+    layout !== resizes.ready ||
+    !frame ||
+    !props.active
+  )
+    return
   seen = frame.revision
   appCursor = frame.app_cursor
   bracketed = frame.bracketed
@@ -656,7 +685,8 @@ function clearSelection() {
   drag = null
   if (canvas.value && lastPainted && !logMode.value) renderFrame(lastPainted)
 }
-function indexAt(e) {
+// 复制、命中与着色使用这一帧自己的网格，断开后的保留画面也能正确拖选。
+function indexAt(e, [cols, rows]) {
   const rect = canvas.value.getBoundingClientRect()
   const x = Math.max(0, Math.min(cols - 1, Math.floor((e.clientX - rect.left - padding) / cell)))
   const y = Math.max(0, Math.min(rows - 1, Math.floor((e.clientY - rect.top - padding) / height)))
@@ -670,18 +700,18 @@ function startSelection(e) {
   returningFromFind = false
   if (!lastPainted) return
   if (e.isTrusted) canvas.value.setPointerCapture(e.pointerId)
-  const start = indexAt(e)
+  const start = indexAt(e, lastPainted.size)
   drag = { start, end: start, pointer: e.pointerId, frame: lastPainted }
 }
 function selectCells(e, done = false) {
   if (!drag || drag.pointer !== e.pointerId) return
-  const pos = indexAt(e)
+  const pos = indexAt(e, drag.frame.size)
   if (pos === drag.end && !done) return
   drag.end = pos
   if (done) {
     if (pos === drag.start) return clearSelection()
     drag.pointer = null
-    Object.assign(drag, screenSelection(drag.frame, cols, rows, drag.start, pos))
+    Object.assign(drag, screenSelection(drag.frame, ...drag.frame.size, drag.start, pos))
   }
   renderFrame(drag.frame)
 }
@@ -694,6 +724,7 @@ watch(terminalTheme, () => {
   if (lastPainted && props.active && !logMode.value) renderFrame(drag?.frame ?? lastPainted)
 })
 function renderFrame(frame) {
+  const [cols, rows] = frame.size
   const { colors } = terminalTheme.value
   const ctx = canvas.value.getContext('2d')
   paintFrame(ctx, frame, colors, padding, cell, height, font)
@@ -832,12 +863,13 @@ async function connect() {
   }
   const journal = target.kind === 'serial' ? journalOptions() : null
   configError.value = ''
+  const size = [cols, rows]
   const opened = await invoke('session_open', {
     // Windows 的隐藏测试没有 PTY。仅替换测试传输层，日志和发送仍走正式路径。
     endpoint: testing && journal && !ports.value.length ? { kind: 'loop' } : target,
     history: history.value,
     record: record.value,
-    size: [cols, rows],
+    size,
     journal
   })
   forget()
@@ -846,6 +878,8 @@ async function connect() {
   resetView()
   follow.value = true
   persistSerial()
+  // 握手期间可以调整窗口或字号，连接建立后补上这段时间的最后一次变更。
+  if (cols !== size[0] || rows !== size[1]) await view('resize')
   if (!logMode.value && !wrap.value) await view('wrap', 0)
   appCursor = bracketed = false
   seen = 0
@@ -1579,6 +1613,10 @@ async function smoke() {
         field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
         await searchQueue
         if ((await draw(false))?.highlight) throw Error('交互终端残留高亮')
+        if (found.size[0] !== cols || found.size[1] !== rows)
+          throw Error(
+            '终端网格与字号不一致，实际 ' + found.size.join('×') + '，预期 ' + cols + '×' + rows
+          )
         const [from, to] = found.highlight
         const rect = canvas.value.getBoundingClientRect()
         for (const [type, p] of [
@@ -1598,7 +1636,21 @@ async function smoke() {
         const ctrlC = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, cancelable: true })
         keyboard.value.dispatchEvent(ctrlC)
         if (drag?.value !== '串口🚀15' || !ctrlC.defaultPrevented || drag.hits.length < 2)
-          throw Error('终端拖选、同词高亮或复制失败 ' + drag?.value)
+          throw Error(
+            '终端拖选、同词高亮或复制失败 ' +
+              JSON.stringify({
+                from,
+                to,
+                cols,
+                rows,
+                start: drag?.start,
+                end: drag?.end,
+                value: drag?.value,
+                frame: drag?.frame.offset,
+                found: found.offset,
+                hits: drag?.hits.length
+              })
+          )
         clearSelection()
       }
       await view('scroll', 10000)

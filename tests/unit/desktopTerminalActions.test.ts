@@ -4,11 +4,44 @@ import { checkData } from '../../apps/superconnectx/src/core/DataCheckEngine'
 import {
   buildHex,
   createLoop,
+  createResizeQueue,
   historyMatches,
   updateHistory
 } from '../../native/desktop/ui/terminalActions.js'
 
 afterEach(() => vi.useRealTimers())
+
+it('旧字号请求在途时合并后续调整，另一分屏无需等待', async () => {
+  let finish!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const sent: number[] = []
+  const left = createResizeQueue(async (cols: number) => {
+    if (cols === 77) await blocked
+    sent.push(cols)
+  })
+  const right = createResizeQueue((cols: number) => sent.push(cols))
+  const first = left.schedule(77)
+  await Promise.resolve()
+  left.schedule(75)
+  left.schedule(72)
+  left.schedule(82)
+  await right.schedule(40)
+  expect(sent).toEqual([40])
+  finish()
+  await first
+  await left.ready
+  expect(sent).toEqual([40, 77, 82])
+})
+
+it('尺寸请求失败保留原异常，恢复后最后一次调整仍生效', async () => {
+  const apply = vi.fn().mockRejectedValueOnce(new Error('会话已关闭')).mockResolvedValueOnce(82)
+  const panel = createResizeQueue(apply)
+  await expect(panel.schedule(77)).rejects.toThrow('会话已关闭')
+  await expect(panel.schedule(82)).resolves.toBe(82)
+  expect(apply).toHaveBeenCalledTimes(2)
+})
 
 it('空白、残缺或超过 16 KiB 的 HEX 不产生数据包', () => {
   for (const text of ['', '  ', '0', '00 XY', 'ff'.repeat(16385)])
