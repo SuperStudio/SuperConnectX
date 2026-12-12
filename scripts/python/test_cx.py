@@ -284,11 +284,12 @@ def smoke(source, version=None):
             ] == [b"41 54 31 0A", b"41 54 32 0A"]
             if os.name == "posix":
                 pty_cases(run, spawn)
+            # Windows 在输出重定向时可能仍使用 CP1252，成功标记仅使用 ASCII。
             print(
-                "cx 单文件隔离回归通过",
+                "cx smoke passed",
                 v["version"],
                 v["target"],
-                "PTY" if os.name == "posix" else "标准流",
+                "PTY" if os.name == "posix" else "stdio",
             )
             return v
         finally:

@@ -10,15 +10,18 @@ permissions:
   contents: read
 
 jobs:
-  # CLI 只使用 Rust 和 Python 标准库，先在无前端依赖的环境独立验收。
-  cli:
+  # 各系统单独跑完 CLI 和桌面打包，单个平台失败不会跳过其他系统的验证。
+  verify:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, macos-15-intel, ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
+      # Windows 重定向输出可能默认使用 CP1252，构建、诊断和验收统一使用 UTF-8。
+      PYTHONUTF8: '1'
+      SCX_CLI_ASSET_DIR: ${{ github.workspace }}/native/cx/target/distribution
       SCX_UPDATE_REPO: ${{ github.repository }}
       SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
     steps:
@@ -29,6 +32,11 @@ jobs:
       - run: rustup component add rustfmt clippy
       - name: 校验纯 Rust 依赖、脚本输出、PTY、签名更新逻辑和单文件
         run: python -B scripts/python/cx_release.py verify
+      - name: Windows 传统代码页重定向回归
+        if: runner.os == 'Windows'
+        env:
+          PYTHONIOENCODING: cp1252
+        run: python -B scripts/python/test_cx.py native/cx/target/release/cx.exe
       - name: Linux 最小系统单文件验证
         if: runner.os == 'Linux'
         run: |
@@ -43,27 +51,6 @@ jobs:
           name: cli-${{ matrix.os }}
           path: native/cx/target/distribution/SuperConnectX-v*-cli.*
           if-no-files-found: error
-  verify:
-    needs: cli
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-15-intel, ubuntu-24.04, windows-2022]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    env:
-      SCX_UPDATE_REPO: ${{ github.repository }}
-      SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
-      SCX_CLI_ASSET_DIR: ${{ github.workspace }}/cx-artifacts
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          name: cli-${{ matrix.os }}
-          path: cx-artifacts
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -72,7 +59,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth
-      - run: rustup component add rustfmt clippy
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - name: 新版桌面入口、Rust 格式、升级签名、终端与串口逻辑
         run: npm run verify:desktop
