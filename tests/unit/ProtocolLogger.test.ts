@@ -768,6 +768,42 @@ describe('ProtocolLogger', () => {
       expect(result).toContain('MyRemark')
     })
 
+    it('备注变化后复用连接必须按新备注重新解析 %R', async () => {
+      const logger = await createLogger()
+      logger.setLogFileName('%R')
+      const first = logger.createConnLogFile('conn-r-change', 'ConnR', '旧备注')
+      expect(first).toBe('旧备注.log')
+      // 同一连接（sessionId 未变）换备注再次连接，文件名必须跟着变
+      const second = logger.createConnLogFile('conn-r-change', 'ConnR', '新备注')
+      expect(second).toBe('新备注.log')
+    })
+
+    it('备注含 %Y 等占位符字面量时不应被二次解析', async () => {
+      const logger = await createLogger()
+      logger.setLogFileName('%C-%R')
+      const result = logger.createConnLogFile('conn-r-literal', 'ConnR', '100%Y-%R')
+      // 备注原样进入文件名，其中的 %Y/%R 不能被日期或其他占位符二次替换
+      expect(result).toBe('ConnR-100%Y-%R.log')
+    })
+
+    it('备注含 $& 等替换模式字面量时不应被注入', async () => {
+      const logger = await createLogger()
+      logger.setLogFileName('%R')
+      // 函数式替换保留 $& 字面量；若用字符串替换会被注入成匹配串 %R
+      const result = logger.createConnLogFile('conn-r-dollar', 'ConnR', 'A$&B')
+      expect(result).toBe('A$&B.log')
+      expect(result).not.toContain('%R')
+    })
+
+    it('备注含路径分隔符与 .. 时应被清洗，避免子目录与穿越', async () => {
+      const logger = await createLogger()
+      logger.setLogFileName('%R')
+      const result = logger.createConnLogFile('conn-r-path', 'ConnR', '..\\evil/name')
+      expect(result).not.toContain('/')
+      expect(result).not.toContain('\\')
+      expect(result).not.toContain('..')
+    })
+
     it('非法文件名字符应被替换', async () => {
       const logger = await createLogger()
       const result = logger.createConnLogFile('conn-bad', 'Test*Conn?Name')
@@ -802,6 +838,32 @@ describe('ProtocolLogger', () => {
       const result = await logger.getLogFilePath('conn-dir2')
       expect(result.success).toBe(true)
       expect(result.filePath).toContain('custom-logs')
+    })
+
+    it('目录模板中的 %R 含 ../ 时不能穿越出日志根目录', async () => {
+      const logger = await createLogger()
+      const base = path.join(TEST_ROOT, 'dirbase')
+      // 模板自身带合法的多级目录 logs/%R，备注里塞入 ../ 穿越片段
+      logger.setLogDir(path.join(base, 'logs', '%R'))
+      logger.createConnLogFile('conn-dir-traversal', 'Test', '..\\..\\outside')
+      const dir = (logger as any).getConnLogDir('conn-dir-traversal')
+      const normalizedBase = path.resolve(base)
+      const resolvedDir = path.resolve(dir)
+      // 结果仍须落在 base 之内，且穿越片段被清洗为普通目录名（不再含 .. 或路径分隔符）
+      expect(resolvedDir.startsWith(normalizedBase + path.sep)).toBe(true)
+      const leaf = path.basename(resolvedDir)
+      expect(leaf).not.toContain('..')
+      expect(leaf).not.toContain('/')
+      expect(leaf).not.toContain('\\')
+    })
+
+    it('目录模板保留自身多级路径分隔符', async () => {
+      const logger = await createLogger()
+      const base = path.join(TEST_ROOT, 'nested')
+      logger.setLogDir(path.join(base, 'year', '%Y', 'month'))
+      logger.createConnLogFile('conn-dir-nested', 'Test')
+      const dir = (logger as any).getConnLogDir('conn-dir-nested')
+      expect(path.resolve(dir)).toContain(path.join('year', String(new Date().getFullYear()), 'month'))
     })
   })
 })

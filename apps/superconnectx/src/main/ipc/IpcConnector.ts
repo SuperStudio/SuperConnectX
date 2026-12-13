@@ -110,6 +110,27 @@ export default class IpcConnector {
     logger.info(`init IpcConnector done (Worker mode: ${this.useWorkerMode})`)
   }
 
+  /**
+   * 解析日志文件名/目录模板中 %R 占位符对应的备注名。
+   * 渲染层传入的 conn.remark 为快速路径；若某条建连路径漏传（通过 id 建连、
+   * MCP 串口会话、MCP 保存会话等），按连接类型从持久化设置兜底读取，
+   * 确保 %R 不会解析为空。串口备注的唯一权威来源是 ComSettingsStorage。
+   */
+  private resolveConnRemark(conn: any): string {
+    if (!conn) return ''
+    // 串口备注的唯一权威来源是 ComSettingsStorage：始终读取最新值，
+    // 避免渲染层缓存的旧 remark 覆盖用户刚修改的备注（%R 因此失效）。
+    if (conn.connectionType === 'com' && conn.comName) {
+      try {
+        const saved = this.comSettingsStorage.getSettings(conn.comName)?.remark
+        if (saved) return saved
+      } catch {
+        // 读取失败时降级到连接对象携带的 remark
+      }
+    }
+    return typeof conn.remark === 'string' ? conn.remark : ''
+  }
+
   // ============ IPC Handler 注册 ============
 
   private registerIpcHandlers(): void {
@@ -121,7 +142,7 @@ export default class IpcConnector {
       const debugConn = { ...conn }
       if (debugConn.password) debugConn.password = '***'
       logger.debug(JSON.stringify(debugConn))
-      _logger.createConnLogFile(String(conn.sessionId), conn.name, conn.remark || '')
+      _logger.createConnLogFile(String(conn.sessionId), conn.name, this.resolveConnRemark(conn))
       this.initConnectionState(conn)
       this.mcpConnections.set(String(conn.sessionId), conn)
       const result = await this.routeStart(conn)
@@ -143,10 +164,14 @@ export default class IpcConnector {
       if (storedConn.password) {
         conn.password = storedConn.password
       }
+      // 通过 id 建连时，storedConn 通常不含 remark；按 comName 从串口设置兜底读取，
+      // 保证 %R 占位符在每条建连路径都能解析出备注名。
+      const effectiveRemark = this.resolveConnRemark(conn)
+      conn.remark = effectiveRemark
       const debugConn = { ...conn }
       if (debugConn.password) debugConn.password = '***'
       logger.debug(`start-connect-by-id conn: ${JSON.stringify(debugConn)}`)
-      _logger.createConnLogFile(normalizedSessionId, conn.name, conn.remark || '')
+      _logger.createConnLogFile(normalizedSessionId, conn.name, effectiveRemark)
       this.initConnectionState(conn)
       this.mcpConnections.set(normalizedSessionId, conn)
       const result = await this.routeStart(conn)
@@ -537,7 +562,7 @@ export default class IpcConnector {
     if (!storedConn) return { success: false, message: `Connection not found: ${connectionId}` }
     const sessionId = `mcp-${randomUUID()}`
     const conn = { ...storedConn, sessionId, owner: 'ai', ownerId }
-    this._logger?.createConnLogFile(sessionId, conn.name || String(connectionId), conn.remark || '')
+    this._logger?.createConnLogFile(sessionId, conn.name || String(connectionId), this.resolveConnRemark(conn))
     this.initConnectionState(conn)
     this.mcpConnections.set(sessionId, conn)
     const result = await this.routeStart(conn)

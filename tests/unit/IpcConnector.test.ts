@@ -306,6 +306,30 @@ describe('IpcConnector', () => {
       expect(result.success).toBeDefined()
     })
 
+    it('should forward connection remark to log file creation', async () => {
+      const handler = mockHandlers.get('start-connect')!
+      const conn = makeConn({ name: 'MyConn', sessionId: 's-remark', remark: '设备A' })
+
+      const createSpy = vi.spyOn(logger, 'createConnLogFile')
+      await handler(null, conn)
+
+      // 日志文件名/目录模板的 %R 依赖 remark 从渲染层传到主进程
+      expect(createSpy).toHaveBeenCalledWith('s-remark', 'MyConn', '设备A')
+    })
+
+    it('should fall back to ComSettingsStorage remark when renderer omits it', async () => {
+      const handler = mockHandlers.get('start-connect')!
+      const conn = makeConn({ connectionType: 'com', comName: 'COM3', sessionId: 's-fallback' })
+      // 渲染层未带 remark（%R 曾因此为空），主进程需按 comName 从串口设置读取最新备注
+      const storage = (connector as any).comSettingsStorage
+      vi.spyOn(storage, 'getSettings').mockReturnValue({ remark: '设备B' })
+
+      const createSpy = vi.spyOn(logger, 'createConnLogFile')
+      await handler(null, conn)
+
+      expect(createSpy).toHaveBeenCalledWith('s-fallback', 'test-conn', '设备B')
+    })
+
     it('should mask password in debug log', async () => {
       const handler = mockHandlers.get('start-connect')!
       const conn = makeConn({ password: 'supersecret', sessionId: 's-start' })

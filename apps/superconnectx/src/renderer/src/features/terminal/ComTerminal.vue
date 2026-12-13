@@ -909,6 +909,8 @@ const handleConnect = async () => {
     parity: parity.value,
     name: props.connection.name,
     sessionId: props.connection.sessionId,
+    // 日志文件名/目录模板的 %R 占位符依赖该字段；备注来自串口设置，连线时必须带上
+    remark: remark.value,
     encoding: encoding.value,
     readTimeout: readTimeout.value,
     writeTimeout: writeTimeout.value,

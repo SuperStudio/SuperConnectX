@@ -138,13 +138,25 @@ export default class ProtocolLogger {
     return this.connLogDirs.get(connId) || this.defaultLogDir
   }
 
-  // 根据模板和日期解析目录名
-  private resolveDirName(connName: string, remark?: string): string {
-    if (!this.logDirPattern) {
-      return this.defaultLogDir
-    }
+  /**
+   * 清洗进入模板的用户数据（连接名、备注名）：
+   * - 路径分隔符与 Windows 非法字符统一替换为 '-'，避免生成意外子目录或非法文件名；
+   * - 连续点（..）替换为 '-'，杜绝 ../ 形式的目录穿越。
+   * 只作用于用户数据本身，不触碰模板里用于多级目录的 '/'，模板自带的路径结构保持不变。
+   */
+  private sanitizeTemplateValue(value: string): string {
+    return value
+      .replace(/[\\/:*?"<>|]/g, '-')
+      .replace(/\.\.+/g, '-')
+  }
 
-    const date = new Date()
+  /**
+   * 单次遍历解析模板占位符。
+   * 关键：用一次 replace 遍历原模板 + 函数式返回替换值，
+   * 这样插入的用户数据不会被再次扫描成占位符（无二次解析），
+   * 且备注里的 $& / $' / $` / $$ 不会被当成替换模式注入。
+   */
+  private resolveTemplate(pattern: string, connName: string, remark: string, date: Date): string {
     const Y = String(date.getFullYear())
     const M = String(date.getMonth() + 1).padStart(2, '0')
     const D = String(date.getDate()).padStart(2, '0')
@@ -152,25 +164,37 @@ export default class ProtocolLogger {
     const m = String(date.getMinutes()).padStart(2, '0')
     const s = String(date.getSeconds()).padStart(2, '0')
     const f = String(date.getMilliseconds()).padStart(3, '0')
+    // 双字母占位符在前，避免被单字母匹配截断；用户数据先做安全清洗。
+    const values: Record<string, string> = {
+      '%fff': String(date.getMilliseconds()),
+      '%MM': String(date.getMonth() + 1),
+      '%DD': String(date.getDate()),
+      '%hh': String(date.getHours()),
+      '%mm': String(date.getMinutes()),
+      '%ss': String(date.getSeconds()),
+      '%C': this.sanitizeTemplateValue(connName),
+      '%R': this.sanitizeTemplateValue(remark),
+      '%Y': Y,
+      '%M': M,
+      '%D': D,
+      '%h': h,
+      '%m': m,
+      '%s': s,
+      '%f': f
+    }
+    return pattern.replace(
+      /%fff|%MM|%DD|%hh|%mm|%ss|%C|%R|%Y|%M|%D|%h|%m|%s|%f/g,
+      (token) => values[token] ?? token
+    )
+  }
 
-    let result = this.logDirPattern
-      // 不补零版本，必须先替换双字母占位符，避免被单字母匹配截断。
-      .replace(/%fff/g, String(date.getMilliseconds()))
-      .replace(/%MM/g, String(date.getMonth() + 1))
-      .replace(/%DD/g, String(date.getDate()))
-      .replace(/%hh/g, String(date.getHours()))
-      .replace(/%mm/g, String(date.getMinutes()))
-      .replace(/%ss/g, String(date.getSeconds()))
-      .replace(/%C/g, connName)
-      .replace(/%R/g, remark || '')
-      .replace(/%Y/g, Y)
-      .replace(/%M/g, M)
-      .replace(/%D/g, D)
-      .replace(/%h/g, h)
-      .replace(/%m/g, m)
-      .replace(/%s/g, s)
-      .replace(/%f/g, f)
+  // 根据模板和日期解析目录名
+  private resolveDirName(connName: string, remark?: string): string {
+    if (!this.logDirPattern) {
+      return this.defaultLogDir
+    }
 
+    const result = this.resolveTemplate(this.logDirPattern, connName, remark || '', new Date())
     // 相对模板统一放在默认日志目录下，避免 Linux 从不同启动目录运行时
     // 出现“写入目录”和“清理扫描目录”不一致。
     const safeResult = result.replace(/[*?"<>|]/g, '-')
@@ -543,33 +567,7 @@ export default class ProtocolLogger {
 
   // 根据模板和日期生成文件名
   private resolveFileName(connName: string, remark?: string): string {
-    const date = new Date()
-    const Y = String(date.getFullYear())
-    const M = String(date.getMonth() + 1).padStart(2, '0')
-    const D = String(date.getDate()).padStart(2, '0')
-    const h = String(date.getHours()).padStart(2, '0')
-    const m = String(date.getMinutes()).padStart(2, '0')
-    const s = String(date.getSeconds()).padStart(2, '0')
-    const f = String(date.getMilliseconds()).padStart(3, '0')
-
-    let result = this.logFileNamePattern
-      // 不补零版本，必须先替换双字母占位符，避免被单字母匹配截断。
-      .replace(/%fff/g, String(date.getMilliseconds()))
-      .replace(/%MM/g, String(date.getMonth() + 1))
-      .replace(/%DD/g, String(date.getDate()))
-      .replace(/%hh/g, String(date.getHours()))
-      .replace(/%mm/g, String(date.getMinutes()))
-      .replace(/%ss/g, String(date.getSeconds()))
-      .replace(/%C/g, connName)
-      .replace(/%R/g, remark || '')
-      .replace(/%Y/g, Y)
-      .replace(/%M/g, M)
-      .replace(/%D/g, D)
-      .replace(/%h/g, h)
-      .replace(/%m/g, m)
-      .replace(/%s/g, s)
-      .replace(/%f/g, f)
-
+    const result = this.resolveTemplate(this.logFileNamePattern, connName, remark || '', new Date())
     // 日志文件名不能保留路径分隔符，Linux 串口名如 /dev/ttyUSB0 会被当成子目录。
     return result.replace(/[\\/\\*?:"<>|]/g, '-')
   }
@@ -580,9 +578,12 @@ export default class ProtocolLogger {
     }
     // 手动断开后再次连接时，需要另起新的日志文件（旧日志保留可打开）
     // 自动重连/自动重试（未经过 stop-connect）时复用已创建的日志文件，避免生成 0KB 空文件堆积
+    // 但若备注名发生变化（%R 依赖它），必须新建文件以重新解析文件名模板，否则改了备注文件名仍不变
+    const normalizedRemark = remark || ''
     const existingFileName = this.connLogFiles.get(connId)
     const needsNew = this.connLogNeedsNew.get(connId) === true
-    if (existingFileName && !needsNew) {
+    const remarkChanged = (this.connLogRemarks.get(connId) || '') !== normalizedRemark
+    if (existingFileName && !needsNew && !remarkChanged) {
       // 仍解析并同步日志目录，保证日志设置变更后打开/写入仍指向正确位置
       const resolvedDir = this.resolveDirName(connName, remark)
       this.ensureDir(resolvedDir)
@@ -610,9 +611,8 @@ export default class ProtocolLogger {
     this.connLogBaseNames.set(connId, fileName.replace(/\.log$/, ''))
     this.connLogIndexes.set(connId, 0)
     this.connLogNames.set(connId, connName) // 保存原始连接名
-    if (remark) {
-      this.connLogRemarks.set(connId, remark)
-    }
+    // 总是记录当前备注（含空串），供下次连接比较 %R 是否变化；避免空备注时残留旧值导致误判
+    this.connLogRemarks.set(connId, normalizedRemark)
     this.logCache.set(connId, [])
     this.currentFileSizes.set(connId, 0)
 
