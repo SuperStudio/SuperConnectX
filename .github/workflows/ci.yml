@@ -101,14 +101,17 @@ jobs:
         if: runner.os == 'Linux'
         run: npm run test:integration:coverage
 
+      # 所有本地 bin 统一用 pnpm exec：依赖由 pnpm 安装，必须走 pnpm 的 bin 解析。
+      # 勿改回 npx —— Node 24 自带 npm 11 在 Windows 下会把本地 bin 目标错拼成
+      # cwd 下的 electron-builder/cli.js，导致 MODULE_NOT_FOUND（Linux/macOS 不受影响）。
       - name: Rebuild native modules
-        run: npx electron-builder install-app-deps
+        run: pnpm exec electron-builder install-app-deps
 
       - name: Typecheck
         run: npm run typecheck
 
       - name: Build renderer and main
-        run: npx electron-vite build --config apps/superconnectx/electron.vite.config.ts
+        run: pnpm exec electron-vite build --config apps/superconnectx/electron.vite.config.ts
 
       # CI 用 --ignore-scripts 安装，跳过了 electron 的 postinstall，导致二进制未下载。
       # 这里显式触发 electron 安装脚本下载二进制（会读取 .npmrc 的 electron_mirror 镜像）。
@@ -124,12 +127,12 @@ jobs:
       - name: Install Playwright system deps (Linux)
         if: runner.os == 'Linux'
         run: |
-          npx playwright install-deps
+          pnpm exec playwright install-deps
           sudo apt-get install -y xvfb
 
       - name: Install Playwright (Windows/macOS)
         if: runner.os != 'Linux'
-        run: npx playwright install
+        run: pnpm exec playwright install
 
       - name: Run E2E tests
         if: runner.os != 'Linux'
@@ -171,7 +174,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Build packages
-        run: npx electron-builder ${{ matrix.builder-target }} --config electron-builder.yml --publish never
+        run: pnpm exec electron-builder ${{ matrix.builder-target }} --config electron-builder.yml --publish never
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -309,14 +312,17 @@ jobs:
         if: runner.os == 'Linux'
         run: npm run test:integration:coverage
 
+      # 所有本地 bin 统一用 pnpm exec：依赖由 pnpm 安装，必须走 pnpm 的 bin 解析。
+      # 勿改回 npx —— Node 24 自带 npm 11 在 Windows 下会把本地 bin 目标错拼成
+      # cwd 下的 electron-builder/cli.js，导致 MODULE_NOT_FOUND（Linux/macOS 不受影响）。
       - name: Rebuild native modules
-        run: npx electron-builder install-app-deps
+        run: pnpm exec electron-builder install-app-deps
 
       - name: Typecheck
         run: npm run typecheck
 
       - name: Build renderer and main
-        run: npx electron-vite build --config apps/superconnectx/electron.vite.config.ts
+        run: pnpm exec electron-vite build --config apps/superconnectx/electron.vite.config.ts
 
       # 确保 Electron 35 二进制已就绪（--ignore-scripts 可能跳过了下载）
       - name: Install Electron binary
@@ -328,7 +334,7 @@ jobs:
       # 另装 xvfb：Electron 在 Linux 上即使 headless 也仍需一个显示服务器来初始化。
       - name: Install Playwright system deps
         run: |
-          npx playwright install-deps
+          pnpm exec playwright install-deps
           sudo apt-get install -y xvfb
 
       - name: Run E2E tests (Linux, via xvfb)
@@ -362,7 +368,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Build package (Linux Ubuntu 24)
-        run: npx electron-builder --linux AppImage deb --config electron-builder.yml --publish never
+        run: pnpm exec electron-builder --linux AppImage deb --config electron-builder.yml --publish never
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

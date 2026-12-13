@@ -109,30 +109,33 @@ jobs:
       - name: Run integration tests
         run: npm run test:integration
 
+      # 所有本地 bin 统一用 pnpm exec：依赖由 pnpm 安装，必须走 pnpm 的 bin 解析。
+      # 勿改回 npx —— Node 24 自带 npm 11 在 Windows 下会把本地 bin 目标错拼成
+      # cwd 下的 electron-builder/cli.js，导致 MODULE_NOT_FOUND（Linux/macOS 不受影响）。
       - name: Rebuild native modules
-        run: npx electron-builder install-app-deps
+        run: pnpm exec electron-builder install-app-deps
 
       - name: Typecheck
         run: npm run typecheck
 
       - name: Build renderer and main
-        run: npx electron-vite build --config apps/superconnectx/electron.vite.config.ts
+        run: pnpm exec electron-vite build --config apps/superconnectx/electron.vite.config.ts
 
       - name: Build package (Windows)
         if: runner.os == 'Windows'
-        run: npx electron-builder --win nsis zip --publish never
+        run: pnpm exec electron-builder --win nsis zip --publish never
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build package (Linux)
         if: runner.os == 'Linux'
-        run: npx electron-builder --linux --config electron-builder.yml --publish never
+        run: pnpm exec electron-builder --linux --config electron-builder.yml --publish never
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build package (macOS)
         if: runner.os == 'macOS'
-        run: npx electron-builder ${{ matrix.builder-target }} --config electron-builder.yml --publish never
+        run: pnpm exec electron-builder ${{ matrix.builder-target }} --config electron-builder.yml --publish never
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -202,17 +205,20 @@ jobs:
       - name: Run integration tests
         run: npm run test:integration
 
+      # 所有本地 bin 统一用 pnpm exec：依赖由 pnpm 安装，必须走 pnpm 的 bin 解析。
+      # 勿改回 npx —— Node 24 自带 npm 11 在 Windows 下会把本地 bin 目标错拼成
+      # cwd 下的 electron-builder/cli.js，导致 MODULE_NOT_FOUND（Linux/macOS 不受影响）。
       - name: Rebuild native modules
-        run: npx electron-builder install-app-deps
+        run: pnpm exec electron-builder install-app-deps
 
       - name: Typecheck
         run: npm run typecheck
 
       - name: Build renderer and main
-        run: npx electron-vite build --config apps/superconnectx/electron.vite.config.ts
+        run: pnpm exec electron-vite build --config apps/superconnectx/electron.vite.config.ts
 
       - name: Build package (Linux Ubuntu 24)
-        run: npx electron-builder --linux AppImage deb --config electron-builder.yml --publish never
+        run: pnpm exec electron-builder --linux AppImage deb --config electron-builder.yml --publish never
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
