@@ -240,7 +240,7 @@ jobs:
   release:
     name: Create GitHub Release
     needs: [build, build-ubuntu24]
-    if: startsWith(github.ref, 'refs/tags/v')   # 仅打 tag 时发布，手动触发只构建
+    if: startsWith(github.ref, 'refs/tags/v')   # 仅打 tag 时发布 pre-release，手动触发只构建
     runs-on: ubuntu-22.04
 
     steps:
@@ -320,8 +320,11 @@ jobs:
           # Delete existing release/draft if any (ignore errors)
           gh release delete "$tag" --repo "$REPO" --cleanup-tag --yes 2>/dev/null || true
 
-          # Create release with notes from latest.md and upload all assets
+          # 创建 pre-release：版本在 GitHub 标为预发布，测试者手动下载验证。
+          # 应用内 autoUpdater.allowPrerelease=false，预发布不会自动推送给普通用户；
+          # 待验证稳定后，再单独发布同版本号的正式 release（去掉 --prerelease 重跑）。
           gh release create "$tag" \
+            --prerelease \
             --repo "$REPO" \
             --target "$GITHUB_SHA" \
             --title "$tag" \
