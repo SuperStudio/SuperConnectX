@@ -135,12 +135,49 @@ vscode 中下载插件 codebuddy，或者使用其他 agent 进行 vibe coding �
 
 ### 同一 Release 附带 Rust 预览版
 
-1. 在上游仓库的 Actions 仓库变量配置 `SCX_UPDATER_PUBLIC_KEY`。在仅允许可信版本标签的 `scx-release` 环境配置 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。初始化说明见 [Rust 应用内升级](https://github.com/SuperStudio/SuperConnectX/blob/master-rust/doc/%E5%BA%94%E7%94%A8%E5%86%85%E5%8D%87%E7%BA%A7.md)。
+#### 生成 Rust 签名配置
+
+由上游仓库管理员在自己的可信机器上运行。需要 Node.js 24、pnpm 和已登录管理员账号的 GitHub CLI。初始化脚本要求 `origin` 指向上游，所以有个人 fork 的维护者可以另建一个专用检出目录。
+
+```sh
+git clone --single-branch --branch master-rust https://github.com/SuperStudio/SuperConnectX.git SuperConnectX-release-setup
+cd SuperConnectX-release-setup
+gh auth status
+gh api repos/SuperStudio/SuperConnectX --jq '.permissions.admin'
+pnpm install --frozen-lockfile --ignore-scripts
+npm run updater:setup -- SuperStudio/SuperConnectX
+```
+
+管理员查询须返回 `true`。脚本生成加密私钥、解密口令和公钥，并完成下面的 GitHub 配置。生成文件保存到本机 `~/.config/superconnectx-release/superstudio/superconnectx/`。请分开加密备份 `updater.key` 和 `updater.key.password`。已有配置时按 [Rust 应用内升级](https://github.com/SuperStudio/SuperConnectX/blob/master-rust/doc/%E5%BA%94%E7%94%A8%E5%86%85%E5%8D%87%E7%BA%A7.md) 恢复原密钥。
+
+| GitHub 配置位置 | 变量或密钥 | 本地来源 |
+| --- | --- | --- |
+| Actions 仓库变量 | `SCX_UPDATER_PUBLIC_KEY` | `updater.key.pub` 内容 |
+| `scx-release` 环境 Secrets | `TAURI_SIGNING_PRIVATE_KEY` | `updater.key` 内容 |
+| `scx-release` 环境 Secrets | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | `updater.key.password` 内容 |
+
+脚本将 `scx-release` 限制为匹配 `v*` 的标签。完成后可以仅查看配置名称。
+
+```sh
+gh variable list -R SuperStudio/SuperConnectX --json name
+gh secret list -R SuperStudio/SuperConnectX --env scx-release --json name
+```
+
+#### 选择 Rust 版本并发布
+
+1. 完成签名配置后，重新运行所选 Rust 提交的 CI，确保四平台构建都内置新配置的公钥。
 2. 首次迁移先在 **master-rust** 对支持索引的版本创建独立 `v2.*` 标签。标签必须和这一提交的 Rust 版本一致，例如源码是 `2.0.0-12` 就打 `v2.0.0-12`。先配置公钥，再让该提交的四平台 CI 通过，最后推送标签发布签名过渡版。内置正确公钥的旧 Rust 客户端可以通过这个独立 Release 升级。
 3. 联合预发布前，把下面的 `release-rust.json` 提交到 **master**，换成已通过四平台 CI 且支持联合发布的 **master-rust** 完整提交 SHA。Rust 包的版本取自该提交的 `package.json`。如果 Rust 没更新，可以继续选同一提交。历史 CI 附件过期或签名公钥变更时，先重新运行 Rust 分支的 CI。
 
    ```json
    { "commit": "0123456789012345678901234567890123456789" }
+   ```
+
+   可从成功的 Rust CI 记录生成该文件。在 Electron 仓库根目录执行，先将 `RUST_CI_RUN` 设为此次 CI 的数字运行 ID。第一条结果必须显示 `headBranch` 为 `master-rust` 且 `conclusion` 为 `success`，再执行第二条命令。
+
+   ```sh
+   gh run view "$RUST_CI_RUN" -R SuperStudio/SuperConnectX --json headBranch,headSha,conclusion
+   gh run view "$RUST_CI_RUN" -R SuperStudio/SuperConnectX --json headSha --jq '{commit: .headSha}' > release-rust.json
    ```
 
 4. 对含有这份配置的 Electron 提交，只推送 Electron 的 `v1.*` 标签，例如 `v1.2.17`。同一个 Release 会列出 Electron 和 Rust 两套安装包，Rust 包保留自己的 2.x 预览版本号。省略配置文件时仍发布 Electron 单独预览版。以后单发 Rust 时仍在 `master-rust` 打对应的 `v2.*` 标签。
