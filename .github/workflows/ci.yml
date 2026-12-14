@@ -84,6 +84,10 @@ jobs:
         run: npm run test:mcp
 
 
+      - name: Test joint release planning
+        if: runner.os == 'Linux'
+        run: node --test scripts/joint-release.test.mjs
+
       # ---- 测试与覆盖率：Linux 上额外生成覆盖率报告（用于上传可视化）----
       - name: Run unit tests
         if: runner.os != 'Linux'
