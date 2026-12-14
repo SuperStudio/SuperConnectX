@@ -246,7 +246,7 @@ pub async fn desktop_action(
         return Err("自动回归不能打开系统程序或关闭主窗口".into());
     }
     let target = match action.as_str() {
-        "exit" => return window.close().map_err(err),
+        "exit" => return crate::system::exit(&window),
         #[cfg(target_os = "macos")]
         "enableCx" => {
             return tauri::async_runtime::spawn_blocking(move || crate::cli_path::enable_mac(app))

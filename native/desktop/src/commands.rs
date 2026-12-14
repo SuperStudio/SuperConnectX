@@ -13,7 +13,7 @@ use std::{
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
 
-static LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 type Result<T> = std::result::Result<T, String>;
 
 use scx_core::commands::{Book, Group, Preset};
@@ -36,7 +36,12 @@ fn next(ids: impl Iterator<Item = u32>) -> Result<u32> {
         .checked_add(1)
         .ok_or_else(|| "编号已耗尽".into())
 }
-trait ImportBook {
+pub(crate) trait ImportBook {
+    fn merge_rows(
+        &mut self,
+        source_groups: Vec<serde_json::Value>,
+        source_commands: Vec<serde_json::Value>,
+    ) -> Result<()>;
     fn merge(&mut self, path: &Path, local: bool) -> Result<()>;
 }
 impl ImportBook for Book {
@@ -50,6 +55,13 @@ impl ImportBook for Book {
         } else {
             (import(path, "commandGroups")?, import(path, "commands")?)
         };
+        self.merge_rows(source_groups, source_commands)
+    }
+    fn merge_rows(
+        &mut self,
+        source_groups: Vec<serde_json::Value>,
+        source_commands: Vec<serde_json::Value>,
+    ) -> Result<()> {
         // 旧库编号只在导出包内有效，按协议和组名映射到本地编号。
         let mut groups: HashMap<_, _> = self
             .groups
@@ -84,13 +96,29 @@ impl ImportBook for Book {
         let mut seen: HashSet<_> = self
             .commands
             .iter()
-            .map(|c| (c.group_id, c.name.clone(), c.command.clone()))
+            .map(|c| {
+                (
+                    c.group_id,
+                    c.name.clone(),
+                    c.command.clone(),
+                    c.hex_mode,
+                    c.append_newline,
+                    c.append_crc,
+                )
+            })
             .collect();
         let mut id = next(self.commands.iter().map(|c| c.id))? as u64;
         for row in source_commands {
             let mut c: Preset = serde_json::from_value(row).map_err(err)?;
             c.group_id = *mapping.get(&c.group_id).ok_or("导入的命令缺少对应命令组")?;
-            if seen.insert((c.group_id, c.name.clone(), c.command.clone())) {
+            if seen.insert((
+                c.group_id,
+                c.name.clone(),
+                c.command.clone(),
+                c.hex_mode,
+                c.append_newline,
+                c.append_crc,
+            )) {
                 c.id = id.try_into().map_err(err)?;
                 id += 1;
                 self.commands.push(c)
@@ -101,6 +129,7 @@ impl ImportBook for Book {
 }
 fn update(path: &Path, change: Change, source: Option<&Path>) -> Result<Book> {
     let _guard = LOCK.lock().map_err(err)?;
+    let _library = scx_core::storage::lock(path.parent().ok_or("缺少配置目录")?, "library.lock")?;
     let mut book: Book = match File::open(path) {
         Ok(f) => serde_json::from_slice(&bounded(f)?).map_err(err)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Book::default(),
@@ -244,11 +273,19 @@ mod tests {
                 command: "".into(),
                 delay: 0,
                 seq_num: 1,
+                hex_mode: Some(true),
+                append_newline: Some(false),
+                append_crc: Some(true),
             },
         };
         assert!(apply(add(2)).is_err());
         apply(add(1)).unwrap();
-        assert_eq!(apply(Change::List).unwrap().commands.len(), 1);
+        let saved = apply(Change::List).unwrap();
+        assert_eq!(saved.commands.len(), 1);
+        let preset = &saved.commands[0];
+        assert_eq!(preset.hex_mode, Some(true));
+        assert_eq!(preset.append_newline, Some(false));
+        assert_eq!(preset.append_crc, Some(true));
         assert!(apply(Change::DeleteGroup { id: 1 })
             .unwrap()
             .commands

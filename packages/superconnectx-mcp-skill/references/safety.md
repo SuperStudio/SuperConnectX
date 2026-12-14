@@ -6,8 +6,7 @@
 - 模板只是声明式输入；禁止从模板执行任意 Shell、JavaScript 或网络代码。
 - 分析结果必须脱敏，同时保留不含凭据的原始证据。
 - 端口、会话、模板或日志不存在时，应停止并说明原因。
-- `owner=user` 的 GUI 会话可以读、可在持有写租约后发送；**不能** `session_stop`。
+- `owner=user` 的 GUI 会话可以读、可在持有写租约后发送；完整权限下经用户明确确认后才能用 `session_stop` 断开。
 - 端口已被现有会话占用时，不要重复 `session_start_port`；直接使用已有 `sessionId`。
 - 桌面 MCP 能看到 GUI 会话；独立 `scx-mcp` 看不到，二者不要混用期望。
-- 写操作会记审计：调用者、session、模板/命令摘要、结果；命令正文默认只记脱敏摘要。
-- CLI 审计文件默认：`~/.superconnectx/mcp-audit.jsonl`；桌面端写入应用日志。
+- 独立 CLI 默认将写操作审计写入 `~/.superconnectx/mcp-audit.jsonl`。桌面端在应用配置目录的 `mcp-audit.jsonl` 中记录调用元数据，不记录请求正文。

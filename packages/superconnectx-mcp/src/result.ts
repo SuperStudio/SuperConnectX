@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 export const MCP_RESULT_SOURCE = 'superconnectx'
 
 export type McpErrorCode =
+  | 'INVALID_INPUT'
   | 'PORT_NOT_FOUND'
   | 'PORT_BUSY'
   | 'SESSION_NOT_FOUND'
@@ -68,6 +69,11 @@ export function mcpErrorResult(
 export function mapErrorToMcp(error: unknown): McpErrorBody {
   const message = error instanceof Error ? error.message : String(error)
   const lower = message.toLowerCase()
+  if (
+    /invalid hex|invalid base64|unsupported encoding|invalid baud rate|invalid mcp port/.test(lower)
+  ) {
+    return { code: 'INVALID_INPUT', message, retryable: false }
+  }
   if (/permission denied/.test(lower)) {
     return { code: 'PERMISSION_DENIED', message, retryable: false }
   }

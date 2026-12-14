@@ -28,24 +28,20 @@ pub fn parse_hex(text: &str) -> Result<Vec<u8>, String> {
 pub fn checksum(kind: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
     let sum = || bytes.iter().fold(0u8, |a, &b| a.wrapping_add(b));
     Ok(match kind.to_ascii_lowercase().as_str() {
-        "modbus" | "crc-16/modbus" => {
-            let mut r = 0xffffu16;
-            for b in bytes {
-                r ^= *b as u16;
-                for _ in 0..8 {
-                    r = if r & 1 == 1 {
-                        (r >> 1) ^ 0xa001
-                    } else {
-                        r >> 1
-                    }
-                }
-            }
-            r.to_le_bytes().to_vec()
-        }
+        // 独立发送保持 MODBUS 低字节优先，预设的字节序由 Frame 处理。
+        "modbus" | "crc-16/modbus" => crate::crc::compute("CRC-16/MODBUS-LE", bytes)?,
         "bcc" | "xor" => vec![bytes.iter().fold(0u8, |a, b| a ^ b)],
         "sum8" => vec![sum()],
         "lrc" => vec![sum().wrapping_neg()],
-        _ => return Err("校验算法支持 modbus、bcc、sum8、lrc".into()),
+        "sum16" | "累加和校验(最大65535)" | "sum16-neg" | "累加和校验( 0x10000 - sum 的差值)" =>
+        {
+            let sum = bytes.iter().fold(0u16, |n, &b| n.wrapping_add(b.into()));
+            let negative = kind.eq_ignore_ascii_case("sum16-neg") || kind.contains("差值");
+            if negative { sum.wrapping_neg() } else { sum }
+                .to_be_bytes()
+                .to_vec()
+        }
+        _ => return crate::crc::compute(kind, bytes),
     })
 }
 pub fn ending(name: &str) -> Result<&'static str, String> {

@@ -29,7 +29,8 @@ struct Task {
     installing: bool,
 }
 pub fn enabled() -> bool {
-    is_smoke() || (!KEY.is_empty() && !measure_idle() && supported_bundle())
+    is_smoke()
+        || (!KEY.is_empty() && !measure_idle() && !releases::portable() && supported_bundle())
 }
 fn supported_bundle() -> bool {
     #[cfg(target_os = "macos")]
@@ -260,6 +261,7 @@ pub async fn install_upgrade(app: AppHandle, version: String) -> Result<()> {
             .try_write()
             .map_err(|_| "请等待连接或文件操作结束")?;
         if crate::sessions::has_active(app.state::<crate::sessions::Sessions>().inner())?
+            || crate::ftp_server::active(app.state::<crate::ftp_server::Host>().inner())
             || app
                 .state::<crate::ftp::Client>()
                 .try_lock()

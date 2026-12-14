@@ -178,3 +178,42 @@ impl Drop for Shell {
             .block_on(async { timeout(Duration::from_millis(500), self.channel.close()).await });
     }
 }
+
+// 探测只进行密钥交换。主动拒绝主机密钥，绝不进入用户认证。
+struct Probe(Option<tokio::sync::oneshot::Sender<String>>);
+impl client::Handler for Probe {
+    type Error = russh::Error;
+    async fn check_server_key(
+        &mut self,
+        key: &PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        if let Some(sender) = self.0.take() {
+            let _ = sender.send(key.public_key().fingerprint(HashAlg::Sha256).to_string());
+        }
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub async fn ssh_fingerprint(host: String, port: u16) -> Result<String, String> {
+    if port == 0
+        || host.trim().is_empty()
+        || (crate::is_smoke()
+            && (host != "127.0.0.1" || std::env::var("SCX_LAB_SSH").ok() != Some(port.to_string())))
+    {
+        return Err("请核对 SSH 地址".into());
+    }
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    let _handshake = timeout(
+        Duration::from_secs(8),
+        client::connect(
+            Arc::new(client::Config::default()),
+            (host.as_str(), port),
+            Probe(Some(tx)),
+        ),
+    )
+    .await
+    .map_err(|_| "获取主机指纹超时")?;
+    rx.try_recv()
+        .map_err(|_| "未获取主机指纹，请检查 SSH 服务".into())
+}

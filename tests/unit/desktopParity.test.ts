@@ -21,23 +21,11 @@ it('长列表按可见空间上下翻转，并为窄窗口、滚动和筛选留�
   ).toBe(false)
 })
 
-// 旧版 46 项 + 迁移新增 2 项。新增控件必须明确列为支持或未实现，不能悄悄消失。
+// 主线 47 项 + 迁移新增 2 项。新增控件必须明确列为支持或未实现，不能悄悄消失。
 it('设置开放清单与迁移差异表一致', () => {
   const missing = SETTINGS_INDEX.filter((item) => !enabled(item.id)).map((item) => item.id)
-  expect(missing).toEqual([
-    'basic.minimizeToTray',
-    'basic.preventSleep',
-    'log.logPath',
-    'log.maxLogAgeDays',
-    'log.maxLogCount',
-    'log.exportTimeRange',
-    'log.cleanupNow',
-    'backup.manualBackup',
-    'backup.autoBackup',
-    'backup.backupInterval',
-    'mcp.allowExport'
-  ])
-  expect(SETTINGS_INDEX).toHaveLength(48)
+  expect(missing).toEqual([])
+  expect(SETTINGS_INDEX).toHaveLength(49)
   for (const item of SETTINGS_INDEX.filter((row) => enabled(row.id))) {
     expect(enabled(item.category)).toBe(true)
     if (item.group) expect(enabled(item.group)).toBe(true)

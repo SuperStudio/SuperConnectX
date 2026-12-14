@@ -9,6 +9,7 @@ const menus = {
     create: '新建连接',
     add: '临时终端',
     migrate: '从本机旧版迁移',
+    configZip: '导入或导出配置 ZIP',
     importConnections: '导入连接配置',
     open: '打开日志文件',
     saveLog: '日志另存为',
@@ -30,6 +31,8 @@ const menus = {
     ...(/Mac/.test(navigator.platform) ? { enableCx: '启用终端命令 cx…' } : {}),
     checkUpdate: '检查更新',
     ftp: 'FTP 客户端',
+    ftpServer: 'FTP 服务端',
+    ...(/^Win/.test(navigator.platform) ? { virtualPorts: '虚拟串口' } : {}),
     ascii: 'ASCII 码表',
     logs: '日志检索'
   },

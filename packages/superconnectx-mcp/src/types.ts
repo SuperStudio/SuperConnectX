@@ -1,3 +1,4 @@
+export type McpSendEncoding = 'utf8' | 'hex' | 'base64'
 export type McpPermission = 'read' | 'write' | 'destructive' | 'export'
 
 export interface McpPermissionPolicy {
@@ -104,11 +105,16 @@ export interface McpFacade {
   compareLogs?(leftSessionId: string, rightSessionId: string, options?: { maxBytes?: number }): Promise<unknown>
   listTemplates?(): Promise<Array<Pick<DeviceTemplate, 'id' | 'version' | 'name' | 'description'>>>
   getTemplate?(id: string): Promise<DeviceTemplate | undefined>
-  sendSession?(sessionId: string, command: string): Promise<unknown>
+  sendSession?(
+    sessionId: string,
+    command: string,
+    options?: { encoding?: McpSendEncoding }
+  ): Promise<unknown>
   sendSessionAndWait?(
     sessionId: string,
     command: string,
-    wait: { type: 'literal' | 'regex'; pattern: string; timeoutMs: number }
+    wait: { type: 'literal' | 'regex'; pattern: string; timeoutMs: number },
+    options?: { encoding?: McpSendEncoding }
   ): Promise<unknown>
   runTemplateCommand?(sessionId: string, templateId: string, commandId: string, ownerId: string): Promise<unknown>
   startSessionPort?(port: string, baudRate?: number, ownerId?: string): Promise<unknown>

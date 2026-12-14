@@ -32,6 +32,7 @@ pub struct InputState {
 pub struct EmbeddedTerminal {
     term: Term<Replies>,
     parser: Processor,
+    whole_word: bool,
     search: std::cell::RefCell<Option<RegexSearch>>,
     replies: Replies,
 }
@@ -65,12 +66,13 @@ impl EmbeddedTerminal {
     pub fn with_history(lines: u32) -> Self {
         let replies = Replies::default();
         let config = Config {
-            scrolling_history: lines.min(10_000) as usize,
+            scrolling_history: lines.min(200_000) as usize,
             ..Default::default()
         };
         Self {
             term: Term::new(config, &TermSize::new(80, 24), replies.clone()),
             parser: Processor::new(),
+            whole_word: false,
             search: Default::default(),
             replies,
         }
@@ -79,7 +81,7 @@ impl EmbeddedTerminal {
     // Electron 的设置异步到达，更新滚动区时保留首包、光标和已经解析的模式。
     pub fn set_history(&mut self, lines: u32) {
         self.term.set_options(Config {
-            scrolling_history: lines.min(10_000) as usize,
+            scrolling_history: lines.min(200_000) as usize,
             ..Default::default()
         });
     }
@@ -123,7 +125,7 @@ impl EmbeddedTerminal {
         self.term.scroll_display(if delta == 0 {
             Scroll::Bottom
         } else {
-            Scroll::Delta(delta.clamp(-10000, 10000))
+            Scroll::Delta(delta.clamp(-200_000, 200_000))
         });
     }
 
@@ -190,6 +192,61 @@ impl EmbeddedTerminal {
         sensitive: bool,
         index: i32,
     ) -> Result<(usize, usize), String> {
+        self.find_with(query, sensitive, index, false, false)
+    }
+
+    pub fn alternate(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
+    // 在 VT 网格判断左右边界，软换行仍属于同一行。跳过宽字占位格。
+    fn boundary(&self, point: Point, right: bool) -> bool {
+        if !self.whole_word {
+            return true;
+        }
+        let grid = self.term.grid();
+        let mut pos = point;
+        loop {
+            if right {
+                if pos.column == grid.last_column() {
+                    if pos.line == grid.bottommost_line()
+                        || !grid[pos].flags.contains(Flags::WRAPLINE)
+                    {
+                        return true;
+                    }
+                    pos.line.0 += 1;
+                    pos.column = Column(0);
+                } else {
+                    pos.column.0 += 1;
+                }
+            } else if pos.column.0 == 0 {
+                if pos.line == grid.topmost_line() {
+                    return true;
+                }
+                pos.line.0 -= 1;
+                pos.column = grid.last_column();
+                if !grid[pos].flags.contains(Flags::WRAPLINE) {
+                    return true;
+                }
+            } else {
+                pos.column.0 -= 1;
+            }
+            let cell = &grid[pos];
+            if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                return !(cell.c.is_alphanumeric() || cell.c == '_');
+            }
+        }
+    }
+
+    pub fn find_with(
+        &mut self,
+        query: &str,
+        sensitive: bool,
+        index: i32,
+        whole_word: bool,
+        pattern: bool,
+    ) -> Result<(usize, usize), String> {
+        self.whole_word = whole_word;
         self.term.selection = None;
         self.search.get_mut().take();
         if query.is_empty() {
@@ -199,7 +256,12 @@ impl EmbeddedTerminal {
             return Err("请输入单行搜索内容（最多 1024 字节）".into());
         }
         let mode = if sensitive { "(?-i)" } else { "(?i)" };
-        let mut regex = RegexSearch::new(&format!("{mode}{}", regex_syntax::escape(query)))
+        let expr = if pattern {
+            query.to_owned()
+        } else {
+            regex_syntax::escape(query)
+        };
+        let mut regex = RegexSearch::new(&format!("{mode}{expr}"))
             .map_err(|_| "搜索内容过长或无法匹配".to_string())?;
         let grid = self.term.grid();
         let matches = RegexIter::new(
@@ -212,6 +274,9 @@ impl EmbeddedTerminal {
         let mut count = 0;
         let mut selected = None;
         for hit in matches {
+            if !self.boundary(*hit.start(), false) || !self.boundary(*hit.end(), true) {
+                continue;
+            }
             if count == 0 || index < 0 || index as usize == count {
                 selected = Some((count, hit));
             }
@@ -251,6 +316,9 @@ impl EmbeddedTerminal {
         let index = |p: &Point| (p.line.0 + offset) * cols + p.column.0 as i32;
         let mut ranges = Vec::<[i32; 2]>::new();
         for hit in RegexIter::new(start, end, Direction::Right, &self.term, regex) {
+            if !self.boundary(*hit.start(), false) || !self.boundary(*hit.end(), true) {
+                continue;
+            }
             let a = index(hit.start()).max(0);
             let b = index(hit.end()).min(rows * cols - 1);
             if a > b {
@@ -415,6 +483,22 @@ mod tests {
         assert!(vt.find("a\nb", true, 0).is_err());
     }
     #[test]
+    fn word_and_regex_use_the_same_boundaries_for_selection_and_paint() {
+        let mut vt = EmbeddedTerminal::new();
+        vt.write(b"ALERT ALERTS alert x_ALERT\r\nline-159 line-160");
+        assert_eq!(
+            vt.find_with("ALERT", false, 0, true, false).unwrap(),
+            (0, 2)
+        );
+        assert_eq!(vt.visible_hits(), vec![[0, 4], [13, 17]]);
+        assert_eq!(
+            vt.find_with("line-15[0-9]", true, 0, false, true).unwrap(),
+            (0, 1)
+        );
+        assert!(vt.find_with("[", true, 0, false, true).is_err());
+        assert!(vt.visible_hits().is_empty());
+    }
+    #[test]
     fn all_visible_hits_are_marked_and_cleared() {
         let mut vt = EmbeddedTerminal::new();
         vt.write(b"Ab ab\r\nAB");
@@ -465,8 +549,8 @@ mod tests {
             let mut vt = EmbeddedTerminal::with_history(limit);
             vt.resize(8, 2);
             vt.write(&b"x\r\n".repeat(11000));
-            vt.scroll(10000);
-            assert_eq!(vt.render_frame().offset, limit.min(10000));
+            vt.scroll(200_000);
+            assert_eq!(vt.render_frame().offset, limit.min(10999));
             vt.clear();
             assert_eq!(vt.render_frame().offset, 0);
         }

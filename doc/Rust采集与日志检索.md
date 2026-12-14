@@ -1,6 +1,6 @@
 # scx-capture 兼容说明
 
-新脚本推荐使用随 2.x 安装的 [cx](cx命令行设计.md)。下文只适用于仍调用 `scx-capture` 的旧脚本。
+新脚本推荐使用随 2.x 安装的 [cx](cx命令行.md)。下文只适用于仍调用 `scx-capture` 的旧脚本。
 
 桌面端照常使用。需要在关闭桌面后继续记录设备输出时，在独立终端启动 `scx-capture`。它直接读取一个串口并写入原始字节，不依赖 Electron、MCP 或网络服务。桌面端不会接管这个进程，也不会把已有连接自动转交给它。
 
@@ -65,35 +65,19 @@ scx-capture search demo.log ERROR --index demo.idx --from-line 2 --limit 10
 
 索引按路径、大小和修改时间判断是否过期，记录用 CRC-32 检测损坏。修改原文后应使用新文件名重建索引。若文件内容改变但元数据被恢复，检查可能无法识别。只使用自己生成的索引。索引不含完整行，但指纹可能暴露部分内容，应与日志同等保护。脚本应检查退出码，遇到非零退出码应丢弃已输出的部分结果。
 
-## 桌面原生模块
-
-桌面端的 `scx-codec` 是 Node-API 动态库，独立采集程序是另一个可执行文件。另有实验性的 [Rust GPU 终端](Rust终端.md)。三个工程使用各自的 Cargo.lock。桌面常规串口仍由主进程管理，SSH 和 Telnet 默认走 Worker。收发格式、日志顺序和端口设置沿用原有接口。
-
-| 处理 | 使用 Rust 的条件 | 保留在 TypeScript 的部分 |
-| --- | --- | --- |
-| UTF-8 分行 | utf8 或 utf-8 且至少 512 字节 | 不完整尾部、其他编码、小包 |
-| UTF-16 分行 | LE、BE 和 UCS-2 别名，至少 512 字节 | 保留末尾未完成的字节，按原编码决定是否去除行首 BOM |
-| BCC、LRC、累加和 | 6 种算法，至少 1024 字节 | 差值、字节序及结果展示 |
-| HEX 展示 | 收发日志的字节批次至少 32 字节 | 小包、发送控制 |
-| CRC | 至少 64 字节，支持现有 105 种参数 | 按需建表、初末位反转、最终异或和字节序 |
-
-未找到匹配平台和架构的模块，或原生调用抛出可捕获的异常时，桌面端使用 TypeScript。设置环境变量 `SCX_DISABLE_RUST=1` 后重启可强制回退。此开关不影响单独运行的采集程序。桌面日志与 MCP 仍使用原有权限与脱敏规则，独立采集文件不会自动暴露给 MCP。
-
 ## 构建与验证
 
-使用 Node.js 24、仓库声明的 pnpm、稳定版 Rust、Cargo 和本机链接器。macOS 和 Linux 的串口测试还需要 Python 3 标准库。首次构建会下载锁定的依赖。请在目标平台及架构上构建，发布流程为每个平台单独编译。
+在仓库根目录使用 Node.js 24、仓库指定的 pnpm、稳定版 Rust 和本机链接器。macOS 和 Linux 的伪串口测试还需要 Python 3。
 
 ```bash
-pnpm install --frozen-lockfile
+pnpm install --frozen-lockfile --ignore-scripts
 npm run test:native
-npm run typecheck
-npm run test:all
-pnpm exec electron-vite build --config apps/superconnectx/electron.vite.config.ts
-npm run test:e2e
+npm run test:integration
 npm run bench:native
 ```
 
-- `test:native` 编译三个 Rust 工程，运行 [GPU 终端测试](Rust终端.md)，直接调用原生 CRC、异或、累加和、HEX 与 UTF-8/UTF-16 分行接口，验证分片、同名保护、索引一致性、过期及损坏处理。macOS 和 Linux 还使用系统伪终端验证串口读取、超时和信号退出。Windows 使用标准输入回放。
-- `test:all` 包含 MCP、单元和集成回归。多路回放由 [SerialReplay.test.ts](../tests/integration/SerialReplay.test.ts) 覆盖。它校验规范化文本，原始字节由独立程序测试覆盖。
-- [编解码基准](../benchmarks/splitter/README.md) 比较 Node-API 和 TypeScript。`node benchmarks/log-search.mjs` 生成约 31 MiB 临时日志，校验顺序和索引搜索的结果，分别报告建索引时间、索引大小和七轮查询中位数。测试不代表实际串口吞吐量。
-- 发布前还需用实体串口检查拔插与驱动行为，用目标系统安装包验证可执行权限。伪终端不能覆盖 USB 驱动、物理波特率或设备复位。
+- `test:native` 构建采集程序，验证分片、同名保护、索引一致性和损坏处理，同时运行终端内核及编解码测试。macOS 和 Linux 还用伪串口检查读取、超时和信号退出。Windows 使用标准输入回放。
+- `test:integration` 包含 [SerialReplay.test.ts](../tests/integration/SerialReplay.test.ts) 的多路回放，检查规范化文本。原始字节由采集程序测试覆盖。
+- `bench:native` 包含[旧版编解码对照](../benchmarks/splitter/README.md)和[日志检索基准](../benchmarks/log-search.mjs)。后者比较顺序与索引检索的结果和耗时。实际串口吞吐量、USB 拔插和设备复位仍需用实体设备验证。
+
+2.x 桌面由 [Rust 会话层](../native/desktop/src/sessions.rs) 管理连接，终端绘制见 [Rust 终端](Rust终端.md)。旧版 Node-API 模块及其 TypeScript 回退开关仅用于兼容测试。桌面打包与回归步骤见[自动测试与发版](自动测试与发版.md)。

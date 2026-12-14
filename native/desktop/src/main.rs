@@ -3,13 +3,20 @@
 #[cfg(any(windows, target_os = "macos", test))]
 mod cli_path;
 mod commands;
+mod config_zip;
 mod desktop_ui;
 mod ftp;
+mod ftp_server;
 mod journal;
+mod maintenance;
 mod mcp;
+mod migration;
 mod profiles;
 mod redaction;
 mod releases;
+mod system;
+mod terminal_log;
+mod virtual_ports;
 use scx_core::serial;
 mod sessions;
 mod settings;
@@ -374,6 +381,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(upgrade::Upgrade::default())
         .manage(ftp::Client::default())
+        .manage(ftp_server::Host::default())
         .manage(Session::default())
         .manage(sessions::Sessions::default())
         .manage(mcp::Host::default())
@@ -399,13 +407,20 @@ fn main() {
             sessions::session_open,
             sessions::session_send,
             sessions::session_serial,
+            sessions::session_recent,
             sessions::session_frame,
             sessions::session_find,
             sessions::session_view,
             sessions::session_close,
             ftp::ftp_request,
+            ftp_server::ftp_server,
+            virtual_ports::virtual_ports,
+            ftp::ftp_session,
+            ftp::ftp_authorize,
+            ftp::ftp_export,
             profiles::profiles,
             settings::desktop_settings,
+            maintenance::maintenance,
             settings::serial_preferences,
             syntax::syntax_matches,
             releases::check_release,
@@ -416,6 +431,7 @@ fn main() {
             commands::command_book,
             restoring,
             smoke_pin,
+            ssh::ssh_fingerprint,
             smoke_ports,
             boot,
             open_log,
@@ -424,13 +440,24 @@ fn main() {
             finish_smoke
         ])
         .on_window_event(|window, event| {
+            if matches!(
+                event,
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(false)
+            ) && system::tray_enabled()
+                && window.is_minimized().unwrap_or(false)
+            {
+                let _ = window.hide();
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if !is_smoke() && !measure_idle() && sessions::request_close(window) {
+                if (system::tray_enabled() && window.hide().is_ok())
+                    || (!is_smoke() && !measure_idle() && sessions::request_close(window))
+                {
                     api.prevent_close();
                 }
             }
             // 关闭时显式移除临时索引，不依赖进程退出时的全局析构顺序。
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                system::release();
                 if let Err(e) = sessions::shutdown(&window.state::<sessions::Sessions>(), None) {
                     eprintln!("{e}");
                 }

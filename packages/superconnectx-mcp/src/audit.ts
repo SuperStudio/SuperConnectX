@@ -52,7 +52,9 @@ export function buildAuditEvent(input: {
   const templateId = typeof args.templateId === 'string' ? args.templateId : undefined
   const commandId = typeof args.commandId === 'string' ? args.commandId : undefined
   const summary =
-    summarizeCommand(command) ??
+    (args.encoding === 'hex' || args.encoding === 'base64'
+      ? '[binary:' + args.encoding + ']'
+      : summarizeCommand(command)) ??
     (templateId && commandId ? `template:${templateId}/${commandId}` : undefined) ??
     (typeof args.port === 'string' ? `port:${args.port}` : undefined) ??
     (typeof args.connectionId === 'number' ? `connection:${args.connectionId}` : undefined) ??

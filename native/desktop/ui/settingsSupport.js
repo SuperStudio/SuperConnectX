@@ -1,6 +1,19 @@
 // 设置导航、搜索和迁移审查共用一份开放清单。未接入的开关不显示。
 const basic = new Set([
   'basic',
+  'basic.minimizeToTray',
+  'basic.preventSleep',
+  'log.logPath',
+  'log.maxLogAgeDays',
+  'log.maxLogCount',
+  'log.exportTimeRange',
+  'log.cleanupNow',
+  'backup',
+  'backup.create',
+  'backup.restore',
+  'backup.manualBackup',
+  'backup.autoBackup',
+  'backup.backupInterval',
   'basic.maxDisplayText',
   'basic.autoScrollToast',
   'basic.notificationDuration',
@@ -35,4 +48,4 @@ export const enabled = (id) =>
   id === 'serial' ||
   id.startsWith('serial.') ||
   id === 'mcp' ||
-  (id.startsWith('mcp.') && id !== 'mcp.allowExport')
+  id.startsWith('mcp.')

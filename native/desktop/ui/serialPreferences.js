@@ -11,7 +11,8 @@ function connection(row) {
   const value = {
     baud: row.baud ?? row.baudRate ?? 9600,
     autoNewline: row.autoNewline ?? true,
-    lineEnding: row.lineEnding || 'CRLF'
+    lineEnding: row.lineEnding || 'CRLF',
+    crcMethod: row.crcMethod
   }
   for (const [key, fallback] of Object.entries(serialDefaults)) value[key] = row[key] ?? fallback
   return value

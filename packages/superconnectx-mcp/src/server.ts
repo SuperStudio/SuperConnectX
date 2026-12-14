@@ -120,6 +120,8 @@ export function createMcpServer(
           ? 'export'
           : undefined
     if (permission && !effectivePolicy[permission]) return server
+    if (method === 'startSavedSession' && !facade.startSavedSession) return server
+    if (method === 'uploadSessionFile' && !facade.uploadSessionFile) return server
     return originalRegisterTool(name as never, config, handler)
   }) as typeof server.registerTool
 

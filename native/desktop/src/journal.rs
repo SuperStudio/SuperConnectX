@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     fs::{self, File},
-    io::{self, BufWriter, Read, Write},
+    io::{self, BufWriter, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -72,6 +72,8 @@ fn file_label(template: &str, port: &str, remark: &str, now: DateTime<Local>) ->
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Options {
+    #[serde(default)]
+    pub interactive: bool,
     pub enabled: bool,
     #[serde(default = "default_display")]
     pub max_display_text: u32,
@@ -89,13 +91,45 @@ pub struct Options {
 
 #[derive(Default)]
 pub struct Files {
+    pub catalog: Option<PathBuf>,
     pub raw: Option<PathBuf>,
+    // 不依赖可见时间戳。每秒只记一处起始偏移，分卷仍沿用累计字节数。
+    cuts: VecDeque<(i64, u64)>,
     pub parts: Vec<PathBuf>,
 }
 
 pub type SharedFiles = Arc<Mutex<Files>>;
 
 impl Files {
+    fn add(&mut self, path: PathBuf) -> io::Result<()> {
+        if let Some(dir) = &self.catalog {
+            crate::maintenance::register(dir, &path).map_err(io::Error::other)?;
+        }
+        self.parts.push(path);
+        Ok(())
+    }
+    fn mark(&mut self, second: i64, offset: u64) {
+        if self.cuts.back().is_none_or(|(s, _)| *s != second) {
+            self.cuts.push_back((second, offset));
+            while self
+                .cuts
+                .front()
+                .is_some_and(|(s, _)| *s < second - 168 * 3600)
+                || self.cuts.len() > 604801
+            {
+                self.cuts.pop_front();
+            }
+        }
+    }
+    pub fn skip(&self, hours: u32, now: i64) -> u64 {
+        if hours == 0 {
+            return 0;
+        }
+        self.cuts
+            .iter()
+            .find(|(s, _)| *s >= now - i64::from(hours) * 3600)
+            .map_or(u64::MAX, |(_, offset)| *offset)
+    }
     pub fn protects(&self, path: &Path) -> io::Result<bool> {
         for source in self.raw.iter().chain(&self.parts) {
             if source == path || (source.try_exists()? && same_file::is_same_file(source, path)?) {
@@ -107,10 +141,17 @@ impl Files {
 }
 
 // 每次导出固定分卷长度，持续采集时只复制发起导出前的数据。
-pub fn export(parts: &[(PathBuf, u64)], out: &mut impl Write) -> io::Result<()> {
+pub fn export(parts: &[(PathBuf, u64)], out: &mut impl Write, mut skip: u64) -> io::Result<()> {
     for (path, len) in parts {
-        let file = File::open(path)?;
-        if io::copy(&mut file.take(*len), out)? != *len {
+        if skip >= *len {
+            skip -= *len;
+            continue;
+        }
+        let mut file = File::open(path)?;
+        file.seek(io::SeekFrom::Start(skip))?;
+        let count = len - skip;
+        skip = 0;
+        if io::copy(&mut file.take(count), out)? != count {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "导出时日志分卷被截断",
@@ -135,6 +176,9 @@ pub struct Journal {
     pending: Vec<u8>,
     since: Instant,
     skip_lf: bool,
+    terminal: crate::terminal_log::TerminalLine,
+    total: u64,
+    second: i64,
     files: SharedFiles,
     writer: Option<BufWriter<File>>,
     size: u64,
@@ -167,6 +211,9 @@ impl Journal {
             pending: Vec::new(),
             since: Instant::now(),
             skip_lf: false,
+            terminal: Default::default(),
+            total: 0,
+            second: i64::MIN,
             files,
             writer: None,
             size: 0,
@@ -189,7 +236,7 @@ impl Journal {
                 .suffix(".log")
                 .tempfile_in(dir)?
                 .keep()?;
-            journal.files.lock().unwrap().parts.push(path);
+            journal.files.lock().unwrap().add(path)?;
             journal.writer = Some(BufWriter::with_capacity(65536, file));
         }
         Ok(journal)
@@ -207,7 +254,7 @@ impl Journal {
         };
         let path = first.with_extension(format!("{:04}.log", files.parts.len()));
         let next = super::sessions::new_log(&path)?;
-        files.parts.push(path);
+        files.add(path)?;
         self.writer = Some(BufWriter::with_capacity(65536, next));
         self.size = 0;
         Ok(())
@@ -233,7 +280,9 @@ impl Journal {
     // 导出中的尾行只写到副本，后续收到的字节仍可拼回当前行。
     pub fn snapshot_tail(&mut self) -> io::Result<String> {
         self.flush()?;
-        Ok(if self.pending.is_empty() {
+        Ok(if self.terminal.pending() {
+            self.format_row(&self.terminal.text(), false, &Self::stamp())
+        } else if self.pending.is_empty() {
             String::new()
         } else {
             self.format_row(
@@ -250,6 +299,12 @@ impl Journal {
                 self.rotate_file()?;
             }
             self.writer.as_mut().unwrap().write_all(row.as_bytes())?;
+            let now = chrono::Utc::now().timestamp();
+            if self.second != now {
+                self.files.lock().unwrap().mark(now, self.total);
+                self.second = now;
+            }
+            self.total += row.len() as u64;
             self.size += row.len() as u64;
             self.dirty = true;
         }
@@ -271,6 +326,13 @@ impl Journal {
     fn stamp() -> String {
         Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string()
     }
+    pub fn interactive(&mut self, on: bool) -> io::Result<()> {
+        self.commit_pending()?;
+        self.terminal = Default::default();
+        self.skip_lf = false;
+        self.options.interactive = on;
+        Ok(())
+    }
     pub fn receive(&mut self, data: &[u8]) -> io::Result<()> {
         if data.is_empty() {
             return Ok(());
@@ -278,6 +340,12 @@ impl Journal {
         self.since = Instant::now();
         let time = Self::stamp();
         for &b in data {
+            if self.options.interactive {
+                if let Some(line) = self.terminal.byte(b) {
+                    self.push(line, false, &time)?;
+                }
+                continue;
+            }
             // CRLF 可能跨两次读取，单独的 CR 也必须保留原有进度行。
             if std::mem::take(&mut self.skip_lf) && b == b'\n' {
                 continue;
@@ -309,6 +377,13 @@ impl Journal {
         Ok(())
     }
     fn commit_pending(&mut self) -> io::Result<()> {
+        if self.options.interactive {
+            let text = self.terminal.take();
+            if !text.is_empty() {
+                self.push(text, false, &Self::stamp())?;
+            }
+            return Ok(());
+        }
         if self.pending.is_empty() {
             return Ok(());
         }
@@ -317,7 +392,7 @@ impl Journal {
         self.push(text, false, &Self::stamp())
     }
     pub fn tick(&mut self) -> io::Result<bool> {
-        let changed = !self.pending.is_empty()
+        let changed = (!self.pending.is_empty() || self.terminal.pending())
             && self.options.packet_ms != 0
             && self.since.elapsed() >= Duration::from_millis(self.options.packet_ms.into());
         if changed {
@@ -344,6 +419,8 @@ impl Journal {
     }
     pub fn clear(&mut self) -> io::Result<()> {
         self.commit_pending()?;
+        self.terminal = Default::default();
+        self.skip_lf = false;
         self.lines.clear();
         self.bytes = 0;
         Ok(())
@@ -389,6 +466,7 @@ mod tests {
     use super::*;
     fn options() -> Options {
         Options {
+            interactive: false,
             enabled: true,
             max_display_text: 4,
             log_file_name: default_template(),
@@ -400,6 +478,36 @@ mod tests {
             tx_prefix: "TX".into(),
             rx_prefix: "RX".into(),
         }
+    }
+    #[test]
+    fn interactive_log_and_timed_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = SharedFiles::default();
+        let mut j = Journal::new(options(), files.clone(), dir.path(), "test").unwrap();
+        j.interactive(true).unwrap();
+        for b in "10%\r20%\r\n\x1b[31m中X\x08文\x1b[0m\x1b]0;title\x07\n".as_bytes() {
+            j.receive(&[*b]).unwrap();
+        }
+        j.rotate().unwrap();
+        j.receive(b"tail\n").unwrap();
+        j.finish().unwrap();
+        let mut f = files.lock().unwrap();
+        let mut parts = vec![];
+        for path in &f.parts {
+            parts.push((path.clone(), path.metadata().unwrap().len()));
+        }
+        let mut out = vec![];
+        export(&parts, &mut out, 0).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "RX 20%\nRX 中文\nRX tail\n"
+        );
+        f.cuts.clear();
+        f.mark(0, 0);
+        f.mark(3601, parts[0].1);
+        let mut tail = vec![];
+        export(&parts, &mut tail, f.skip(1, 3602)).unwrap();
+        assert_eq!(tail, b"RX tail\n");
     }
     #[test]
     fn upstream_350_template_remark_and_padding() {
@@ -503,7 +611,7 @@ mod tests {
         j.receive(b"late\n").unwrap();
         j.finish().unwrap();
         let mut out = vec![];
-        export(&parts, &mut out).unwrap();
+        export(&parts, &mut out, 0).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "RX 中\nRX progress\nRX next\nTX AT\nRX tail\n"
@@ -554,6 +662,7 @@ mod tests {
         let files = Files {
             raw: Some(raw.clone()),
             parts: vec![],
+            ..Default::default()
         };
         assert!(files.protects(&raw).unwrap());
         assert!(files.protects(&link).unwrap());

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from check_cli_assets import inspect, validate
 from cx_release import TRIPLES, VERSION, contents
+from portable import pack
 
 
 class CliAssets(unittest.TestCase):
@@ -63,6 +64,22 @@ class CliAssets(unittest.TestCase):
                 if source != target:
                     with self.assertRaises(ValueError):
                         validate(data, target)
+
+    def test_portable_packages(self):
+        for target in ("win32-x64", "linux-x64"):
+            path = self.root / target
+            data = self.headers[target]
+            pack(path, target, data + b"app", data + b"cli")
+            if target == "win32-x64":
+                with zipfile.ZipFile(path) as archive:
+                    self.assertEqual(archive.read("cx.exe"), data + b"cli")
+                    self.assertIn("superconnectx.portable", archive.namelist())
+            else:
+                with tarfile.open(path) as archive:
+                    self.assertEqual(archive.getmember("superconnectx").mode, 0o755)
+                    self.assertIn("superconnectx.portable", archive.getnames())
+            with self.assertRaises(ValueError):
+                pack(path, target, data, self.headers["darwin-arm64"])
 
     def test_single_file_only(self):
         for target in self.headers:

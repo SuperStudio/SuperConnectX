@@ -4,26 +4,28 @@
 
 跨平台串口与网络调试工具。桌面版使用 Tauri 2、Rust 和 Vue 3。命令行 `cx` 是可单独运行的 Rust 程序。两个入口共用串口驱动、设备编号、通信参数和日志检索能力。
 
-[GitHub Releases](../../releases) · [桌面使用说明](doc/Tauri桌面端.md) · [命令行](doc/cx命令行设计.md) · [目录架构](doc/目录架构.md) · [迁移差异](doc/迁移差异审查.md) · [完整文档](doc/README.md)
+[GitHub Releases](../../releases) · [桌面使用说明](doc/Tauri桌面端.md) · [命令行](doc/cx命令行.md) · [目录架构](doc/目录架构.md) · [迁移差异](doc/迁移差异审查.md) · [完整文档](doc/README.md)
 
 ## 下载
 
 从当前仓库的 Releases 选择带有 **2.x** 附件的版本。预发布版需在版本列表中查找。如果只有 1.x，说明这个仓库还没有发布新版。完整安装包已包含 `cx`，只用命令行可单独下载右列附件。安装、运行和升级均无需 npm。
 
-| 系统 | 桌面安装包后缀 | 独立命令行后缀 |
+| 系统 | 桌面版后缀 | 独立命令行后缀 |
 | --- | --- | --- |
 | macOS Apple Silicon | `darwin-arm64.dmg` 或 `.zip` | `darwin-arm64-cli.tar.gz` |
 | macOS Intel | `darwin-x64.dmg` 或 `.zip` | `darwin-x64-cli.tar.gz` |
-| Windows x64 | `win32-x64.exe` | `win32-x64-cli.zip` |
-| Linux x64 | `linux-x64.deb` | `linux-x64-cli.tar.gz` |
+| Windows x64 | `win32-x64.exe` 或 `win32-x64-portable.zip` | `win32-x64-cli.zip` |
+| Linux x64 | `linux-x64.deb` 或 `linux-x64-portable.tar.gz` | `linux-x64-cli.tar.gz` |
+
+Windows 和 Linux 的 `portable` 包解压到单独目录，保留 `superconnectx.portable`，直接运行 `superconnectx.exe` 或 `./superconnectx`。需已有 WebView2 或 WebKitGTK 4.1。配置仍保存在系统用户目录。升级时退出应用并整包替换。
 
 附件统一以 `SuperConnectX-v<版本>-` 开头。下载后可用同一发行页的 `SHA256SUMS` 核对文件。`.app.tar.gz`、`latest.json` 和 `.sig` 供更新器使用。桌面端内置前端资源，使用系统 WebView。Windows 缺少 WebView2 时安装器会[联网补装](https://v2.tauri.app/distribute/windows-installer/#downloaded-bootstrapper)。
 
 ## 快速使用
 
-安装桌面版后，Mac 首次打开应用会创建 `cx` 命令链接，Windows 安装器会追加当前用户的 PATH，Linux deb 提供 `/usr/bin/cx`。新开终端运行 `cx -v`。Mac 若仍找不到命令，请选「工具 → 启用终端命令 cx…」。详见[命令行安装说明](doc/cx命令行设计.md)。
+安装桌面版后，Mac 首次打开应用会创建 `cx` 命令链接，Windows 安装器会追加当前用户的 PATH，Linux deb 提供 `/usr/bin/cx`。新开终端运行 `cx -v`。Mac 若仍找不到命令，请选「工具 → 启用终端命令 cx…」。详见[命令行安装说明](doc/cx命令行.md)。
 
-- **桌面**　首次打开可先用「文件 → 临时终端」测试本机回环。串口默认显示全部类型，选择设备、波特率和校验位后连接。支持串口、TCP、UDP、Telnet、SSH、被动 FTP 客户端、八路终端、分屏和快捷键。
+- **桌面**　首次打开可先用「文件 → 临时终端」测试本机回环。串口默认显示全部类型，选择设备、波特率和校验位后连接。支持串口、TCP、UDP、Telnet、SSH、FTP 客户端与服务端、八路终端、分屏和快捷键。
 - **查日志**　Ctrl+F 搜索当前终端。「日志过滤」支持正则筛选与多行复制。「工具 → 日志检索」可打开本地日志文件。终端背景跟随主题，可切换固定黑底。
 - **自动化**　独立版解压后直接运行 `./cx`，Windows 使用 `.\cx.exe`。加入 PATH 后可使用下面的命令。前三条不会访问串口，最后一条只检查版本。
 
@@ -34,11 +36,11 @@ cx send 1 "01 03 00 00 00 02" --hex --crc modbus --dry-run
 cx update --check
 ```
 
-桌面与 `cx` 当前独占直连。同一端口请先断开原会话。需要在已打开的桌面连接上自动化操作时，见[桌面 MCP](doc/MCP.md)，默认关闭。
+用 `cx capabilities --json` 和 `cx schema send --json` 查看参数。`cx open 1 -d` 创建可由多个 CLI 终端使用的本机会话，`cx ps --json` 查看 ID。详见[独立 CLI Skill](skills/superconnectx-cli/SKILL.md)。直接打开同一端口前请先断开原会话。使用 `cx gui ls` 可通过桌面 MCP 访问已有连接。网络收发、多步脚本、配置管理和 Shell 补全见[命令行手册](doc/cx命令行.md)。需要在已打开的桌面连接上自动化操作时，见[桌面 MCP](doc/MCP.md)，默认关闭。
 
 ## 从 1.x 迁移
 
-请先备份旧数据并手动安装 2.x。同机使用「文件 → 从本机旧版迁移」，跨机器用旧版 ZIP 分别导入连接和预设。导入不会自动连接、发送或搬运登录密码和私钥路径。命令、串口日志和普通协议的历史可能包含明文。依赖 FTP 服务端、插件、虚拟串口或自动备份时请先查看[未迁移清单](doc/迁移差异审查.md)。
+先备份旧数据。上游发布带兼容清单的 2.x 稳定版后，1.x 安装版可尝试「检查更新」。预发布版和免安装版请手动下载。详见[平台限制与回退](doc/应用内升级.md)。新配置目录首次启动会自动迁移兼容设置、连接和预设。已有配置或需要补导时，同机使用「文件 → 从本机旧版迁移」，跨机器用旧版 ZIP 分别导入连接和预设。导入不会自动连接、发送或搬运登录密码和私钥路径。命令、串口日志和普通协议的历史可能包含明文。自动备份默认每 30 天执行。Windows 虚拟串口需安装 com0com。详见[桌面端说明](doc/Tauri桌面端.md)和[迁移差异](doc/迁移差异审查.md)。
 
 ## 从源码开发
 

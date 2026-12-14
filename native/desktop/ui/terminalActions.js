@@ -1,4 +1,14 @@
 // 串口和底部发送栏共享同一套封包规则。空白输入不发送，直接按键由 VT 单独处理。
+export function sendOptions(preset, hex, newline, crc) {
+  if (!preset) return { hex, newline, crc }
+  const binary = preset.hexMode ?? hex
+  return {
+    hex: binary,
+    newline: preset.appendNewline ?? (!binary && newline),
+    crc: binary && preset.appendCrc === true
+  }
+}
+
 export function buildHex(input, ending, method, checksum) {
   const raw = input.replace(/\s/g, '')
   if (raw.length > 32768 || !/^(?:[\da-fA-F]{2})+$/.test(raw)) return null
@@ -43,12 +53,12 @@ export function createLoop(onStop) {
     if (!commands.length) return
     clearTimeout(timer)
     const current = ++generation
-    const items = commands.map(({ command, delay }) => ({ command, delay }))
+    const items = commands.map((item) => ({ ...item }))
     let index = 0
     async function step() {
       if (current !== generation) return
       const item = items[index++ % items.length]
-      const ok = await send(item.command)
+      const ok = await send(item)
       if (current !== generation) return
       if (!ok) return stop()
       timer = setTimeout(step, Math.max(100, Math.min(2147483647, Number(item.delay) || 0)))
@@ -66,4 +76,48 @@ export function updateHistory(list, text, limit) {
 export function historyMatches(list, draft) {
   const query = draft.trim().toLowerCase()
   return list.filter((item) => item.toLowerCase().includes(query))
+}
+
+// -1 表示按主线的显示容量换算。显式 0 关闭回滚，不能被默认值覆盖。
+export function scrollbackLines(limit, mb) {
+  if (limit !== -1) return limit
+  const size = Number.isFinite(mb) && mb > 0 ? mb : 30
+  return Math.max(10000, Math.min(200000, Math.round(size * 4000)))
+}
+
+// 断线 → 有限退避 → 核对原连接 → 尝试重连。关页、手动操作和改目标均使旧任务失效。
+export function createReconnect(eligible, attempt) {
+  let generation = 0,
+    timer
+  function cancel() {
+    generation++
+    clearTimeout(timer)
+  }
+  function start() {
+    cancel()
+    const ticket = generation
+    function schedule(count) {
+      timer = setTimeout(
+        async () => {
+          if (ticket !== generation || !eligible()) return
+          const connected = await attempt()
+          if (!connected && ticket === generation && count < 5) schedule(count + 1)
+        },
+        1000 * 2 ** count
+      )
+    }
+    schedule(0)
+  }
+  return { start, cancel }
+}
+
+export function decodeHistory(bytes, encoding) {
+  if (encoding === 'hex')
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0').toUpperCase()).join(' ')
+  if (encoding === 'latin1' || encoding === 'ascii')
+    return Array.from(bytes, (b) =>
+      encoding === 'ascii' && b > 127 ? '�' : String.fromCharCode(b)
+    ).join('')
+  const aliases = { utf16le: 'utf-16le', utf16be: 'utf-16be', latin2: 'iso-8859-2' }
+  return new TextDecoder(aliases[encoding] || encoding).decode(bytes)
 }

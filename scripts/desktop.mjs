@@ -112,7 +112,7 @@ let app = join(
 )
 const executableBytes = statSync(app).size
 console.log('桌面可执行文件', executableBytes, 'bytes')
-let product, unpacked
+let product, unpacked, testedCli
 if (mode === 'package') {
   const started = Date.now()
   const format = { darwin: 'app', win32: 'nsis', linux: 'deb' }[process.platform]
@@ -148,6 +148,14 @@ if (mode === 'package') {
       options
     )
   cli('prepare', bundleDir)
+  const sidecar = join(bundleDir, 'target/sidecar')
+  const binaries = readdirSync(sidecar).filter(
+    (name) =>
+      name.startsWith(process.arch === 'arm64' ? 'cx-aarch64-' : 'cx-x86_64-') &&
+      name.includes({ darwin: 'apple-darwin', win32: 'windows', linux: 'linux' }[process.platform])
+  )
+  if (binaries.length !== 1) throw Error('无法确定当前打包的 cx')
+  testedCli = join(sidecar, binaries[0])
   execFileSync(
     process.execPath,
     [
@@ -265,13 +273,15 @@ if (mode === 'test' || mode === 'package') {
       checkDesktopMcp(
         fixture.dir,
         child,
-        process.platform === 'win32' ? undefined : env.SCX_LAB_PTY
+        process.platform === 'win32' ? undefined : env.SCX_LAB_PTY,
+        testedCli
       )
     ])
     if (smokeResult.status === 'rejected') throw smokeResult.reason
     // WebView 断言失败会连带终止 MCP，优先报告最先失败的断言。
     const failure = join(fixture.dir, 'smoke-failure.json')
-    if (existsSync(failure)) throw Error('窗口回归失败 ' + JSON.parse(readFileSync(failure, 'utf8')))
+    if (existsSync(failure))
+      throw Error('窗口回归失败 ' + JSON.parse(readFileSync(failure, 'utf8')))
     if (mcpResult.status === 'rejected') throw mcpResult.reason
     mcp = mcpResult.value
     const [code, signal] = smokeResult.value
@@ -301,7 +311,8 @@ if (mode === 'test' || mode === 'package') {
         windowsHide: true
       })
     } catch (error) {
-      if (existsSync(failure)) throw Error('配置恢复失败 ' + JSON.parse(readFileSync(failure, 'utf8')))
+      if (existsSync(failure))
+        throw Error('配置恢复失败 ' + JSON.parse(readFileSync(failure, 'utf8')))
       if (error.code === 'ETIMEDOUT')
         throw Error(phase + '超时，限制 ' + restoreTimeout + ' ms', { cause: error })
       throw error
@@ -344,5 +355,13 @@ if (mode === 'test' || mode === 'package') {
     Math.round(performance.now() - start),
     'ms'
   )
-  if (product) stage(cwd, product)
+  if (product) {
+    stage(cwd, product)
+    if (process.platform !== 'darwin')
+      execFileSync(
+        process.platform === 'win32' ? 'python' : 'python3',
+        ['-B', join(cwd, '../../scripts/python/portable.py'), cwd, app],
+        options
+      )
+  }
 } else if (mode === 'run') execFileSync(app, [], options)

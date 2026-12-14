@@ -4,18 +4,22 @@ export function desktopMcp(workspace) {
   let active
   const status = () => invoke('mcp_config', { settings: null, channel: new Channel() })
   let queue = Promise.resolve()
-  function apply(settings) {
+  function apply(settings, rotate = false) {
     const task = queue.then(async () => {
       const channel = new Channel()
       if (settings.enabled) {
         const { dispatcher } = await import('./mcpTools')
-        const handle = dispatcher(workspace, settings.accessMode)
+        const handle = dispatcher(workspace, settings.accessMode, settings.allowExport)
         channel.onmessage = async (message) => {
           const { request } = message
           const reply = (result) => invoke('mcp_reply', { request, result })
           try {
             if (!(await reply(null)) || active !== channel) return
-            const result = await handle(message, () => active === channel)
+            const result = await handle(
+              message,
+              () => active === channel,
+              () => reply(null)
+            )
             await reply(result)
           } catch {
             await reply({ isError: true, content: [{ type: 'text', text: 'MCP 请求失败' }] }).catch(
@@ -24,7 +28,7 @@ export function desktopMcp(workspace) {
           }
         }
       }
-      const result = await invoke('mcp_config', { settings, channel })
+      const result = await invoke('mcp_config', { settings, channel, rotate })
       active = settings.enabled ? channel : undefined
       return result
     })
@@ -34,7 +38,7 @@ export function desktopMcp(workspace) {
   return {
     async restore() {
       const current = await status()
-      if (current.settings.enabled && !current.enabled) await apply(current.settings)
+      if (current.settings.enabled && !active) await apply(current.settings)
     },
     status,
     async saveSettings(settings) {
@@ -44,7 +48,7 @@ export function desktopMcp(workspace) {
     async rotateToken() {
       const current = await status()
       if (!current.enabled) return null
-      return (await apply(current.settings)).token
+      return (await apply(current.settings, true)).token
     },
     async importTemplate() {
       const raw = await invoke('import_template')
@@ -81,6 +85,16 @@ export function desktopMcp(workspace) {
         await invoke('mcp_lab', { phase: 'rotate' })
         config = await apply({ ...config.settings, accessMode: 'full' })
         await invoke('mcp_lab', { phase: 'full' })
+        const port = (await invoke('smoke_ports')).ftp
+        await invoke('ftp_request', {
+          request: { action: 'connect', host: '127.0.0.1', port, user: 'lab', password: 'fixture' }
+        })
+        try {
+          config = await apply({ ...config.settings, allowExport: true })
+          await invoke('mcp_lab', { phase: 'upload' })
+        } finally {
+          await invoke('ftp_request', { request: { action: 'disconnect' } })
+        }
       } finally {
         await apply({ ...config.settings, enabled: false })
       }

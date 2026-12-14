@@ -1,7 +1,9 @@
 //! 命令行宿主。真实端口由系统枚举，回放和预演不调用枚举，显式 PTY 测试也不扫描设备。
 use crate::{
-    args::{PortArgs, Send},
-    invalid, output, problem, signals, stopped, STOP,
+    args::{PortArgs, Request, Send},
+    invalid, output, problem,
+    request::{Frame, Plan},
+    signals, stopped,
 };
 use anyhow::{ensure, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -10,12 +12,12 @@ use scx_core::{
     ports::{self, Port, Scan},
     preferences::{self, SerialPreferences},
     serial::{driver::Device, Codec},
-    session, storage, wire,
+    storage, wire,
 };
 use serde_json::{json, Value};
 use std::{
     fs::File,
-    io::{self, BufRead, Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -109,9 +111,10 @@ pub fn list(
 }
 
 pub struct Target {
-    dir: PathBuf,
-    port: Port,
-    prefs: SerialPreferences,
+    pub dir: PathBuf,
+    pub port: Port,
+    pub prefs: SerialPreferences,
+    pub source: &'static str,
 }
 impl Target {
     pub fn resolve(root: Option<PathBuf>, args: &PortArgs, offline: bool) -> Result<Self> {
@@ -120,18 +123,33 @@ impl Target {
         let id = target.to_ascii_uppercase();
         let number = id.strip_prefix("COM").unwrap_or(&id);
         let numeric = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
-        if target.trim().is_empty() {
-            return Err(invalid("目标不能为空"));
+        if target == "-" || target.trim().is_empty() {
+            return Err(invalid("目标不能为空或 -，标准输入目标仅限 rec"));
         }
         let profile = if numeric || target.starts_with('/') {
             None
         } else {
             preferences::profile(&dir, target).map_err(missing)?
         };
+        if profile
+            .as_ref()
+            .is_some_and(|v| v["name"].as_str().is_none_or(|s| s.trim().is_empty()))
+        {
+            return Err(missing("串口连接缺少有效路径"));
+        }
         let raw = profile
             .as_ref()
             .and_then(|p| p["name"].as_str())
             .unwrap_or(target);
+        let mut source = if profile.is_some() {
+            "profile"
+        } else if numeric {
+            "number"
+        } else if target.starts_with("/dev/") {
+            "path"
+        } else {
+            "unresolved"
+        };
         let path = if offline && numeric {
             let n = number.parse::<usize>().map_err(invalid)?;
             if n == 0 {
@@ -142,6 +160,9 @@ impl Target {
             } else {
                 ports::cached_path(&dir, n).map_err(invalid)?
             };
+            if saved.is_some() {
+                source = "cache";
+            }
             saved.unwrap_or_else(|| format!("COM{n}"))
         } else {
             raw.into()
@@ -214,7 +235,12 @@ impl Target {
         if !prefs.valid() || args.rts.is_some() && prefs.params.flow_control == "hardware" {
             return Err(invalid("串口参数无效，硬件流控时不能手动控制 RTS"));
         }
-        Ok(Self { dir, port, prefs })
+        Ok(Self {
+            dir,
+            port,
+            prefs,
+            source,
+        })
     }
     pub fn open(&self) -> Result<Device> {
         let path = &self.port.path;
@@ -231,9 +257,15 @@ impl Target {
             .map_err(|e| {
                 let lower = e.to_ascii_lowercase();
                 let code = if e.contains("占用")
-                    || ["denied", "busy", "permission", "access is"]
-                        .iter()
-                        .any(|w| lower.contains(w))
+                    || [
+                        "denied",
+                        "busy",
+                        "permission",
+                        "access is",
+                        "exclusive lock",
+                    ]
+                    .iter()
+                    .any(|w| lower.contains(w))
                 {
                     4
                 } else if e.contains("离线") {
@@ -256,7 +288,7 @@ impl Target {
             ),
         )
     }
-    fn marker(&self, until: Option<&str>) -> Result<Option<Vec<u8>>> {
+    pub fn marker(&self, until: Option<&str>) -> Result<Option<Vec<u8>>> {
         let codec = Codec::new(&self.prefs.params).map_err(invalid)?;
         until
             .map(|s| {
@@ -268,30 +300,8 @@ impl Target {
             })
             .transpose()
     }
-    fn reply(&self, json: bool, raw: bool, length: usize, reply: session::Reply) -> Result<u8> {
-        if json {
-            println!(
-                "{}",
-                json!({"target":self.port.path,"sent":length,"received":reply.data.len(),"base64":STANDARD.encode(&reply.data),"reason":reply.reason})
-            )
-        } else {
-            let mut out = io::stdout().lock();
-            if raw {
-                out.write_all(&reply.data)?
-            } else {
-                let mut codec = Codec::new(&self.prefs.params).map_err(invalid)?;
-                codec.set_hex(false);
-                out.write_all(codec.display(&reply.data))?;
-            }
-            out.flush()?;
-        }
-        if reply.status != 0 {
-            eprintln!("cx: {}", reply.reason)
-        }
-        Ok(reply.status)
-    }
 }
-fn delay(d: Duration) {
+pub fn delay(d: Duration) {
     let start = Instant::now();
     while !stopped() && start.elapsed() < d {
         std::thread::sleep(
@@ -301,7 +311,30 @@ fn delay(d: Duration) {
     }
 }
 pub fn send(root: Option<PathBuf>, args: Send, json: bool) -> Result<u8> {
-    let target = Target::resolve(root, &args.port, args.dry_run)?;
+    let remote = args
+        .session
+        .as_deref()
+        .map(|id| crate::background::connect(root.clone(), id))
+        .transpose()?;
+    let target = if let Some((target, _)) = remote.as_ref() {
+        let mut prefs = target.prefs.clone();
+        if let Some(e) = &args.port.eol {
+            prefs.auto_newline = e != "none";
+            if prefs.auto_newline {
+                prefs.line_ending = e.to_ascii_uppercase();
+            }
+        }
+        Target {
+            dir: target.dir.clone(),
+            prefs,
+            port: target.port.clone(),
+            source: "session",
+        }
+    } else if args.port.target.contains("://") {
+        crate::network::target(&args.port)?
+    } else {
+        Target::resolve(root, &args.port, args.dry_run)?
+    };
     let bytes = if args.raw {
         let mut v = Vec::new();
         io::stdin()
@@ -326,38 +359,42 @@ pub fn send(root: Option<PathBuf>, args: Send, json: bool) -> Result<u8> {
         )
         .map_err(invalid)?
     };
-    let marker = target.marker(args.until.as_deref())?;
-    if args.dry_run {
-        let hex = wire::hex(&bytes);
-        output(
-            json,
-            json!({"hex":hex,"bytes":bytes.len(),"count":args.count.get()}),
-            &hex,
-        )?;
-        return Ok(0);
+    let eol = if args.raw || args.hex && args.port.eol.is_none() {
+        "none"
+    } else {
+        target.prefs.ending()
+    };
+    let step = Frame::new(
+        bytes,
+        args.every.unwrap_or(Duration::from_millis(100)),
+        if args.raw {
+            "raw"
+        } else if args.hex {
+            "hex"
+        } else {
+            "text"
+        },
+        eol,
+        args.crc.as_deref(),
+        args.request.crc_order.as_deref(),
+        false,
+    )?;
+    let plan = Plan {
+        requested: &args.port.target,
+        steps: vec![step],
+        count: args.count.get(),
+        group: false,
+        raw: args.raw,
+        json,
+        dry: args.dry_run,
+        request: args.request,
+    };
+    if let Some((_, mut link)) = remote {
+        link.acquire()?;
+        return plan.connected(target, &mut link);
     }
-    signals()?;
-    let mut device = target.open()?;
-    for n in 0..args.count.get() {
-        if n > 0 {
-            delay(args.every.unwrap_or(Duration::from_millis(100)))
-        }
-        let reply = session::exchange(
-            &mut device,
-            &bytes,
-            marker.as_deref(),
-            args.timeout,
-            args.no_wait,
-            &STOP,
-        )?;
-        let code = target.reply(json, args.raw, bytes.len(), reply)?;
-        if code != 0 {
-            return Ok(code);
-        }
-    }
-    Ok(0)
+    plan.execute(target)
 }
-
 fn book(dir: &Path) -> Result<Book> {
     let path = dir.join("commands.json");
     if !path.try_exists()? {
@@ -367,8 +404,24 @@ fn book(dir: &Path) -> Result<Book> {
     b.validate().map_err(invalid)?;
     Ok(b)
 }
-pub fn commands(root: Option<PathBuf>, json: bool) -> Result<()> {
+pub fn commands(
+    root: Option<PathBuf>,
+    json: bool,
+    action: &str,
+    name: Option<String>,
+) -> Result<()> {
     let b = book(&paths(root)?.0)?;
+    if (action == "show") != name.is_some() {
+        return Err(invalid("用法 cx cmd ls 或 cx cmd show <组名>"));
+    }
+    if let Some(name) = name {
+        let rows:Vec<_>=b.serial_group(&name).map_err(missing)?.iter().enumerate()
+            .map(|(i,p)|json!({
+                "step":i+1,"name":p.name,"delay":p.delay.max(100),
+                "hexMode":p.hex_mode.unwrap_or(false),"appendNewline":p.append_newline,"appendCrc":p.append_crc
+            })).collect();
+        return output(json, json!(rows), serde_json::to_string_pretty(&rows)?);
+    }
     let groups: Vec<Value> = b
         .groups
         .iter()
@@ -384,7 +437,7 @@ pub fn commands(root: Option<PathBuf>, json: bool) -> Result<()> {
         })
         .collect();
     if json {
-        println!("{}", json!(groups))
+        output(true, json!(groups), "")?
     } else {
         for g in groups {
             println!("{}\t{}", g["name"], g["commands"])
@@ -392,71 +445,75 @@ pub fn commands(root: Option<PathBuf>, json: bool) -> Result<()> {
     }
     Ok(())
 }
-pub struct Repeat {
-    pub count: u64,
-    pub dry_run: bool,
-    pub until: Option<String>,
-    pub timeout: Duration,
-    pub json: bool,
+pub fn group(
+    root: Option<PathBuf>,
+    args: PortArgs,
+    name: String,
+    count: u64,
+    dry: bool,
+    request: Request,
+    json: bool,
+) -> Result<u8> {
+    let target = Target::resolve(root, &args, dry)?;
+    let steps = preset_frames(&target, &name, request.crc_order.as_deref())?;
+    Plan {
+        requested: &args.target,
+        steps,
+        count,
+        group: true,
+        raw: false,
+        json,
+        dry,
+        request,
+    }
+    .execute(target)
 }
-pub fn group(root: Option<PathBuf>, args: PortArgs, name: String, opts: Repeat) -> Result<u8> {
-    let target = Target::resolve(root, &args, opts.dry_run)?;
+fn preset_frames(target: &Target, name: &str, order: Option<&str>) -> Result<Vec<Frame>> {
     let b = book(&target.dir)?;
     // 在打开设备前校验整组，防止中途才发现下一帧无法编码。
     let steps = b
-        .serial_group(&name)
+        .serial_group(name)
         .map_err(missing)?
         .into_iter()
         .map(|p| {
-            wire::frame(
-                &target.prefs.params,
-                &p.command,
-                false,
-                target.prefs.ending(),
-                None,
+            let binary = p.hex_mode.unwrap_or(false);
+            let newline = p
+                .append_newline
+                .unwrap_or(!binary && target.prefs.auto_newline);
+            let eol = if newline {
+                &target.prefs.line_ending
+            } else {
+                "none"
+            };
+            let crc = (binary && p.append_crc == Some(true)).then_some({
+                match target.prefs.crc_method.as_deref() {
+                    Some("BCC(异或校验)") => "bcc",
+                    Some("LRC(纵向冗余校验)" | "累加和校验( 0x100 - Sum 的差值)") => {
+                        "lrc"
+                    }
+                    Some("累加和校验") => "sum8",
+                    None | Some("crc16modbus") => "CRC-16/MODBUS",
+                    Some(method) => method,
+                }
+            });
+            let bytes =
+                wire::frame(&target.prefs.params, &p.command, binary, eol, crc).map_err(invalid)?;
+            Frame::new(
+                bytes,
+                Duration::from_millis(p.delay.max(100).into()),
+                if binary { "hex" } else { "text" },
+                eol,
+                crc,
+                order,
+                true,
             )
-            .map(|v| (v, p.delay.max(100)))
-            .map_err(invalid)
         })
         .collect::<Result<Vec<_>>>()?;
-    if opts.dry_run {
-        for (frame, delay) in steps {
-            output(
-                opts.json,
-                json!({"hex":wire::hex(&frame),"delay":delay}),
-                wire::hex(&frame),
-            )?
-        }
-        return Ok(0);
-    }
-    let marker = target.marker(opts.until.as_deref())?;
-    signals()?;
-    let mut device = target.open()?;
-    let mut wait = Duration::ZERO;
-    for _ in 0..opts.count {
-        for (i, (bytes, ms)) in steps.iter().enumerate() {
-            delay(wait);
-            let r = session::exchange(
-                &mut device,
-                bytes,
-                marker.as_deref(),
-                opts.timeout,
-                marker.is_none(),
-                &STOP,
-            )?;
-            let status = target.reply(opts.json, false, bytes.len(), r)?;
-            if status != 0 {
-                eprintln!("命令组在第 {} 项停止", i + 1);
-                return Ok(status);
-            }
-            wait = Duration::from_millis((*ms).into());
-        }
-    }
-    Ok(0)
+    Ok(steps)
 }
 
 pub fn interactive(root: Option<PathBuf>, args: PortArgs, json: bool) -> Result<()> {
-    let mut target = Target::resolve(root, &args, false)?;
+    let mut target = Target::resolve(root.clone(), &args, false)?;
     signals()?;
     let mut port = target.open()?;
     eprintln!(
@@ -468,36 +525,133 @@ pub fn interactive(root: Option<PathBuf>, args: PortArgs, json: bool) -> Result<
     );
     let mut codec = Codec::new(&target.prefs.params).map_err(invalid)?;
     let (tx, rx) = std::sync::mpsc::sync_channel(16);
-    std::thread::spawn(move || {
-        for line in io::stdin().lock().lines() {
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
+    #[cfg(unix)]
+    let guard = crate::editor::enable();
+    #[cfg(unix)]
+    let edit = guard.is_some();
+    #[cfg(not(unix))]
+    let edit = false;
+    std::thread::spawn(move || crate::editor::input(tx, edit));
+    let mut sent = 0usize;
+    let mut received = 0usize;
+    let mut recording: Option<(PathBuf, File, u64)> = None;
+    let mut history = std::collections::VecDeque::new();
     let mut buf = [0; 4096];
     while !stopped() {
         match rx.try_recv() {
             Ok(line) => {
                 let line = line?;
                 // 本地命令优先解析，双斜线转义为实际发送内容。
+                if crate::editor::remember(&line) {
+                    if history.len() == 100 {
+                        history.pop_front();
+                    }
+                    history.push_back(line.clone());
+                }
                 match line.as_str() {
+                    "/status" | "/stats" => eprintln!(
+                        "{} {} baud {} {} TX={sent} RX={received}",
+                        target.port.path,
+                        target.prefs.baud,
+                        target.prefs.params.encoding,
+                        target.prefs.ending()
+                    ),
+                    "/history" => {
+                        eprintln!("{}", history.iter().cloned().collect::<Vec<_>>().join("\n"))
+                    }
+                    "/clear" => history.clear(),
+                    "/cmd" => {
+                        if let Err(e) = commands(Some(target.dir.clone()), json, "ls", None) {
+                            eprintln!("{e}")
+                        }
+                    }
+                    "/reconnect" => {
+                        let next = Target::resolve(root.clone(), &args, false);
+                        if !next.is_ok_and(|v| {
+                            v.port.path == target.port.path
+                                && v.port.serial_number == target.port.serial_number
+                                && v.port.vendor_id == target.port.vendor_id
+                                && v.port.product_id == target.port.product_id
+                        }) {
+                            eprintln!("设备身份变化，拒绝重连");
+                            continue;
+                        }
+                        drop(port);
+                        port = target.open()?;
+                        codec = Codec::new(&target.prefs.params).map_err(invalid)?;
+                        eprintln!("已重连");
+                    }
+                    s if s.starts_with("/set baud ") => {
+                        let Ok(n) = s[10..].parse::<u32>() else {
+                            eprintln!("无效波特率");
+                            continue;
+                        };
+                        match port.apply(scx_core::serial::Update::Baud(n)) {
+                            Ok(()) => target.prefs.baud = n,
+                            Err(e) => eprintln!("{e}"),
+                        }
+                    }
+                    s if s.starts_with("/rec start ") => {
+                        if recording.is_some() {
+                            eprintln!("正在录制");
+                            continue;
+                        }
+                        let path = PathBuf::from(&s[11..]);
+                        match File::create_new(&path) {
+                            Ok(f) => recording = Some((path, f, 0)),
+                            Err(e) => eprintln!("录制失败 {e}"),
+                        }
+                    }
+                    "/rec stop" => {
+                        if let Some((path, _, bytes)) = recording.take() {
+                            eprintln!("{} {bytes} bytes", path.display())
+                        }
+                    }
+                    s if s.starts_with("/run ") => {
+                        let steps = match preset_frames(&target, &s[5..], None) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                eprintln!("{e}");
+                                continue;
+                            }
+                        };
+                        let mut wait = Duration::ZERO;
+                        for step in steps {
+                            delay(wait);
+                            let mut pos = 0;
+                            while pos < step.bytes.len() && !stopped() {
+                                let n = port.send(&step.bytes[pos..])?;
+                                ensure!(n > 0, "写入中断");
+                                pos += n;
+                                sent += n;
+                            }
+                            wait = step.delay;
+                        }
+                    }
                     "/exit" | "/quit" => break,
                     "/help" => {
-                        eprintln!("/exit  /hex 01 03  /view hex|text");
+                        eprintln!("/exit  /hex 01 03  /view hex|text  /status  /history  /clear  /cmd  /run <组名>");
+                        eprintln!(
+                            "/stats  /set baud <速率>  /reconnect  /rec start <新路径>  /rec stop"
+                        );
                         eprintln!("/set eol crlf|cr|lf|none  /save  //发送斜杠");
                     }
                     "/view hex" => codec.set_hex(true),
                     "/view text" => codec.set_hex(false),
                     "/save" => {
                         let row = (target.port.path.clone(), target.prefs.clone());
-                        preferences::merge(&target.dir, [row].into(), false)
-                            .map_err(anyhow::Error::msg)?;
+                        if let Err(e) = preferences::merge(&target.dir, [row].into(), false) {
+                            eprintln!("保存失败 {e}");
+                            continue;
+                        }
                         eprintln!("已保存串口偏好")
                     }
                     s if s.starts_with("/set eol ") => {
                         let e = &s[9..];
-                        wire::ending(e).map_err(invalid)?;
+                        if let Err(e) = wire::ending(e) {
+                            eprintln!("{e}");
+                            continue;
+                        }
                         target.prefs.auto_newline = !e.eq_ignore_ascii_case("none");
                         if target.prefs.auto_newline {
                             target.prefs.line_ending = e.to_ascii_uppercase()
@@ -517,12 +671,18 @@ pub fn interactive(root: Option<PathBuf>, args: PortArgs, json: bool) -> Result<
                                 target.prefs.ending(),
                             )
                         };
-                        let data = wire::frame(&target.prefs.params, text, hex, eol, None)
-                            .map_err(invalid)?;
+                        let data = match wire::frame(&target.prefs.params, text, hex, eol, None) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                eprintln!("{e}");
+                                continue;
+                            }
+                        };
                         let mut pos = 0;
                         while pos < data.len() && !stopped() {
                             let n = port.send(&data[pos..])?;
                             ensure!(n > 0, "写入中断");
+                            sent += n;
                             pos += n
                         }
                     }
@@ -534,7 +694,23 @@ pub fn interactive(root: Option<PathBuf>, args: PortArgs, json: bool) -> Result<
         match port.read(&mut buf) {
             Ok(0) => anyhow::bail!("设备已断开"),
             Ok(n) => {
-                if json {
+                received += n;
+                if let Some((path, file, bytes)) = &mut recording {
+                    if let Err(e) = file.write_all(&buf[..n]) {
+                        eprintln!("录制中止 {} 已确认 {bytes} 字节 {e}", path.display());
+                        recording = None;
+                    } else {
+                        *bytes += n as u64;
+                    }
+                }
+                if crate::events::enabled() {
+                    crate::events::emit(
+                        "item",
+                        json!({"base64":STANDARD.encode(&buf[..n])}),
+                        0,
+                        "",
+                    )?;
+                } else if json {
                     println!("{}", json!({"base64":STANDARD.encode(&buf[..n])}))
                 } else {
                     let mut out = io::stdout().lock();
@@ -551,6 +727,9 @@ pub fn interactive(root: Option<PathBuf>, args: PortArgs, json: bool) -> Result<
                 ) => {}
             Err(e) => return Err(e.into()),
         }
+    }
+    if crate::events::enabled() {
+        crate::events::emit("summary", json!({"sent":sent,"received":received}), 0, "")?;
     }
     Ok(())
 }

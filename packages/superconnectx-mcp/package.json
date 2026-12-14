@@ -7,7 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./cli": "./src/cli.ts",
-    "./cli.js": "./src/cli.ts",
+    "./cli.js": { "types": "./src/cli.ts", "default": "./dist/cli.js" },
     "./server": "./src/server.ts",
     "./transports": "./src/transports.ts",
     "./templates": "./src/templates.ts",
@@ -20,6 +20,7 @@
     "./native-facade": "./src/native-facade.ts"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsc -p tsconfig.json && node --test"
   },

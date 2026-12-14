@@ -2,13 +2,21 @@ import { ref } from 'vue'
 import { i18n } from '@renderer/locales'
 const defaults = {
   language: 'zh-CN',
+  minimizeToTray: false,
+  preventSleep: false,
+  logPath: '',
+  maxLogAgeDays: 0,
+  maxLogCount: 0,
+  exportTimeRange: 0,
+  autoBackup: true,
+  backupInterval: 30,
   autoCheckUpdate: true,
-  maxDisplayText: 4,
+  maxDisplayText: 30,
   autoScrollToast: false,
   notificationDuration: 3000,
   logFileName: '%C-%Y%MM%DD-%hh%mm%ss',
   syntaxRuleGroups: [],
-  terminalHistoryLines: 10000,
+  terminalHistoryLines: -1,
   autoScrollOnFocus: true,
   autoScrollAfterSend: false,
   clearInputAfterSend: false,
@@ -52,12 +60,18 @@ export async function loadSettings(persist) {
   }
   if (saved) apply(saved)
   if (!desktop) return
+  const maintain = () =>
+    maintenance('auto').catch((e) =>
+      window.dispatchEvent(new CustomEvent('settings-save-failed', { detail: String(e) }))
+    )
+  maintain()
+  setInterval(maintain, 3600000)
   // 仅在第一次升级时接收预览版的回滚设置，已保存的设置优先。
   const history = localStorage.getItem('scx.history')
   if (!saved && history !== null && [0, 1000, 3000, 10000].includes(Number(history)))
     preferences.value.terminalHistoryLines = Number(history)
   const last = localStorage.getItem('scx.settingsCategory')
-  category = ['serial', 'history', 'log', 'mcp', 'syntax'].includes(last) ? last : 'basic'
+  category = ['serial', 'history', 'log', 'mcp', 'syntax', 'backup'].includes(last) ? last : 'basic'
 }
 export async function saveBaudRates(rates) {
   const value = await settingsStore.getSettings()
@@ -69,7 +83,43 @@ export async function saveBaudRates(rates) {
 }
 export const syntaxMatches = (rules, lines) =>
   window.__TAURI__.core.invoke('syntax_matches', { rules, lines })
+const backupKeys = [
+  'scx.serial',
+  'scx.shortcuts',
+  'scx.sent.loop',
+  'scx.sent.serial',
+  'scx.sent.tcp',
+  'scx.sent.udp'
+]
+export async function maintenance(action, options = {}) {
+  if (desktop && ['backup', 'auto', 'restore', 'importZip', 'exportZip'].includes(action)) {
+    options.defaults = preferences.value
+    if (action !== 'exportZip')
+      options.ui = Object.fromEntries(
+        backupKeys.map((key) => [
+          key,
+          JSON.parse(localStorage.getItem(key) || (key === 'scx.serial' ? '{}' : '[]'))
+        ])
+      )
+  }
+  return window.__TAURI__.core.invoke('maintenance', { action, ...options })
+}
 export const settingsStore = {
+  cleanupLogs: () => maintenance('cleanup'),
+  chooseLogDirectory: () => maintenance('folder'),
+  getBackupList: () => maintenance('list'),
+  getNextBackupDate: (interval) => maintenance('next', { interval }),
+  performBackup: () => maintenance('backup'),
+  async restoreBackup(date) {
+    const result = await maintenance('restore', { date })
+    if (result.success) {
+      for (const key of backupKeys) {
+        if (result.ui?.[key]) localStorage.setItem(key, JSON.stringify(result.ui[key]))
+      }
+      window.location.reload()
+    }
+    return result
+  },
   syntaxMatches,
   getDefaultSettings: async () => structuredClone(defaults),
   getSettings: async () => JSON.parse(JSON.stringify(preferences.value)),

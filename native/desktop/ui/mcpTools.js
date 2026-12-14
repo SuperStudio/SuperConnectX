@@ -1,3 +1,4 @@
+import { binaryPayload } from '../../../packages/superconnectx-mcp/src/payload'
 import { registerBuiltins, z } from '../../../packages/superconnectx-mcp/src/builtins'
 import { normalizeTemplate } from '../../../packages/superconnectx-mcp/src/template-schema'
 import { WriteLeaseManager } from '../../../packages/superconnectx-mcp/src/leases'
@@ -37,8 +38,8 @@ const write = new Set([
   'session_send_and_wait',
   'session_run_template_command'
 ])
-function supported(name, mode) {
-  if (name === 'session_upload_file') return false
+function supported(name, mode, allowExport) {
+  if (name === 'session_upload_file') return mode === 'full' && allowExport
   if (name === 'session_stop') return mode === 'full'
   return !write.has(name) || mode !== 'read-only'
 }
@@ -48,16 +49,19 @@ function result(requestId, data, isError = false) {
 }
 
 // 每个客户端单独绑定写租约。客户端自报相同的 ownerId 也不能借用别人的会话。
-export function dispatcher(workspace, mode) {
+export function dispatcher(workspace, mode, allowExport = false) {
+  const pending = new Map()
+  let ftpId
   const leases = new WriteLeaseManager()
   const available = () => (workspace.testing() ? [generic] : templates())
   const tools = new Map()
   const schema = []
   const clients = new Map()
   const owner = (client, name) => client + '/' + name
-  function facade(client, valid) {
+  function facade(client, valid, live) {
     function current(sessionId) {
       if (!valid()) throw Error('MCP 权限已变更')
+      if (sessionId === ftpId && ftpId) return ftpId
       const session = workspace.list().find((s) => s.sessionId === sessionId)
       if (!session) throw Error('Session not found')
       return Number(sessionId)
@@ -72,15 +76,17 @@ export function dispatcher(workspace, mode) {
     }
     const tail = (id, maxBytes = 1048576) => read(id, { maxLines: 10000, maxBytes })
     const getTemplate = (id) => available().find((t) => t.id === id)
-    async function send(sessionId, text, wait) {
+    async function send(sessionId, text, wait, options) {
       const id = current(sessionId)
+      const bytes = binaryPayload(text, options?.encoding)
+      const payload = bytes ? { data: Array.from(bytes) } : { text }
       if (!wait) {
-        await invoke('session_send', { id, text })
+        await invoke('session_send', { id, ...payload })
         return { sessionId, success: true }
       }
       const [row, raw] = await invoke('mcp_wait', {
         id,
-        command: text,
+        ...payload,
         pattern: wait.pattern,
         regex: wait.type === 'regex',
         timeoutMs: wait.timeoutMs
@@ -96,7 +102,28 @@ export function dispatcher(workspace, mode) {
     }
     return {
       listSerialPorts: () => portsMonitor.refresh(),
-      listSessions: () => workspace.list(),
+      async listSessions() {
+        const result = workspace.list()
+        if (allowExport && mode === 'full') {
+          ftpId = await invoke('ftp_session')
+          if (ftpId)
+            result.push({
+              sessionId: ftpId,
+              connectionType: 'ftp',
+              state: 'connected',
+              name: 'FTP',
+              owner: 'user'
+            })
+        }
+        return result
+      },
+      async uploadSessionFile(sessionId, localFilePath, remoteFileName, ownerId) {
+        if (!ftpId || current(sessionId) !== ftpId) throw Error('FTP session not found')
+        const ticket = await invoke('ftp_authorize', { sessionId, localFilePath, remoteFileName })
+        if (!valid() || !(await live())) throw Error('MCP permission denied')
+        leases.assertOwner(sessionId, owner(client, ownerId))
+        return invoke('ftp_export', { ticket })
+      },
       readSession: read,
       readLogTail: read,
       async searchLogs(id, query, { maxBytes, maxMatches }) {
@@ -143,11 +170,12 @@ export function dispatcher(workspace, mode) {
         current(sessionId)
         leases.assertOwner(sessionId, owner(client, ownerId))
       },
-      sendSession: send,
+      sendSession: (id, text, options) => send(id, text, undefined, options),
       sendSessionAndWait: send,
       async startSessionPort(port, baudRate) {
         const devices = await portsMonitor.refresh()
-        const device = devices.find((p) => p.path === port || p.displayName === port)
+        const alias = /^com[0-9]+$/i.test(port) ? port.toUpperCase() : port
+        const device = devices.find((p) => p.path === alias || p.displayName === alias)
         if (!device || !valid()) throw Error('Port not found')
         return workspace.start(device.path, baudRate, valid)
       },
@@ -178,12 +206,12 @@ export function dispatcher(workspace, mode) {
   }
   // 参数定义和工具说明直接复用独立 MCP 包。桌面端不加载 Node、扩展脚本或本地文件导出器。
   registerBuiltins({}, (name, config) => {
-    if (!supported(name, mode)) return
+    if (!supported(name, mode, allowExport)) return
     const input = z.object(config.inputSchema ?? {}).strict()
     tools.set(name, input)
     schema.push({ ...config, name, inputSchema: z.toJSONSchema(input, { target: 'draft-7' }) })
   })
-  return async ({ method, client, request, params }, valid) => {
+  return async ({ method, client, request, params }, valid, live = async () => true) => {
     if (method === 'tools/list') return { tools: schema }
     const name = params?.name
     try {
@@ -191,26 +219,52 @@ export function dispatcher(workspace, mode) {
       if (!input) throw Error('MCP permission denied')
       const parsed = input.safeParse(params.arguments ?? {})
       if (!parsed.success) throw Error('Invalid tool arguments')
-      let handlers = clients.get(client)
+      // 上传的文件选择窗口会跨越请求超时，必须绑定本次请求的存活检查。
+      const upload = name === 'session_upload_file'
+      let handlers = upload ? null : clients.get(client)
       if (!handlers) {
         handlers = new Map()
-        registerBuiltins(facade(client, valid), (id, _config, handler) => {
+        registerBuiltins(facade(client, valid, live), (id, _config, handler) => {
           if (tools.has(id)) handlers.set(id, handler)
         })
-        if (clients.size >= 16) clients.delete(clients.keys().next().value)
-        clients.set(client, handlers)
+        if (!upload) {
+          if (clients.size >= 16) clients.delete(clients.keys().next().value)
+          clients.set(client, handlers)
+        }
       }
-      const data = await handlers.get(name)(parsed.data)
+      const call = () => handlers.get(name)(parsed.data)
+      let data
+      if (
+        ['session_send', 'session_send_and_wait', 'session_run_template_command'].includes(name)
+      ) {
+        // 同一会话串行，出队后再验证 HTTP 请求、当前授权和写租约。失败不阻塞后续命令。
+        const key = parsed.data.sessionId
+        const job = (pending.get(key) ?? Promise.resolve())
+          .catch(() => {})
+          .then(async () => {
+            if (!valid() || !(await live())) throw Error('MCP permission denied')
+            return call()
+          })
+        pending.set(key, job)
+        try {
+          data = await job
+        } finally {
+          if (pending.get(key) === job) pending.delete(key)
+        }
+      } else data = await call()
       return result(request, data ?? null)
     } catch (e) {
       const message = redactSensitiveText(String(e?.message ?? e)).slice(0, 250)
-      const code = /lease/i.test(message)
-        ? 'SESSION_WRITE_LOCKED'
-        : /permission|owned/i.test(message)
-          ? 'PERMISSION_DENIED'
-          : /session not found/i.test(message)
-            ? 'SESSION_NOT_FOUND'
-            : 'INTERNAL_ERROR'
+      const code =
+        /invalid (hex|base64|baud rate|mcp port|tool arguments)|unsupported encoding/i.test(message)
+          ? 'INVALID_INPUT'
+          : /lease/i.test(message)
+            ? 'SESSION_WRITE_LOCKED'
+            : /permission|owned/i.test(message)
+              ? 'PERMISSION_DENIED'
+              : /session not found/i.test(message)
+                ? 'SESSION_NOT_FOUND'
+                : 'INTERNAL_ERROR'
       return result(request, { error: { code, message, retryable: false } }, true)
     }
   }

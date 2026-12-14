@@ -108,3 +108,82 @@ test('log helpers summarize and search evidence', () => {
   assert.equal(search.matches.length, 1)
   assert.equal(search.matches[0].lineNumber, 3)
 })
+
+test('binary commands keep their encoding across SDK calls and stay out of audit summaries', async () => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
+  const audit = new MemoryAuditSink()
+  const sent = []
+  const facade = {
+    assertWriteLease(id, owner) {
+      assert.deepEqual([id, owner], ['s', 'test'])
+    },
+    async sendSession(...args) { sent.push(args); return { success: true } },
+    async sendSessionAndWait(...args) { sent.push(args); return { success: true } }
+  }
+  const server = createMcpServer(facade, { read: true, write: true }, { audit })
+  const client = new Client({ name: 'encoding-test', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  const wait = { type: 'literal', pattern: 'OK', timeoutMs: 100 }
+  try {
+    await server.connect(a)
+    await client.connect(b)
+    for (const [name, args] of [
+      ['session_send', { encoding: 'hex', command: '00FF' }],
+      ['session_send_and_wait', { encoding: 'base64', command: 'AP8=', wait }]
+    ]) {
+      const reply = await client.callTool({ name, arguments: { ...args, sessionId: 's', ownerId: 'test' } })
+      assert.ok(!reply.isError)
+    }
+    assert.deepEqual(sent, [['s', '00FF', { encoding: 'hex' }], ['s', 'AP8=', wait, { encoding: 'base64' }]])
+    assert.deepEqual(audit.events.map(event => event.summary), ['[binary:hex]', '[binary:base64]'])
+  } finally {
+    await client.close()
+    await server.close()
+  }
+})
+
+test('standalone CLI waits only for fresh input and rejects invalid writes', async () => {
+  const { NativeMcpFacade } = await import('../dist/native-facade.js')
+  const { EventEmitter } = await import('node:events')
+  const facade = new NativeMcpFacade()
+  const port = new EventEmitter()
+  const writes = []
+  port.write = (value, callback) => {
+    writes.push(value)
+    if (value === 'STALL') return
+    if (value === 'NOW') {
+      port.emit('data', Buffer.from('O'))
+      port.emit('data', Buffer.from('K\r\n'))
+    }
+    callback()
+  }
+  facade.sessions.set('s', { port, lines: ['old OK'], info: {} })
+  const wait = { type: 'literal', pattern: 'OK', timeoutMs: 50 }
+  const send = (text, options = wait) => facade.sendSessionAndWait('s', text, options)
+  await assert.rejects(send('INVALID', { ...wait, type: 'regex', pattern: '[' }), /regex/)
+  const slow = send('SLOW')
+  await assert.rejects(send('BUSY'), /busy/)
+  assert.deepEqual((await slow).response, [])
+  assert.equal((await send('NOW')).matchedLine, 'OK')
+  assert.deepEqual(writes, ['SLOW', 'NOW'])
+  assert.equal((await send('STALL')).timeout, true)
+  assert.equal(port.listenerCount('data'), 0)
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
+  const server = createMcpServer(facade, {read:true,write:true,export:true,destructive:true})
+  const client = new Client({ name:'tools', version:'1' })
+  const [a,b] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(a), client.connect(b)])
+  try {
+    const names = (await client.listTools()).tools.map(t=>t.name)
+    assert(names.includes('session_send'))
+    for(const name of ['session_start_saved','session_upload_file']){
+      assert(!names.includes(name))
+      assert((await client.callTool({ name, arguments: {} })).isError)
+    }
+  } finally {
+    await client.close()
+    await server.close()
+  }
+})

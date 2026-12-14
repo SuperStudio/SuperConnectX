@@ -33,7 +33,9 @@ fn bundled_path(path: &Path) -> bool {
         .any(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("app")))
         || path == Path::new("/usr/bin/cx")
         || path.parent().is_some_and(|dir| {
-            dir.join("superconnectx.exe").is_file() || dir.join("../superconnectx.exe").is_file()
+            dir.join("superconnectx.portable").is_file()
+                || dir.join("superconnectx.exe").is_file()
+                || dir.join("../superconnectx.exe").is_file()
         })
 }
 fn suffix() -> Result<&'static str> {
@@ -199,7 +201,9 @@ pub fn run(check: bool, yes: bool, json: bool) -> Result<()> {
     let path = std::env::current_exe()?;
     let bundled = managed(&path);
     if !check && bundled {
-        anyhow::bail!("此 cx 由完整包管理，请通过 SuperConnectX 的「检查更新」升级")
+        anyhow::bail!(
+            "此 cx 由完整包管理，请通过 SuperConnectX 的「检查更新」升级，免安装版请整包替换"
+        )
     }
     if !check && !enabled() {
         anyhow::bail!("构建未内置升级公钥，请从 https://github.com/{REPO}/releases 手动安装")

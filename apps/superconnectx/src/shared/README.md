@@ -1,11 +1,9 @@
-# Shared
+# 应用共享类型与工具
 
-主进程、预加载脚本和渲染进程共享的纯 TypeScript 类型、常量和契约。
+此目录保存 SuperConnectX 的应用级契约和纯 TypeScript 工具。
 
-## 约束
+- `SerialPortName.ts`、`SerialPortType.ts` 处理串口名称和设备类型。
+- `EmbeddedTerminal.ts`、`GpuTerminal.ts` 定义终端相关数据和接口。
+- `ipc/` 保存存储与窗口契约，`mcp/` 保存会话和模板类型，`desktop.d.ts` 提供桌面类型声明。
 
-- 不导入 `electron`、`vue`、Node.js 内置模块或任意 UI 组件。
-- 不含运行时副作用。
-- `ipc` 定义请求、响应和事件的单一类型来源。
-- `settings` 定义基础设置的模型与版本信息。
-- `workbench` 定义通用工作台的 Tab、面板和布局模型；不得包含连接、主机、串口、终端等业务字段。
+共享代码避免引入 Vue 组件、Node.js 内置模块和运行时副作用。跨应用工作台类型见 [packages/shared](../../../../packages/shared/src/workbench/)，设置和布局组件见 [foundation](../../../../packages/foundation/README.md)。当前桌面入口见 [native/desktop](../../../../native/desktop/)。

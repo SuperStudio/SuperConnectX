@@ -97,8 +97,10 @@ const project = {
       python: [
         '标准库工具',
         {
+          'portable.py': 'Windows 和 Linux 免安装包验收',
           'cx_release.py': '单文件验收与打包',
-          'test_cx.py': '隔离环境和 PTY',
+          'test_cx.py': '隔离环境、回环和 PTY',
+          'test_install.py': '安装、覆盖和移除验收',
           'serial_echo.py': '桌面打包回归的独占伪串口',
           'test_serial_echo.py': '空闲、回显和退出回收',
           'test_ci_cache.py': '构建缓存范围和旧产物隔离',
@@ -113,6 +115,7 @@ const project = {
     {
       unit: '组件和行为测试',
       integration: '协议和回放测试',
+      parity: '桌面封包与本机 cx 逐字节对比',
       reference: '隔离的旧版回归参照，禁止打包'
     }
   ],
@@ -178,7 +181,7 @@ const page = [
   '',
   '## 修改入口',
   '',
-  '- 串口协议、参数、设备别名和独占锁先改共享核心。桌面用异步会话，命令行用前台读写，二者各自管理生命周期。',
+  '- 串口协议、参数、设备别名和独占锁先改共享核心。桌面使用异步会话，CLI 支持前台直连和按需启动的后台会话。见 [cx 开发与测试](cx开发与测试.md)。',
   '- 更新源、签名和产物规则见[升级配置](应用内升级.md)。开发与回归命令见[测试与发版](自动测试与发版.md)。',
   '- 新增工作区目录时更新 [生成脚本](../scripts/docs-tree.mjs) 的职责说明，执行 `npm run docs:tree`。CI 用 `npm run docs:check` 对照真实路径、源码清单和本地文档链接。',
   ''
@@ -189,20 +192,20 @@ if (process.argv.includes('--check')) {
     page,
     '请运行 npm run docs:tree 同步目录树'
   )
+  // 新增手册和 Skill 参考页自动参与检查。删除文档时，入口中的陈旧链接也必须报错。
   const pages = [
     'README.md',
     'README_EN.md',
     'README_JP.md',
-    'doc/README.md',
-    file,
-    'doc/自动测试与发版.md',
-    'doc/应用内升级.md',
-    'doc/迁移差异审查.md',
-    'doc/Tauri桌面端.md',
-    'doc/cx命令行设计.md',
-    'doc/Rust共享核心与CLI实施方案.md',
-    'doc/MCP.md'
+    'AGENTS.md',
+    'version.md',
+    'latest.md'
   ]
+  for (const dir of ['doc', 'skills/superconnectx-cli']) {
+    for (const name of readdirSync(dir, { recursive: true })) {
+      if (name.endsWith('.md')) pages.push(join(dir, name))
+    }
+  }
   for (const p of pages) {
     for (const [, link] of readFileSync(p, 'utf8').matchAll(/\]\(([^)#\s]+)/g)) {
       if (/^[a-z]+:|^(?:\.\.\/){2,3}releases$/.test(link)) continue

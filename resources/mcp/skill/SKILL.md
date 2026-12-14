@@ -8,7 +8,7 @@ description: 使用 SuperConnectX MCP 检查串口、连接会话、设备模板
 本 Skill 只是 MCP 的使用封装（工作流 / 安全约束），**不连接设备、不启动进程**。必须配合 MCP runtime：
 
 1. **独立 CLI `scx-mcp`**：不需要打开桌面客户端；看不到 GUI 已连接会话
-2. **桌面 MCP HTTP**：客户端开着并启用后，可读取 GUI 已连接会话和日志；不能关闭 `owner=user` 会话
+2. **桌面 MCP HTTP**：客户端开着并启用后，可读取 GUI 已连接会话和日志；断开用户会话需要完整权限、写租约与明确确认
 
 安装方式见 [INSTALL.md](INSTALL.md)。
 
@@ -26,7 +26,7 @@ description: 使用 SuperConnectX MCP 检查串口、连接会话、设备模板
 4. 执行设备专用命令前先读取 `template_list`/`template_get`。
 5. 任何写入前调用 `session_acquire_write_lease`，完成后立即调用 `session_release_write_lease`。
 6. 优先使用 `session_run_template_command` 或有超时的 `session_send_and_wait`，不要执行无边界写入。
-7. `session_stop` 和文件上传必须要求用户明确确认。
+7. 调用 `session_stop` 前必须取得用户明确确认。仅桌面完整权限开启文件上传后可上传至 FTP，还需租约和用户选定文件。
 
 ## 证据输出格式（Evidence format）
 

@@ -26,9 +26,18 @@ type Result<T> = std::result::Result<T, String>;
 pub struct Registry {
     active: HashMap<u32, Connection>,
     stopped: bool,
-    files: HashMap<u32, SharedFiles>,
+    pub(crate) files: HashMap<u32, SharedFiles>,
 }
 pub type Sessions = Arc<Mutex<Registry>>;
+pub fn protected_files(state: &Sessions) -> Result<std::collections::HashSet<std::path::PathBuf>> {
+    let registry = state.lock().map_err(err)?;
+    let mut paths = std::collections::HashSet::new();
+    for handle in registry.files.values() {
+        let files = handle.lock().map_err(err)?;
+        paths.extend(files.parts.iter().chain(&files.raw).cloned());
+    }
+    Ok(paths)
+}
 pub fn has_active(state: &Sessions) -> Result<bool> {
     Ok(!state.lock().map_err(err)?.active.is_empty())
 }
@@ -38,6 +47,8 @@ struct Screen {
     grid: EmbeddedTerminal,
     journal: Option<Journal>,
     redaction: crate::redaction::InputGuard,
+    // 仅串口保留最近 64 KiB，供用户按需查看原始接收快照。
+    recent: Option<std::collections::VecDeque<u8>>,
     codec: crate::serial::Codec,
     mcp_reply: Option<SyncSender<Vec<u8>>>,
     // 接收队列满时发送端会提前释放。等待端退出前不能让下一个请求占用同一槽位。
@@ -51,6 +62,7 @@ struct Screen {
 }
 #[derive(Serialize)]
 pub struct Frame {
+    alternate: bool,
     // 搜索和选区坐标属于当前网格。日志模式没有网格，不增加日志帧的数据量。
     #[serde(skip_serializing_if = "Option::is_none")]
     size: Option<(u32, u32)>,
@@ -79,9 +91,12 @@ pub struct Frame {
 impl Screen {
     fn receive(&mut self, data: &[u8]) -> io::Result<()> {
         // 串口设备可能会回显输入，禁止把 VT 查询的应答自动写回设备。
+        if let Some(window) = &mut self.recent {
+            append_recent(window, data);
+        }
         let decoded = self.codec.display(data);
+        self.redaction.observe(data);
         if let Some(j) = &mut self.journal {
-            self.redaction.observe(data);
             j.receive(decoded)?;
         }
         // 只有等待命令应答时才复制新接收的字节，队列拥塞不能阻塞真实采集。
@@ -104,6 +119,7 @@ impl Screen {
         let lines = after.and_then(|seq| self.journal.as_ref().map(|j| j.after(seq)));
         if let Some(lines) = lines {
             return Some(Frame {
+                alternate: false,
                 size: None,
                 lines: Some(lines),
                 highlight: None,
@@ -125,6 +141,7 @@ impl Screen {
         }
         let f = self.grid.render_frame();
         Some(Frame {
+            alternate: self.grid.alternate(),
             size: Some(self.grid.size()),
             lines: None,
             highlight: self.grid.highlight(),
@@ -167,6 +184,7 @@ impl Display {
 }
 // 收到驱动写入成功的回执后再更新“已发送”，写入失败时通道关闭唤醒等待者。
 struct Packet {
+    direct: bool,
     data: Vec<u8>,
     text: Option<String>,
     done: tokio::sync::oneshot::Sender<bool>,
@@ -178,7 +196,7 @@ fn confirm(packet: Packet, screen: &Display) -> io::Result<()> {
         .text
         .as_deref()
         .is_some_and(|text| s.redaction.mask(text));
-    if let Some(j) = &mut s.journal {
+    if let Some(j) = s.journal.as_mut().filter(|_| !packet.direct) {
         let label = match packet.text {
             Some(_) if masked => "***".to_owned(),
             Some(text) => text.trim_end_matches(['\r', '\n']).to_owned(),
@@ -459,9 +477,14 @@ pub async fn session_open(
         files.lock().unwrap().raw = path.clone();
         let log_port = match &endpoint {
             Endpoint::Serial { name, .. } => Some(name.clone()),
+            Endpoint::Tcp { host, port }
+            | Endpoint::Udp { host, port }
+            | Endpoint::Telnet { host, port, .. }
+            | Endpoint::Ssh { host, port, .. } => Some(format!("{host}-{port}")),
             Endpoint::Loop if is_smoke() => Some("loop".into()),
             _ => None,
         };
+        let keep_recent = matches!(&endpoint, Endpoint::Serial { .. });
         let port = match endpoint {
             Endpoint::Serial { name, baud, params } => {
                 let ports = list()?;
@@ -483,19 +506,24 @@ pub async fn session_open(
             Some(p) => Box::new(BufWriter::with_capacity(65536, new_log(&p).map_err(err)?)),
             None => Box::new(io::sink()),
         };
+        let config_root = crate::profiles::directory(&app)?;
+        files.lock().map_err(err)?.catalog = Some(config_root.clone());
         let journal = match (journal, log_port) {
             (Some(options), Some(name)) => Some(
-                Journal::new(
-                    options,
-                    files.clone(),
-                    &crate::profiles::directory(&app)?.join("logs"),
-                    &name,
-                )
+                {
+                    let dir = if options.enabled {
+                        crate::maintenance::logs(&config_root)?
+                    } else {
+                        config_root.clone()
+                    };
+                    Journal::new(options, files.clone(), &dir, &name)
+                }
                 .map_err(err)?,
             ),
             _ => None,
         };
         let mut initial = Screen {
+            recent: keep_recent.then(Default::default),
             journal,
             codec,
             grid: EmbeddedTerminal::with_history(history.unwrap_or(10000)),
@@ -579,6 +607,7 @@ pub async fn session_send(
     id: u32,
     data: Option<Vec<u8>>,
     text: Option<String>,
+    direct: Option<bool>,
 ) -> Result<bool> {
     let order = current(&state, id, |c| Ok(c.order.clone()))?;
     let guard = order.lock().await;
@@ -595,7 +624,12 @@ pub async fn session_send(
     let (done, ack) = tokio::sync::oneshot::channel();
     current(&state, id, |c| {
         c.sender
-            .try_send(Work::Send(Packet { data, text, done }))
+            .try_send(Work::Send(Packet {
+                data,
+                text,
+                done,
+                direct: direct.unwrap_or(false),
+            }))
             .map_err(err)
     })?;
     drop(guard);
@@ -625,7 +659,8 @@ pub fn mcp_read(
 pub async fn mcp_wait(
     state: State<'_, Sessions>,
     id: u32,
-    command: String,
+    text: Option<String>,
+    data: Option<Vec<u8>>,
     pattern: String,
     regex: bool,
     timeout_ms: u64,
@@ -654,7 +689,7 @@ pub async fn mcp_wait(
     }
     // 先订阅再发送，防止回环设备在写回执之前就返回结果。旧日志和本地发送回显不会命中。
     let result = async {
-        session_send(state, id, None, Some(command)).await?;
+        session_send(state, id, data, text, None).await?;
         tauri::async_runtime::spawn_blocking(move || {
             let deadline = Instant::now() + Duration::from_millis(timeout_ms.clamp(1, 120000));
             let mut bytes = Vec::new();
@@ -688,6 +723,35 @@ pub async fn mcp_wait(
     result
 }
 
+fn append_recent(window: &mut std::collections::VecDeque<u8>, data: &[u8]) {
+    const MAX: usize = 64 * 1024;
+    let tail = &data[data.len().saturating_sub(MAX)..];
+    window.drain(..(window.len() + tail.len()).saturating_sub(MAX));
+    window.extend(tail)
+}
+
+#[test]
+fn recent_bytes_keep_tail() {
+    let mut window = std::collections::VecDeque::new();
+    append_recent(&mut window, &[42; 70000]);
+    append_recent(&mut window, &[0, 255]);
+    assert_eq!(window.len(), 65536);
+    assert_eq!(&window.make_contiguous()[65533..], &[42, 0, 255]);
+}
+
+#[tauri::command]
+pub fn session_recent(state: State<'_, Sessions>, id: u32) -> Result<Vec<u8>> {
+    let display = current(&state, id, |c| Ok(c.screen.clone()))?;
+    let screen = display.state.lock().map_err(err)?;
+    Ok(screen
+        .recent
+        .as_ref()
+        .ok_or("仅串口支持接收快照")?
+        .iter()
+        .copied()
+        .collect())
+}
+
 #[tauri::command]
 pub async fn session_frame(
     state: State<'_, Sessions>,
@@ -710,11 +774,19 @@ pub async fn session_find(
     query: String,
     sensitive: bool,
     index: i32,
+    whole: Option<bool>,
+    pattern: Option<bool>,
 ) -> Result<(usize, usize)> {
     let screen = current(&state, id, |c| Ok(c.screen.clone()))?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut s = screen.state.lock().map_err(err)?;
-        let result = s.grid.find(&query, sensitive, index);
+        let result = s.grid.find_with(
+            &query,
+            sensitive,
+            index,
+            whole.unwrap_or(false),
+            pattern.unwrap_or(false),
+        );
         s.revision += 1;
         screen.changed.notify_all();
         result
@@ -739,8 +811,16 @@ pub async fn session_view(
             "scroll" => s.grid.scroll(delta),
             "clear" => {
                 s.grid.clear();
+                if let Some(window) = &mut s.recent {
+                    window.clear();
+                }
                 if let Some(j) = &mut s.journal {
                     j.clear().map_err(err)?;
+                }
+            }
+            "interactive" => {
+                if let Some(j) = &mut s.journal {
+                    j.interactive(delta != 0).map_err(err)?;
                 }
             }
             "timestamp" => {
@@ -837,6 +917,7 @@ mod tests {
 
     fn packet(data: Vec<u8>) -> Work {
         Work::Send(Packet {
+            direct: false,
             data,
             text: None,
             done: tokio::sync::oneshot::channel().0,
@@ -899,6 +980,7 @@ mod tests {
             let (done, ack) = tokio::sync::oneshot::channel();
             confirm(
                 Packet {
+                    direct: false,
                     data: data.to_vec(),
                     text: text.map(str::to_owned),
                     done,
@@ -943,6 +1025,7 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(2);
         let (done, ack) = tokio::sync::oneshot::channel();
         tx.send(Work::Send(Packet {
+            direct: false,
             data: vec![1],
             text: Some("early".into()),
             done,
@@ -1082,6 +1165,7 @@ pub async fn save_terminal(
     state: State<'_, Sessions>,
     id: u32,
     snapshot: Option<bool>,
+    hours: Option<u32>,
 ) -> Result<()> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1105,7 +1189,7 @@ pub async fn save_terminal(
         let mut tmp =
             tempfile::NamedTempFile::new_in(path.parent().ok_or("保存目录无效")?).map_err(err)?;
         if full {
-            let (parts, tail) = {
+            let (parts, tail, skip) = {
                 let mut guard = screen
                     .as_ref()
                     .map(|s| s.state.lock().map_err(err))
@@ -1121,9 +1205,13 @@ pub async fn save_terminal(
                     .map(|p| Ok((p.clone(), p.metadata()?.len())))
                     .collect::<io::Result<Vec<_>>>()
                     .map_err(err)?;
-                (parts, tail)
+                (
+                    parts,
+                    tail,
+                    files.skip(hours.unwrap_or(0), chrono::Utc::now().timestamp()),
+                )
             };
-            journal::export(&parts, &mut tmp).map_err(err)?;
+            journal::export(&parts, &mut tmp, skip).map_err(err)?;
             tmp.write_all(tail.as_bytes()).map_err(err)?;
         } else {
             let screen = screen.ok_or("终端已断开，无法取得屏幕快照")?;
@@ -1161,7 +1249,10 @@ pub fn request_close(window: &tauri::Window) -> bool {
     let active = sessions.lock().is_ok_and(|s| !s.active.is_empty());
     let ftp = window.state::<crate::ftp::Client>();
     let transferring = ftp.try_lock().map_or(true, |f| f.is_some());
-    if !active && !transferring {
+    if !active
+        && !transferring
+        && !crate::ftp_server::active(window.state::<crate::ftp_server::Host>().inner())
+    {
         return false;
     }
     if ASKING.swap(true, Ordering::SeqCst) {

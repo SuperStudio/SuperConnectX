@@ -45,7 +45,9 @@ const tools = {
   ascii: 'ASCII 码表',
   commands: '预设命令',
   logs: '日志检索',
-  ftp: 'FTP 客户端'
+  ftp: 'FTP 客户端',
+  ftpServer: 'FTP 服务端',
+  ...(/^Win/.test(navigator.platform) ? { virtualPorts: '虚拟串口' } : {})
 }
 // 工具与连接使用同一条标签序列，工具不占串口或网络会话名额。
 const commandKind = ref('com')
@@ -529,10 +531,11 @@ const mcp = desktopMcp({
   },
   async stop(id) {
     const tab = terminals.value.find((t) => t.session === id)
-    if (!tab || tab.aiSession !== id) throw Error('Cannot stop user-owned session')
+    if (!tab) throw Error('Session not found')
+    const created = tab.aiSession === id
     const stopped = await panels.get(tab.key).closeSession(id)
     await nextTick()
-    if (stopped && !tab.locked) await remove(tab)
+    if (stopped && !tab.locked && created) await remove(tab)
     return stopped
   }
 })

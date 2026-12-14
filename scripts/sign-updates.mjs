@@ -18,6 +18,8 @@ const suffixes = [
   'darwin-x64.dmg',
   'darwin-arm64.zip',
   'darwin-x64.zip',
+  'win32-x64-portable.zip',
+  'linux-x64-portable.tar.gz',
   ...Object.values(targets)
 ]
 export function verifyPackage(data, pub, signature, version, filename) {
@@ -114,6 +116,34 @@ export function prepare(dir, version, repo, key, env, notes, cliDir) {
     copyFileSync(join(cliDir, file), target)
     const signature = sign(target, version, env)
     verifyPackage(readFileSync(target), key, signature, version, file)
+  }
+  // Electron 1.x 的稳定通道通过 js-yaml 读取，JSON 是其可解析的子集。
+  if (/^2\.\d+\.\d+$/.test(version)) {
+    const channels = {
+      'latest.yml': ['win32-x64.exe'],
+      'latest-mac.yml': ['darwin-arm64.zip', 'darwin-x64.zip'],
+      'latest-linux.yml': ['linux-x64.deb']
+    }
+    for (const [channel, suffixes] of Object.entries(channels)) {
+      const files = suffixes.map((suffix) => {
+        const url = prefix + suffix
+        const bytes = readFileSync(join(dir, url))
+        return {
+          url,
+          size: bytes.length,
+          sha512: createHash('sha512').update(bytes).digest('base64')
+        }
+      })
+      const feed = {
+        version,
+        files,
+        path: files[0].url,
+        sha512: files[0].sha512,
+        releaseDate: manifest.pub_date,
+        releaseNotes: '升级前请备份 1.x 数据。macOS 请解压后手动替换应用。Linux 仅支持 deb。'
+      }
+      writeFileSync(join(dir, channel), JSON.stringify(feed, null, 2) + '\n')
+    }
   }
   const sums = readdirSync(dir)
     .filter((file) => file !== 'SHA256SUMS')

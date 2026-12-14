@@ -9,7 +9,9 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 pub mod capture;
 pub mod commands;
+pub mod crc;
 pub mod preferences;
 pub mod releases;
 pub mod session;
+pub mod telnet;
 pub mod wire;

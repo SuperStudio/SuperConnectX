@@ -12,8 +12,8 @@ Choose a 2.x build on [GitHub Releases](../../releases), including prereleases. 
 | --- | --- | --- |
 | macOS Apple Silicon | darwin-arm64.dmg or .zip | darwin-arm64-cli.tar.gz |
 | macOS Intel | darwin-x64.dmg or .zip | darwin-x64-cli.tar.gz |
-| Windows x64 | win32-x64.exe | win32-x64-cli.zip |
-| Linux x64 | linux-x64.deb | linux-x64-cli.tar.gz |
+| Windows x64 | win32-x64.exe or win32-x64-portable.zip | win32-x64-cli.zip |
+| Linux x64 | linux-x64.deb or linux-x64-portable.tar.gz | linux-x64-cli.tar.gz |
 
 Check the filename and `SHA256SUMS` on the same release page. Windows setup may download WebView2 if missing. macOS uses WebKit and Linux uses WebKitGTK.
 
@@ -21,7 +21,7 @@ Check the filename and `SHA256SUMS` on the same release page. Windows setup may 
 
 The macOS app links `cx` on first launch from Applications. Windows setup adds its folder to your user PATH. The Linux deb installs `/usr/bin/cx`. Open a new terminal and run `cx -v`. On macOS, use the Tools menu to enable the command if the link directory is missing from PATH.
 
-Open a loopback tab to try the desktop without connecting a device. Serial, TCP, UDP, Telnet and SSH sessions support split views, search and scrollback. A passive FTP client and a local MCP service are available. MCP is disabled by default. For serial access, disconnect the active owner before switching between the GUI and CLI.
+Open a loopback tab to try the desktop without connecting a device. Serial, TCP, UDP, Telnet and SSH sessions support split views, search and scrollback. An FTP client with active fallback and a local MCP service are available. MCP is disabled by default. For serial access, disconnect the active owner before switching between the GUI and CLI.
 
 Run `./cx` or `.\cx.exe` after extraction. With `cx` on PATH, try these commands without opening a port.
 
@@ -32,10 +32,10 @@ cx send 1 AT --dry-run
 cx update --check
 ```
 
-Use `cx update` for standalone installations. Upgrade a bundled CLI through the desktop app. Back up 1.x data before installing 2.x manually. Imported presets, serial logs and command history may contain plain text. FTP server, plugins, virtual port management, backup automation and shared background sessions remain open work.
+Use `cx update` for standalone installations. Upgrade a bundled CLI through the desktop app. Back up 1.x data first. Compatible stable releases offer 1.x update feeds. Download prereleases manually. A fresh 2.x profile imports supported settings, connections and presets. For portable builds, extract the entire archive, keep `superconnectx.portable` and replace the whole folder on upgrade. Windows requires WebView2 and Linux requires WebKitGTK 4.1. Settings stay in the user profile. Imported presets, serial logs and command history may contain plain text. Open Tools to start an FTP server or manage virtual port pairs on Windows with com0com. Automatic backups default to a 30-day interval. Use `cx capabilities --json` and `cx schema send --json` to discover commands. CLI clients can share a local session started with `cx open 1 -d`. Use `cx gui ls` to access desktop sessions via local MCP. See the [CLI guide](doc/cx命令行.md) for network requests, test scripts and shell completion.
 
 ## Develop
 
 Build the CLI with `cargo build --release --locked --manifest-path native/cx/Cargo.toml --bin cx`. For desktop builds install Node.js 24, pnpm and [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), then run `pnpm install --frozen-lockfile --ignore-scripts` and `npm run dev`. Use `npm run verify:project` for the release checks.
 
-[Documentation](doc/README.md) · [Source tree](doc/目录架构.md) · [CLI](doc/cx命令行设计.md) · [CI and releases](doc/自动测试与发版.md)
+[Documentation](doc/README.md) · [Source tree](doc/目录架构.md) · [CLI](doc/cx命令行.md) · [CI and releases](doc/自动测试与发版.md)

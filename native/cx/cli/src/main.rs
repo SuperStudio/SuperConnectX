@@ -1,6 +1,15 @@
 //! 单文件 CLI。离线分支优先返回，不初始化 GUI、串口、配置目录或网络。
 mod args;
+mod background;
+mod config;
 mod device;
+mod discover;
+mod editor;
+mod events;
+mod gui;
+mod network;
+mod request;
+mod script;
 mod update;
 
 use anyhow::{Context, Result};
@@ -42,7 +51,9 @@ fn signals() -> Result<()> {
 }
 fn output(json: bool, value: Value, text: impl std::fmt::Display) -> Result<()> {
     let mut out = io::stdout().lock();
-    if json {
+    if events::enabled() {
+        events::emit("result", value, 0, "")?;
+    } else if json {
         writeln!(out, "{value}")?
     } else {
         writeln!(out, "{text}")?
@@ -63,37 +74,156 @@ fn version_text() -> String {
         env!("CX_RUSTC")
     )
 }
-fn parse() -> Cli {
+fn parse() -> Result<Cli> {
     let mut argv: Vec<_> = std::env::args_os().collect();
     let definition = Cli::command();
     // 将简写规范化为 open，保留全局选项及路径中的空格。
     let mut index = 1;
+    let mut root = None;
     while let Some(arg) = argv.get(index) {
         let a = arg.to_string_lossy();
         if a == "--config-dir" {
+            root = argv.get(index + 1).map(PathBuf::from);
             index += 2;
             continue;
         }
-        if a == "--json" || a.starts_with("--config-dir=") {
+        if let Some(dir) = a.strip_prefix("--config-dir=") {
+            root = Some(PathBuf::from(dir));
+        }
+        if matches!(a.as_ref(), "--json" | "--json-v2" | "--non-interactive")
+            || a.starts_with("--config-dir=")
+        {
             index += 1;
             continue;
         }
-        if !a.starts_with('-') && a != "help" && definition.find_subcommand(a.as_ref()).is_none() {
-            argv.insert(index, "open".into())
-        }
         break;
     }
-    Cli::parse_from(argv)
+    let name = argv
+        .get(index)
+        .and_then(|a| a.to_str())
+        .unwrap_or("cx")
+        .to_owned();
+    if argv
+        .iter()
+        .skip(1)
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--json-v2")
+    {
+        let _ = events::COMMAND.set(if name.starts_with('-') {
+            "version".into()
+        } else {
+            name.clone()
+        });
+    }
+    if let Some(arg) = argv.get(index) {
+        let a = arg.to_string_lossy();
+        if !a.starts_with('-') && a != "help" && definition.find_subcommand(a.as_ref()).is_none() {
+            // 全局配置目录也可写在连接简写之后。
+            for (i, arg) in argv
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .take_while(|(_, v)| *v != "--")
+            {
+                if arg == "--config-dir" {
+                    root = argv.get(i + 1).map(PathBuf::from);
+                } else if let Some(dir) = arg.to_string_lossy().strip_prefix("--config-dir=") {
+                    root = Some(PathBuf::from(dir));
+                }
+            }
+            let id = a.to_ascii_uppercase();
+            let n = id.strip_prefix("COM").unwrap_or(&id);
+            if !(a.starts_with("/dev/")
+                || (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                || scx_core::preferences::profile(&device::paths(root)?.0, &a)
+                    .map_err(|e| problem(3, e))?
+                    .is_some())
+            {
+                if a.len() > 256 {
+                    return Err(invalid("UNKNOWN_COMMAND 未知命令"));
+                }
+                let similar = definition
+                    .get_subcommands()
+                    .map(|c| c.get_name())
+                    .min_by_key(|cmd| strsim::levenshtein(&a, cmd))
+                    .unwrap_or("help");
+                return Err(invalid(format!(
+                    "UNKNOWN_COMMAND 未知命令，是否想用 cx {similar}？输入 cx --help 查看帮助"
+                )));
+            }
+            argv.insert(index, "open".into())
+        }
+    }
+    // 会话 ID 已承担目标角色。占住原位置，使额外设备参数被 clap 拒绝。
+    if name == "send"
+        && argv[index + 1..]
+            .iter()
+            .take_while(|s| *s != "--")
+            .any(|s| s == "--session" || s.to_string_lossy().starts_with("--session="))
+    {
+        argv.insert(index + 1, "@session".into());
+    }
+    match Cli::try_parse_from(argv) {
+        Ok(cli) => Ok(cli),
+        Err(e) if e.use_stderr() && events::enabled() => {
+            Err(invalid("参数无效，请查看对应命令的 --help"))
+        }
+        Err(e) => e.exit(),
+    }
 }
 fn run(cli: Cli) -> Result<u8> {
-    let json = cli.json;
+    let json = cli.json || cli.json_v2;
     if cli.version || matches!(cli.command, Some(Action::Version)) {
         output(json, version(), version_text())?;
         return Ok(0);
     }
     match cli.command {
         Some(Action::Version) => unreachable!(),
-        Some(Action::Update { check, yes }) => update::run(check, yes, json)?,
+        Some(Action::Script {
+            port,
+            file,
+            var,
+            dry_run,
+        }) => return script::run(cli.config_dir, port, file, var, dry_run, json),
+        Some(Action::Config {
+            kind,
+            action,
+            name,
+            yes,
+        }) => config::run(cli.config_dir, kind, action, name, yes, json)?,
+        Some(Action::Gui {
+            action,
+            id,
+            text,
+            port,
+        }) => gui::run(action, id, text, port, json)?,
+        Some(Action::Completion { shell }) => {
+            let mut buf = Vec::new();
+            clap_complete::generate(shell, &mut Cli::command(), "cx", &mut buf);
+            let script = String::from_utf8(buf)?;
+            if json {
+                output(true, json!({"script":script}), "")?;
+            } else {
+                io::stdout().write_all(script.as_bytes())?;
+            }
+        }
+        Some(Action::Ssh { destination, port }) => {
+            if json {
+                return Err(invalid("交互 SSH 不支持 JSON 输出"));
+            }
+            return network::ssh(&destination, port, cli.non_interactive);
+        }
+        Some(Action::Capabilities) => discover::describe(None, json)?,
+        Some(Action::Schema { command }) => discover::describe(Some(command), json)?,
+        Some(Action::Profile { action, name }) => {
+            discover::profiles(cli.config_dir, action, name, json)?
+        }
+        Some(Action::Update { check, yes }) => {
+            if cli.non_interactive && !check && !yes {
+                return Err(invalid("非交互安装需要 --yes"));
+            }
+            update::run(check, yes, json)?
+        }
         Some(Action::Crc { algorithm, hex }) => {
             let data = wire::parse_hex(&hex).map_err(invalid)?;
             let value = wire::hex(&wire::checksum(&algorithm, &data).map_err(invalid)?);
@@ -106,6 +236,7 @@ fn run(cli: Cli) -> Result<u8> {
             from_line,
             limit,
         }) => {
+            let mut hits = 0u64;
             let mut out = io::stdout().lock();
             scx_log_engine::search(
                 &file,
@@ -115,7 +246,15 @@ fn run(cli: Cli) -> Result<u8> {
                 limit.get(),
                 |line, offset, bytes, _| {
                     let text = String::from_utf8_lossy(bytes);
-                    if json {
+                    hits += 1;
+                    if cli.json_v2 {
+                        events::emit(
+                            "item",
+                            json!({"line":line,"offset":offset,"text":text}),
+                            0,
+                            "",
+                        )?;
+                    } else if json {
                         writeln!(out, "{}", json!({"line":line,"offset":offset,"text":text}))?
                     } else {
                         writeln!(out, "{line}\t{text}")?
@@ -123,6 +262,9 @@ fn run(cli: Cli) -> Result<u8> {
                     Ok(())
                 },
             )?;
+            if cli.json_v2 {
+                events::emit("summary", json!({"completed":hits}), 0, "")?;
+            }
         }
         Some(Action::Index { file, output: path }) => {
             let stats = scx_log_engine::build(&file, &path)?;
@@ -132,13 +274,51 @@ fn run(cli: Cli) -> Result<u8> {
                 format!("{} 行，{} 字节", stats.lines, stats.bytes),
             )?;
         }
+        Some(Action::Ps) => background::list(cli.config_dir, json)?,
+        Some(Action::Close { id }) => {
+            background::control(cli.config_dir, &id, json!("close"), json)?
+        }
+        Some(Action::Attach { id }) => background::logs(cli.config_dir, &id, 0, true, json)?,
+        Some(Action::Logs { id, tail, follow }) => {
+            background::logs(cli.config_dir, &id, tail, follow, json)?
+        }
+        Some(Action::Wait {
+            session,
+            expect,
+            expect_regex,
+            fail_on,
+            timeout,
+        }) => {
+            let request = args::Request {
+                expect,
+                expect_regex,
+                fail_on,
+                timeout,
+                ..Default::default()
+            };
+            return background::wait(cli.config_dir, &session, request, json);
+        }
         Some(Action::Rec {
+            session,
             port,
             output: path,
             duration,
             split,
             max_bytes,
         }) => {
+            if let Some(id) = session {
+                let cmd = match (port.target.as_str(), path) {
+                    ("start", Some(p)) => json!({"record":std::path::absolute(p)?}),
+                    ("stop", None) => json!("stop"),
+                    _ => {
+                        return Err(invalid(
+                            "用法 rec --session ID start -o 新文件 或 rec --session ID stop",
+                        ))
+                    }
+                };
+                background::control(cli.config_dir, &id, cmd, json)?;
+                return Ok(0);
+            }
             let path = path.unwrap_or_else(|| {
                 let seconds = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -177,6 +357,7 @@ fn run(cli: Cli) -> Result<u8> {
             v["signedUpdates"] = json!(update::enabled());
             v["managed"] = json!(update::managed(&exe));
             v["sessionMode"] = json!("direct");
+            v["backgroundSessions"] = json!(true);
             output(json,v,format!("{}\n程序  {}\n配置  {}\n更新  https://github.com/{REPO}/releases\n签名  {}\n会话  独占直连",version_text(),exe.display(),config.display(),update::enabled()))?;
         }
         Some(Action::Ls { long, fixture, .. }) => {
@@ -185,10 +366,15 @@ fn run(cli: Cli) -> Result<u8> {
         Some(Action::Info(port)) => {
             device::Target::resolve(cli.config_dir, &port, false)?.info(json)?
         }
-        Some(Action::Cmd { .. }) => device::commands(cli.config_dir, json)?,
+        Some(Action::Cmd { action, name }) => {
+            device::commands(cli.config_dir, json, &action, name)?
+        }
         Some(Action::Open(mut args)) => {
             if args.speed.is_some() {
                 args.port.baud = args.speed
+            }
+            if args.detach {
+                return background::launch(cli.config_dir, args.port, json);
             }
             device::interactive(cli.config_dir, args.port, json)?;
         }
@@ -198,23 +384,24 @@ fn run(cli: Cli) -> Result<u8> {
             group,
             count,
             dry_run,
-            until,
-            timeout,
+            request,
         }) => {
             return device::group(
                 cli.config_dir,
                 port,
                 group,
-                device::Repeat {
-                    count: count.get(),
-                    dry_run,
-                    until,
-                    timeout,
-                    json,
-                },
+                count.get(),
+                dry_run,
+                request,
+                json,
             )
         }
-        None if io::stdin().is_terminal() && io::stdout().is_terminal() && !json => {
+        None if cli.json_v2 => discover::describe(None, true)?,
+        None if io::stdin().is_terminal()
+            && io::stdout().is_terminal()
+            && !json
+            && !cli.non_interactive =>
+        {
             device::list(cli.config_dir, None, true, false, true)?
         }
         None => {
@@ -224,11 +411,16 @@ fn run(cli: Cli) -> Result<u8> {
     Ok(0)
 }
 fn main() -> ExitCode {
-    match run(parse()) {
+    match parse().and_then(run) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
-            eprintln!("cx: {e:#}");
-            ExitCode::from(e.downcast_ref::<Code>().map_or(1, |c| c.0))
+            let code = e.downcast_ref::<Code>().map_or(1, |c| c.0);
+            if events::enabled() {
+                let _ = events::emit("result", json!({}), code, &e.to_string());
+            } else {
+                eprintln!("cx: {e:#}");
+            }
+            ExitCode::from(code)
         }
     }
 }

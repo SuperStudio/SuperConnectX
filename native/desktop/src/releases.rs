@@ -11,10 +11,17 @@ pub fn repo() -> &'static str {
 pub fn project() -> String {
     format!("https://github.com/{}", repo())
 }
+pub fn portable() -> bool {
+    cfg!(any(windows, target_os = "linux"))
+        && std::env::current_exe()
+            .is_ok_and(|p| p.with_file_name("superconnectx.portable").is_file())
+}
 pub fn suffix() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Some("darwin-arm64.dmg"),
         ("macos", "x86_64") => Some("darwin-x64.dmg"),
+        ("windows", "x86_64") if portable() => Some("win32-x64-portable.zip"),
+        ("linux", "x86_64") if portable() => Some("linux-x64-portable.tar.gz"),
         ("windows", "x86_64") => Some("win32-x64.exe"),
         ("linux", "x86_64") => Some("linux-x64.deb"),
         _ => None,

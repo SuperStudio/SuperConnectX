@@ -215,12 +215,13 @@ export function registerBuiltins(
       inputSchema: {
         sessionId: z.string().min(1),
         command: z.string().min(1).max(4096),
+        encoding: z.enum(['utf8', 'hex', 'base64']).optional(),
         ownerId: z.string().min(1)
       }
     },
-    async ({ sessionId, command, ownerId }) => {
+    async ({ sessionId, command, ownerId, encoding }) => {
       lease(facade, sessionId, ownerId)
-      return facade.sendSession?.(sessionId, command)
+      return facade.sendSession?.(sessionId, command, encoding ? { encoding } : undefined)
     }
   )
   register(
@@ -231,6 +232,7 @@ export function registerBuiltins(
       inputSchema: {
         sessionId: z.string().min(1),
         command: z.string().min(1).max(4096),
+        encoding: z.enum(['utf8', 'hex', 'base64']).optional(),
         ownerId: z.string().min(1),
         wait: z.object({
           type: z.enum(['literal', 'regex']),
@@ -239,9 +241,14 @@ export function registerBuiltins(
         })
       }
     },
-    async ({ sessionId, command, ownerId, wait }) => {
+    async ({ sessionId, command, ownerId, wait, encoding }) => {
       lease(facade, sessionId, ownerId)
-      return facade.sendSessionAndWait?.(sessionId, command, wait)
+      return facade.sendSessionAndWait?.(
+        sessionId,
+        command,
+        wait,
+        encoding ? { encoding } : undefined
+      )
     }
   )
   register(

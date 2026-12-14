@@ -30,6 +30,11 @@ tauri-plugin-updater = "2.14.1"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 scx-log-engine = { path = "../log-engine" }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+libunftp = {version="0.27.1",default-features=false,features=["ring"]}
+unftp-core = "0.1"
+unftp-sbe-fs = "0.4.2"
+async-trait = "0.1"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

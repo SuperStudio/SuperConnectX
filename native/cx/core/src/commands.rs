@@ -22,6 +22,13 @@ pub struct Preset {
     pub delay: u32,
     #[serde(default)]
     pub seq_num: u32,
+    // 缺省与显式关闭不同，旧预设需要在发送时继承。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hex_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub append_newline: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub append_crc: Option<bool>,
 }
 #[derive(Serialize, Deserialize, Default)]
 pub struct Book {

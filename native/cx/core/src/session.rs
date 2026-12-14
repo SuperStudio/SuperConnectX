@@ -13,6 +13,10 @@ use std::{
 pub trait Link: Read {
     fn send_part(&mut self, data: &[u8]) -> io::Result<usize>;
     fn pending(&self) -> io::Result<u32>;
+    // 远端所有者可能已经写入，但在返回字节计数前结束。
+    fn uncertain(&self) -> bool {
+        false
+    }
 }
 impl Link for Device {
     fn send_part(&mut self, data: &[u8]) -> io::Result<usize> {
@@ -23,6 +27,7 @@ impl Link for Device {
     }
 }
 pub struct Reply {
+    pub sent: usize,
     pub data: Vec<u8>,
     pub reason: &'static str,
     pub status: u8,
@@ -35,12 +40,58 @@ pub fn exchange(
     no_wait: bool,
     stop: &AtomicBool,
 ) -> io::Result<Reply> {
+    if no_wait && until.is_some() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "等待条件冲突"));
+    }
+    transact(
+        port,
+        bytes,
+        timeout,
+        stop,
+        if no_wait {
+            Wait::Written
+        } else if let Some(marker) = until {
+            Wait::Bytes(marker)
+        } else {
+            Wait::Idle
+        },
+    )
+}
+pub enum Wait<'a> {
+    Idle,
+    Written,
+    Bytes(&'a [u8]),
+    Lines(&'a mut dyn FnMut(&[u8]) -> Option<bool>),
+}
+pub fn transact(
+    port: &mut impl Link,
+    bytes: &[u8],
+    timeout: Duration,
+    stop: &AtomicBool,
+    wait: Wait<'_>,
+) -> io::Result<Reply> {
     if !(1..=MAX_PACKET).contains(&bytes.len())
-        || until.is_some_and(|s| s.is_empty() || s.len() > 1024)
-        || (no_wait && until.is_some())
+        || matches!(&wait,Wait::Bytes(s) if s.is_empty() || s.len()>1024)
     {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "发送参数无效"));
     }
+    transfer(port, bytes, timeout, stop, wait)
+}
+pub fn listen(
+    port: &mut impl Link,
+    timeout: Duration,
+    stop: &AtomicBool,
+    wait: Wait<'_>,
+) -> io::Result<Reply> {
+    transfer(port, &[], timeout, stop, wait)
+}
+fn transfer(
+    port: &mut impl Link,
+    bytes: &[u8],
+    timeout: Duration,
+    stop: &AtomicBool,
+    mut wait: Wait<'_>,
+) -> io::Result<Reply> {
     let mut buffer = [0; 4096];
     let mut pending = port.pending()? as usize;
     // 只排除本次发送之前已经排队的字节，不能在写后 flush 丢掉立即回包。
@@ -62,27 +113,36 @@ pub fn exchange(
             break (130, "cancelled");
         }
         if sent < bytes.len() {
-            let n = port.send_part(&bytes[sent..])?;
+            let Ok(n) = port.send_part(&bytes[sent..]) else {
+                break (1, "write_error");
+            };
             if n == 0 {
-                return Err(io::Error::new(io::ErrorKind::WriteZero, "串口写入中断"));
+                break (1, "write_error");
             }
             sent += n;
-            if sent < bytes.len() && port.pending()? == 0 {
-                continue;
+            if sent < bytes.len() {
+                match port.pending() {
+                    Ok(0) => continue,
+                    Err(_) => break (1, "disconnected"),
+                    _ => {}
+                }
             }
         }
         if sent == bytes.len() {
-            if no_wait {
+            if matches!(wait, Wait::Written) {
                 break (0, "written");
             }
             if matched {
                 break (0, "matched");
             }
-            if until.is_none() && !data.is_empty() && last.elapsed() >= Duration::from_millis(200) {
+            if matches!(wait, Wait::Idle)
+                && !data.is_empty()
+                && last.elapsed() >= Duration::from_millis(200)
+            {
                 break (0, "idle");
             }
             if start.elapsed() >= timeout {
-                break if until.is_none() && !data.is_empty() {
+                break if matches!(wait, Wait::Idle) && !data.is_empty() {
                     (0, "deadline")
                 } else {
                     (5, "timeout")
@@ -95,13 +155,23 @@ pub fn exchange(
                 let old = data.len();
                 data.extend_from_slice(&buffer[..n.min(MAX_REPLY - old)]);
                 last = Instant::now();
-                if let Some(marker) = until {
-                    matched |= data[old.saturating_sub(marker.len() - 1)..]
-                        .windows(marker.len())
-                        .any(|v| v == marker);
-                }
                 if old + n > MAX_REPLY {
                     break (6, "overflow");
+                }
+                if !matched {
+                    match &mut wait {
+                        Wait::Bytes(marker) => {
+                            matched = data[old.saturating_sub(marker.len() - 1)..]
+                                .windows(marker.len())
+                                .any(|v| v == *marker)
+                        }
+                        Wait::Lines(check) => match check(&data[old..]) {
+                            Some(false) => break (7, "failure_matched"),
+                            Some(true) => matched = true,
+                            None => {}
+                        },
+                        _ => {}
+                    }
                 }
             }
             Err(e)
@@ -111,10 +181,11 @@ pub fn exchange(
                         | io::ErrorKind::Interrupted
                         | io::ErrorKind::WouldBlock
                 ) => {}
-            Err(e) => return Err(e),
+            Err(_) => break (1, "disconnected"),
         }
     };
     Ok(Reply {
+        sent,
         data,
         reason,
         status,
@@ -182,5 +253,57 @@ mod tests {
         )
         .is_err());
         assert!(f.tx.is_empty());
+    }
+
+    #[test]
+    fn partial_write_and_reply_limits() {
+        struct Script {
+            sent: usize,
+            remaining: usize,
+        }
+        impl Read for Script {
+            fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+                let n = self.remaining.min(out.len());
+                out[..n].fill(65);
+                self.remaining -= n;
+                Ok(n)
+            }
+        }
+        impl Link for Script {
+            fn pending(&self) -> io::Result<u32> {
+                Ok(0)
+            }
+            fn send_part(&mut self, _: &[u8]) -> io::Result<usize> {
+                if self.sent != 0 {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                self.sent += 1;
+                Ok(1)
+            }
+        }
+        let stop = AtomicBool::new(false);
+        let mut port = Script {
+            sent: 0,
+            remaining: 0,
+        };
+        let result = exchange(&mut port, b"AB", None, Duration::from_secs(1), true, &stop).unwrap();
+        assert_eq!((port.sent, result.sent, result.status), (1, 1, 1));
+        for extra in [0, 1] {
+            let mut port = Script {
+                sent: 0,
+                remaining: MAX_REPLY + extra,
+            };
+            let r = exchange(
+                &mut port,
+                b"A",
+                Some(b"X"),
+                Duration::from_secs(1),
+                false,
+                &stop,
+            )
+            .unwrap();
+            assert_eq!(r.data.len(), MAX_REPLY);
+            assert_eq!(r.status, if extra == 0 { 1 } else { 6 });
+        }
     }
 }

@@ -1,4 +1,4 @@
-//! 仅绑定本机的 MCP Streamable HTTP 服务。令牌、客户端会话和请求回执只存内存。
+//! 仅绑定本机的 MCP Streamable HTTP 服务。固定令牌只交给系统凭据库，客户端会话和请求回执只存内存。
 //! 桌面工作区负责定位实际标签，Rust 负责认证、权限上限、回执和传输资源的生命周期。
 use crate::{err, is_smoke, measure_idle, profiles};
 use http_body_util::{BodyExt, Full, Limited};
@@ -47,6 +47,10 @@ pub struct Settings {
     enabled: bool,
     port: u16,
     access_mode: Access,
+    #[serde(default = "refresh_default")]
+    refresh_token_on_restart: bool,
+    #[serde(default)]
+    allow_export: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -54,6 +58,8 @@ impl Default for Settings {
             enabled: false,
             port: 32180,
             access_mode: Access::ReadOnly,
+            refresh_token_on_restart: true,
+            allow_export: false,
         }
     }
 }
@@ -70,6 +76,7 @@ impl Settings {
             | "session_send"
             | "session_send_and_wait"
             | "session_run_template_command" => self.access_mode != Access::ReadOnly,
+            "session_upload_file" => self.access_mode == Access::Full && self.allow_export,
             "session_stop" => self.access_mode == Access::Full,
             _ => false,
         }
@@ -102,7 +109,15 @@ struct Runtime {
 #[derive(Default, Clone)]
 pub struct Host(Arc<Mutex<Runtime>>);
 
-fn random_id() -> Result<String> {
+impl Host {
+    pub fn export_allowed(&self) -> bool {
+        self.0.lock().is_ok_and(|state| {
+            state.server.is_some() && state.settings.allowed("session_upload_file")
+        })
+    }
+}
+
+pub(crate) fn random_id() -> Result<String> {
     let mut data = [0u8; 32];
     getrandom::fill(&mut data).map_err(err)?;
     Ok(data.iter().map(|n| format!("{n:02x}")).collect())
@@ -370,11 +385,43 @@ pub fn mcp_reply(host: State<'_, Host>, request: String, result: Option<Value>) 
     })
 }
 
+fn refresh_default() -> bool {
+    true
+}
+fn fixed_token(entry: &keyring::Entry, rotate: bool) -> Result<String> {
+    if !rotate {
+        match entry.get_password() {
+            Ok(token) if !token.is_empty() => return Ok(token),
+            Ok(_) | Err(keyring::Error::NoEntry) => {}
+            Err(e) => return Err(format!("无法读取系统凭据库：{e}")),
+        }
+    }
+    let token = random_id()?;
+    entry
+        .set_password(&token)
+        .map_err(|e| format!("无法保存到系统凭据库：{e}"))?;
+    Ok(token)
+}
+
+#[test]
+fn fixed_credential_rotates_without_serializing_secret() {
+    let entry =
+        keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()));
+    let token = fixed_token(&entry, false).unwrap();
+    assert_eq!(token, fixed_token(&entry, false).unwrap());
+    assert_ne!(token, fixed_token(&entry, true).unwrap());
+    let settings: Settings =
+        serde_json::from_str(r#"{"enabled":true,"accessMode":"full","port":32180}"#).unwrap();
+    assert!(settings.refresh_token_on_restart && !settings.allowed("session_upload_file"));
+    assert!(!serde_json::to_string(&settings).unwrap().contains(&token));
+}
+
 #[tauri::command]
 pub async fn mcp_config(
     app: AppHandle,
     host: State<'_, Host>,
     settings: Option<Settings>,
+    rotate: Option<bool>,
     channel: Channel<Value>,
 ) -> Result<Value> {
     if measure_idle() {
@@ -397,7 +444,6 @@ pub async fn mcp_config(
             return Err("MCP 端口应为 1024 至 65535".into());
         }
         if next.enabled {
-            let token = random_id()?;
             let listener = if next.port != state.settings.port || state.server.is_none() {
                 let socket = std::net::TcpListener::bind(("127.0.0.1", next.port)).map_err(err)?;
                 next.port = socket.local_addr().map_err(err)?.port();
@@ -405,6 +451,29 @@ pub async fn mcp_config(
                 Some(TcpListener::from_std(socket).map_err(err)?)
             } else {
                 None
+            };
+            let token = if is_smoke() {
+                random_id()?
+            } else {
+                let forced = rotate.unwrap_or(false);
+                let external = std::env::var("SCX_MCP_TOKEN")
+                    .ok()
+                    .filter(|v| !v.is_empty());
+                if let Some(value) = external {
+                    if forced {
+                        return Err("令牌由 SCX_MCP_TOKEN 管理，请更改环境变量并重启".into());
+                    }
+                    if !value.bytes().all(|b| b.is_ascii_graphic()) {
+                        return Err("SCX_MCP_TOKEN 包含无效字符".into());
+                    }
+                    value
+                } else if next.refresh_token_on_restart {
+                    random_id()?
+                } else {
+                    let entry =
+                        keyring::Entry::new(&app.config().identifier, "MCP").map_err(err)?;
+                    fixed_token(&entry, forced || state.settings.refresh_token_on_restart)?
+                }
             };
             if !is_smoke() && next != state.settings {
                 profiles::save(&path, &next)?;
@@ -466,7 +535,12 @@ pub async fn import_template(app: AppHandle) -> Result<Option<Value>> {
 // 隐藏测试只把一次性地址和令牌交给创建临时目录的父进程，不在构建日志或测试报告输出。
 #[tauri::command]
 pub async fn mcp_lab(app: AppHandle, host: State<'_, Host>, phase: String) -> Result<()> {
-    if !is_smoke() || !matches!(phase.as_str(), "read" | "write" | "rotate" | "full") {
+    if !is_smoke()
+        || !matches!(
+            phase.as_str(),
+            "read" | "write" | "rotate" | "full" | "upload"
+        )
+    {
         return Err("仅允许隐藏测试".into());
     }
     let dir = profiles::directory(&app)?;

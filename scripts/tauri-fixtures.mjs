@@ -89,7 +89,15 @@ export async function fixtures() {
       cmdGroups: { groups: [{ groupId: 133, connectionType: 'com', name: '测试命令组' }] },
       commands: {
         commands: [
-          { id: 1, groupId: 133, name: '查询', command: 'AT+TEST' },
+          {
+            id: 1,
+            groupId: 133,
+            name: '查询',
+            command: 'AT+TEST',
+            hexMode: false,
+            appendNewline: true,
+            appendCrc: false
+          },
           { id: 2, groupId: 133, name: '测试', command: 'AT+LOCAL' }
         ]
       },
@@ -168,6 +176,7 @@ export async function fixtures() {
         'SEND>>>>>>>>>>>>> ' + text,
         text
       ])
+      expected.splice(6, 0, 'SEND>>>>>>>>>>>>> 41 0D 0A', 'A')
       if (rows.length !== expected.length || rows.some((row, i) => row !== expected[i]))
         throw Error(
           '串口分卷导出内容、顺序或发送次数错误 ' +
@@ -182,7 +191,7 @@ export async function fixtures() {
 function ftpFixture(dir) {
   const sample = Buffer.from(Array.from({ length: 65536 }, (_, i) => i % 256))
   writeFileSync(join(dir, 'upload.bin'), sample)
-  let uploaded
+  let uploaded, mcpUploaded
   const ftp = createServer((control) => {
     const reply = (line) => control.write(line + '\r\n')
     let listener,
@@ -233,7 +242,8 @@ function ftpFixture(dir) {
           else if (cmd === 'STOR') {
             const chunks = []
             for await (const part of socket) chunks.push(part)
-            uploaded = Buffer.concat(chunks)
+            if (arg === 'mcp.bin') mcpUploaded = Buffer.concat(chunks)
+            else uploaded = Buffer.concat(chunks)
           } else if (arg === 'broken.bin') {
             socket.end(sample.subarray(0, 10))
             reply('426 Transfer aborted')
@@ -254,6 +264,7 @@ function ftpFixture(dir) {
     ftp,
     checkFtp() {
       if (
+        !mcpUploaded?.equals(sample) ||
         !uploaded?.equals(sample) ||
         !readFileSync(join(dir, 'sample.bin')).equals(sample) ||
         existsSync(join(dir, 'broken.bin'))

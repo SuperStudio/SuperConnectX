@@ -70,6 +70,7 @@
                 <span class="label-desc">{{ t('basicSettings.terminalHistoryLinesDesc') }}</span>
               </div>
               <select v-model="settings.terminalHistoryLines" style="width: 120px">
+                <option v-if="props.store" :value="-1">{{ t('basicSettings.autoHistory') }}</option>
                 <option v-for="n in [0, 1000, 3000, 10000]" :key="n" :value="n">{{ String(n) }}</option>
               </select>
             </SettingItem>
@@ -259,7 +260,7 @@
         <!-- 日志 -->
         <div v-else-if="activeCategory === 'log'" class="settings-group">
           <SettingGroup id="log.general" :title="t('logSettings.title')">
-            <p v-if="props.store">以下设置用于新建的串口会话。日志包含收发内容，请勿发送敏感信息。原始接收录制单独开启。</p>
+            <p v-if="props.store">以下设置用于新建的串口会话和勾选日志的网络会话。日志包含收发内容，请勿发送敏感信息。原始接收录制单独开启。</p>
             <SettingItem id="log.enableLogStorage">
               <div class="setting-label">
                 <span class="label-text">{{ t('logSettings.enableLogStorage') }}</span>
@@ -312,7 +313,8 @@
                 <span class="label-text">{{ t('logSettings.logPath') }}</span>
               </div>
               <div class="path-input-wrapper">
-                <el-input v-model="settings.logPath" size="small" :placeholder="t('logSettings.logPathPlaceholder')" class="path-input" :spellcheck="false" />
+                <el-input v-model="settings.logPath" :readonly="!!props.store" size="small" :placeholder="t('logSettings.logPathPlaceholder')" class="path-input" :spellcheck="false" />
+                <el-button v-if="props.store && settings.logPath" size="small" @click="settings.logPath=''">默认</el-button>
                 <el-button size="small" @click="selectLogDir" class="btn-primary path-btn">{{ t('logSettings.selectDir') }}</el-button>
               </div>
             </SettingItem>
@@ -616,6 +618,13 @@
                 {{ t('mcpSettings.rotateTokenButton') }}
               </el-button>
             </SettingItem>
+            <SettingItem id="mcp.refreshTokenOnRestart">
+              <div class="setting-label">
+                <span class="label-text">{{ t('mcpSettings.refreshTokenOnRestart') }}</span>
+                <span class="label-desc">{{ t('mcpSettings.refreshTokenOnRestartDesc') }}</span>
+              </div>
+              <el-switch v-model="mcpSettings.refreshTokenOnRestart" @change="saveMcpSettings" />
+            </SettingItem>
             <SettingItem id="mcp.refresh">
               <div class="setting-label">
                 <span class="label-text">{{ t('mcpSettings.refresh') }}</span>
@@ -697,7 +706,9 @@ const props = defineProps<{
     importTemplate: () => Promise<{name:string;version:number}|undefined>
     installSkill: () => Promise<{installed: Array<{path:string}>}>
   }
-  store?: Pick<Window['storageApi'], 'getSettings' | 'getDefaultSettings' | 'saveSettings' | 'getAppSettings' | 'saveAppSettings'> & {
+  store?: Pick<Window['storageApi'], 'getBackupList'|'getNextBackupDate'|'restoreBackup'|'performBackup'|'getSettings' | 'getDefaultSettings' | 'saveSettings' | 'getAppSettings' | 'saveAppSettings'> & {
+    cleanupLogs:Window['connectApi']['cleanupLogs']
+    chooseLogDirectory:()=>Promise<string|null>
     syntaxMatches?: (rules:unknown[],lines:string[])=>Promise<number[][]>
   }
   enabled?: (id: string) => boolean
@@ -780,7 +791,7 @@ const logWriteIntervalSelection = ref<number>(10 * 1000)
 const commandHistoryMaxCountSelection = ref(10)
 const mcpStatus = ref({ enabled: false, port: null as number | null, endpoint: null as string | null })
 const mcpConfig = ref({ endpoint: null as string | null, token: null as string | null })
-const mcpSettings = ref({ enabled: false, port: 32180, accessMode: 'read-only' as 'read-only' | 'read-write' | 'full', allowExport: false })
+const mcpSettings = ref({ enabled: false, port: 32180, accessMode: 'read-only' as 'read-only' | 'read-write' | 'full', refreshTokenOnRestart:true, allowExport: false })
 const mcpSkillInfo = ref({
   targets: [] as Array<{ id: string; path: string }>,
   commands: { gitClone: '', cliInstall: '', symlink: '' }
@@ -790,13 +801,13 @@ const loadMcpConfig = async () => {
   try {
     if (props.mcp) {
       const {settings,enabled,endpoint,token} = await props.mcp.status()
-      mcpSettings.value={...settings,enabled,allowExport:false}
+      mcpSettings.value={refreshTokenOnRestart:true,...settings,enabled}
       mcpStatus.value={enabled,endpoint,port:enabled?settings.port:null}
       mcpConfig.value={endpoint,token}
       mcpSkillInfo.value=await props.mcp.getSkillInstallInfo()
       return
     }
-    mcpSettings.value = await window.mcpApi.getSettings()
+    mcpSettings.value = {refreshTokenOnRestart:true,...await window.mcpApi.getSettings()}
     mcpStatus.value = await window.mcpApi.getStatus()
     mcpConfig.value = await window.mcpApi.getClientConfig()
     mcpSkillInfo.value = await (props.mcp ?? window.mcpApi).getSkillInstallInfo()
@@ -809,6 +820,7 @@ const saveMcpSettings = async () => {
       enabled: Boolean(mcpSettings.value.enabled),
       port: Number(mcpSettings.value.port),
       accessMode: mcpSettings.value.accessMode,
+      refreshTokenOnRestart:mcpSettings.value.refreshTokenOnRestart,
       allowExport: Boolean(mcpSettings.value.allowExport)
     }
     await (props.mcp ?? window.mcpApi).saveSettings(payload)
@@ -992,7 +1004,7 @@ const handleCleanupLogs = async () => {
       ElMessage.error(t('common.saveFailed'))
       return
     }
-    const result = await window.connectApi.cleanupLogs()
+    const result = await (props.store ?? window.connectApi).cleanupLogs()
     if (result.success) {
       ElMessage.success(t('logSettings.cleanupSuccess', { count: result.deletedCount }))
     } else {
@@ -1092,6 +1104,11 @@ const confirmAddBaudRate = () => {
 // 选择日志保存目录
 const selectLogDir = async () => {
   try {
+    if(props.store){
+      const path=await props.store.chooseLogDirectory()
+      if(path)settings.value.logPath=path
+      return
+    }
     const result = await window.dialogApi.openFileDialog({
       properties: ['openDirectory']
     })
@@ -1123,7 +1140,7 @@ const refreshNextBackupDate = async () => {
     return
   }
   try {
-    nextBackupDate.value = await window.storageApi.getNextBackupDate(settings.value.backupInterval)
+    nextBackupDate.value = await storage.getNextBackupDate(settings.value.backupInterval)
   } catch (error) {
     console.error('Failed to get next backup date:', error)
   }
@@ -1131,7 +1148,7 @@ const refreshNextBackupDate = async () => {
 
 const refreshBackupList = async () => {
   try {
-    backupList.value = await window.storageApi.getBackupList()
+    backupList.value = await storage.getBackupList()
     selectedBackup.value = null
   } catch (error) {
     console.error('Failed to get backup list:', error)
@@ -1158,7 +1175,7 @@ const handleRestoreBackup = async () => {
         cancelButtonClass: 'el-button--danger'
       }
     )
-    const result = await window.storageApi.restoreBackup(selectedBackup.value)
+    const result = await storage.restoreBackup(selectedBackup.value)
     if (result.success) {
       ElMessage.success(t('basicSettings.restoreSuccess', { date: selectedBackup.value }))
       selectedBackup.value = null
@@ -1186,7 +1203,7 @@ const handleManualBackup = async () => {
         customClass: 'backup-manual-dialog'
       }
     )
-    const result = await window.storageApi.performBackup()
+    const result = await storage.performBackup()
     if (result.success) {
       ElMessage.success(t('basicSettings.manualBackupSuccess'))
       await refreshBackupList()

@@ -62,7 +62,7 @@ export function workspaceState(input, tools) {
         endpoint,
         fixed,
         label: typeof item.label === 'string' ? item.label.slice(0, 256) : '',
-        history: [0, 1000, 3000, 10000].includes(item.history) ? item.history : undefined,
+        history: [-1, 0, 1000, 3000, 10000].includes(item.history) ? item.history : undefined,
         fontSize: terminalFontSize(item.fontSize),
         ...(typeof item.fontFamily === 'string' && /^[\w ,"'.-]{1,160}$/.test(item.fontFamily)
           ? { fontFamily: item.fontFamily }

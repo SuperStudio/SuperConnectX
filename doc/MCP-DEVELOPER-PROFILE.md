@@ -1,34 +1,29 @@
-> 历史实现说明。以下旧版桌面入口已停用，当前桌面能力见 [Tauri 桌面端](Tauri桌面端.md)。
+# scx-mcp 开发者扩展
 
-# 开发者包
+本文适用于[独立 Node CLI](MCP.md)。桌面端可在设置中导入模板，不会自动加载 CLI 的开发者目录或执行其中的脚本。
 
-开发者包是设备能力的扩展入口。普通用法不用手写 `profile.json`。
+## 在新目录中试用
 
-## 30 秒开始
+`--init` 和 `--new` 都会写入 `profile.json` 和目录说明，生成同名文件时会覆盖原内容。建议先使用空目录，确认生成结果后再合并到已有配置。只加载可信的工具、解析器和连接后端，它们可以执行本机代码。
 
 ```bash
-scx-mcp --init
-scx-mcp --new template 我的设备, version, status
-scx-mcp --new tool 读版本
-scx-mcp --doctor
+demo="$(mktemp -d)"
+scx-mcp --init "$demo"
+scx-mcp --new template 我的设备, version, status --dir "$demo"
+scx-mcp --new tool read_version --dir "$demo"
+scx-mcp --new parser parse_log --dir "$demo"
+scx-mcp --doctor --profile "$demo/profile.json" --templates "$demo/templates"
 ```
 
-`--init` 会创建 `~/.superconnectx/`：
+默认目录为 `~/.superconnectx/`。加载时优先使用显式指定的 `--profile`，再查找环境变量 `SCX_MCP_PROFILE` 指定的路径、项目目录下的 `.superconnectx/profile.json`，最后为用户目录中的配置。
 
 | 目录 | 放什么 | 是否自动变成工具 |
 | --- | --- | --- |
 | `templates/` | 设备模板 JSON | 否，加载为模板 |
 | `resources/` | 寄存器表、协议说明、标定数据 | 否，只登记目录 |
 | `scripts/` | 辅助脚本 | 否，只登记目录 |
-| `parsers/` | 解析器 `.mjs` | 是，文件名就是工具名 |
-| `tools/` | 自定义工具 `.mjs` | 是，文件名就是工具名 |
-
-项目目录下的 `.superconnectx/profile.json` 优先于用户目录。临时测试可以用：
-
-```bash
-scx-mcp --new template 我的设备, version, status --dir /tmp/my-device
-scx-mcp --doctor --profile /tmp/my-device/profile.json --templates /tmp/my-device/templates
-```
+| `parsers/` | 解析器 `.mjs` | 是，按组件 ID 和文件名生成工具名 |
+| `tools/` | 自定义工具 `.mjs` | 是，按组件 ID 和文件名生成工具名 |
 
 ## 写模板
 
@@ -66,11 +61,6 @@ scx-mcp --doctor --profile /tmp/my-device/profile.json --templates /tmp/my-devic
 
 ## 写工具或解析器
 
-```bash
-scx-mcp --new tool 读版本
-scx-mcp --new parser 解析日志
-```
-
 生成的文件导出一个函数。调用时收到：
 
 ```js
@@ -85,11 +75,11 @@ export default async function ({ facade, input, component }) {
 - `component` 是当前组件信息。
 - 返回普通对象即可。
 
-`tools/读版本.mjs` 会注册成 `component_tools_读版本`。`parsers/` 同理。README 不会被当成工具。
+默认配置下，`tools/read_version.mjs` 注册成 `component_tools_read_version`，`parsers/parse_log.mjs` 注册成 `component_parsers_parse_log`。建议文件名使用小写英文字母、数字和下划线，避免转换后重名。
 
 ## 什么时候改 profile
 
-只有要替换连接后端时才改 `profile.json`，增加一个 `facade` 构件：
+要替换连接后端，可在 `profile.json` 的 `components` 数组中加入以下对象。
 
 ```json
 { "id": "my-facade", "type": "facade", "path": "facade.mjs" }
@@ -105,5 +95,3 @@ export default async function ({ facade, input, component }) {
 - `components`：目录和自动发现的工具
 - `templates`：加载成功的模板数量
 - `skippedTemplates`：格式错误的文件和原因
-
-桌面端启动时也会加载同一套用户目录和项目目录。

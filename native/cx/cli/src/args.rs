@@ -5,7 +5,7 @@ use std::{num::NonZeroU64, path::PathBuf, time::Duration};
 #[command(
     name = "cx",
     disable_version_flag = true,
-    about = "SuperConnectX 独立串口与日志工具",
+    about = "SuperConnectX 串口、网络、桌面会话与日志工具",
     after_help = "示例  cx 1 115200  |  cx send 1 AT --until OK  |  cx rec - -o demo.log  |  cx update --check"
 )]
 pub struct Cli {
@@ -15,6 +15,12 @@ pub struct Cli {
     /// 机器可读输出。连续结果每行一个 JSON
     #[arg(long, global = true)]
     pub json: bool,
+    /// 结构化 JSON Lines，包含错误和多步汇总
+    #[arg(long, global = true, conflicts_with = "json")]
+    pub json_v2: bool,
+    /// 禁止选择器和升级确认，不代表授权
+    #[arg(long, global = true)]
+    pub non_interactive: bool,
     /// 使用独立配置，不读取桌面端的默认目录
     #[arg(long, global = true, value_name = "DIR")]
     pub config_dir: Option<PathBuf>,
@@ -25,8 +31,58 @@ pub struct Cli {
 pub enum Action {
     /// 显示版本、架构、编译时间、提交及编译器
     Version,
+    /// 校验并执行 JSON 步骤，失败即停。--json-v2 输出逐步记录和汇总
+    Script {
+        #[command(flatten)]
+        port: PortArgs,
+        file: PathBuf,
+        #[arg(long)]
+        var: Vec<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// 从标准输入 JSON 创建或替换串口连接、命令组。替换和删除需要 --yes
+    Config {
+        #[arg(value_parser=["profile","group"])]
+        kind: String,
+        #[arg(value_parser=["create","replace","delete"])]
+        action: String,
+        name: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 通过本机桌面 MCP 查看和操作已有连接，令牌从 SCX_MCP_TOKEN 读取
+    Gui {
+        #[arg(value_parser=["ls","read","send"])]
+        action: String,
+        id: Option<String>,
+        text: Option<String>,
+        #[arg(long,default_value="32180",value_parser=clap::value_parser!(u16).range(1..))]
+        port: u16,
+    },
+    /// 生成 Bash、Zsh、Fish、PowerShell 补全脚本
+    Completion {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// 调用系统 OpenSSH 进行交互登录，使用系统 known_hosts
+    Ssh {
+        destination: String,
+        #[arg(short,long,default_value="22",value_parser=clap::value_parser!(u16).range(1..))]
+        port: u16,
+    },
     /// 当前程序、系统、配置目录及更新来源
     Doctor,
+    /// 离线列出实际支持的命令与会话能力
+    Capabilities,
+    /// 离线查询命令参数、默认值、冲突及退出码
+    Schema { command: String },
+    /// 查看已保存串口，不枚举在线设备
+    Profile {
+        #[arg(value_parser=["ls","show"],default_value="ls")]
+        action: String,
+        name: Option<String>,
+    },
     /// 枚举串口。默认显示所有类型，数字代表本机 COM 编号
     #[command(visible_alias = "list")]
     Ls {
@@ -42,14 +98,52 @@ pub enum Action {
     Info(PortArgs),
     /// 前台连接，简写 cx 1 115200。/exit 退出，/hex 发送单个 HEX 帧
     Open(Open),
-    /// 发送并等待回复，--dry-run 仅预览字节
+    /// 列出本用户在当前配置下的后台会话
+    Ps,
+    /// 只读附加，Ctrl+C 仅退出当前查看器
+    Attach { id: String },
+    /// 查看后台会话最近的接收行
+    Logs {
+        id: String,
+        #[arg(long, default_value = "100")]
+        tail: usize,
+        #[arg(short = 'f', long)]
+        follow: bool,
+    },
+    /// 关闭本用户启动的 CLI 会话
+    Close { id: String },
+    /// 只等待订阅之后的新输入，不发送
+    Wait {
+        #[arg(long)]
+        session: String,
+        #[arg(
+            long,
+            conflicts_with = "expect_regex",
+            required_unless_present = "expect_regex"
+        )]
+        expect: Option<String>,
+        #[arg(long)]
+        expect_regex: Option<String>,
+        #[arg(long)]
+        fail_on: Vec<String>,
+        #[arg(long,value_parser=duration,default_value="2s")]
+        timeout: Duration,
+    },
+    /// 发送至串口或 tcp://、udp://、telnet://主机:端口，--dry-run 仅预览字节
+    #[command(
+        after_help = "文本 cx send 1 AT --expect OK --timeout 3s\nHEX cx send 1 '01 03' --hex\n标准输入 cx send 1 --raw\n离线 cx send 1 AT --dry-run --json\n文本默认 CRLF，HEX 和原始输入默认无行尾。每帧最多 16 KiB，默认等待 2 秒，无条件时静默 200 ms 结束，回复上限 64 KiB。"
+    )]
     Send(Send),
     /// 录制原始 RX，- 表示标准输入，拒绝覆盖已有文件
     Rec {
+        /// 已有会话 ID，目标位置填写 start 或 stop
+        #[arg(long,conflicts_with_all=["duration","split","max_bytes"])]
+        session: Option<String>,
         #[command(flatten)]
         port: PortArgs,
         #[arg(short, long)]
         output: Option<PathBuf>,
+        /// 录制时长，裸数字为秒，支持 ms/s/m/h
         #[arg(short='t',long,value_parser=duration)]
         duration: Option<Duration>,
         #[arg(long,value_parser=size)]
@@ -75,14 +169,18 @@ pub enum Action {
         #[arg(short, long)]
         output: PathBuf,
     },
-    /// 离线校验。支持 modbus、bcc、lrc、sum8
+    /// 离线校验。完整算法列表见 capabilities --json
     Crc { algorithm: String, hex: String },
     /// 列出串口命令组和预设名称，不打印内容
     Cmd {
-        #[arg(value_parser=["ls"],default_value="ls")]
+        #[arg(value_parser=["ls","show"],default_value="ls")]
         action: String,
+        name: Option<String>,
     },
     /// 按桌面端的命令组顺序执行。每条等待写完或匹配后才继续
+    #[command(
+        after_help = "默认仅等待写完。指定 --expect 或 --until 时每步单独判断，失败立即停止。"
+    )]
     Run {
         #[command(flatten)]
         port: PortArgs,
@@ -91,10 +189,8 @@ pub enum Action {
         count: NonZeroU64,
         #[arg(long)]
         dry_run: bool,
-        #[arg(long)]
-        until: Option<String>,
-        #[arg(long,value_parser=duration,default_value="2s")]
-        timeout: Duration,
+        #[command(flatten)]
+        request: Request,
     },
     /// 从当前 GitHub 仓库的 Releases 检查或安装独立版
     Update {
@@ -108,7 +204,7 @@ pub enum Action {
 }
 #[derive(Args, Default)]
 pub struct PortArgs {
-    /// COM 编号、路径、连接名称或标准输入 -
+    /// COM 编号、设备路径或连接名称。仅 rec 可使用 -
     pub target: String,
     #[arg(short='b',long,value_parser=clap::value_parser!(u32).range(1..))]
     pub baud: Option<u32>,
@@ -128,13 +224,18 @@ pub struct PortArgs {
     pub dtr: Option<bool>,
     #[arg(long,action=clap::ArgAction::Set)]
     pub rts: Option<bool>,
-    #[arg(long)]
+    /// 写入超时，裸数字为毫秒，0 至 60000 ms
+    #[arg(long,value_parser=milliseconds)]
     pub write_timeout: Option<u32>,
-    #[arg(long)]
+    /// 打开超时，裸数字为毫秒，0 至 60000 ms
+    #[arg(long,value_parser=milliseconds)]
     pub open_timeout: Option<u32>,
 }
 #[derive(Args, Default)]
 pub struct Open {
+    /// 启动本机后台所有者，返回会话 ID
+    #[arg(short = 'd', long)]
+    pub detach: bool,
     #[command(flatten)]
     pub port: PortArgs,
     #[arg(value_parser=clap::value_parser!(u32).range(1..),conflicts_with="baud")]
@@ -142,6 +243,9 @@ pub struct Open {
 }
 #[derive(Args)]
 pub struct Send {
+    /// 使用已打开的 CLI 会话，替代设备目标，不更改串口参数
+    #[arg(long,conflicts_with_all=["baud","encoding","data_bits","stop_bits","parity","flow","dtr","rts","write_timeout","open_timeout","dry_run"])]
+    pub session: Option<String>,
     #[command(flatten)]
     pub port: PortArgs,
     #[arg(required_unless_present = "raw", conflicts_with = "raw")]
@@ -155,25 +259,66 @@ pub struct Send {
     pub crc: Option<String>,
     #[arg(long)]
     pub dry_run: bool,
-    #[arg(long, conflicts_with = "no_wait")]
-    pub until: Option<String>,
-    #[arg(long,value_parser=duration,default_value="2s")]
-    pub timeout: Duration,
-    #[arg(long)]
-    pub no_wait: bool,
+    #[command(flatten)]
+    pub request: Request,
     #[arg(long, default_value = "1")]
     pub count: NonZeroU64,
+    /// 重复间隔，裸数字为秒，支持 ms/s/m/h，默认 100ms
     #[arg(long,value_parser=duration)]
     pub every: Option<Duration>,
 }
-fn units(s: &str, units: &[(&str, u64)]) -> Result<u64, String> {
+#[derive(Args, Default)]
+pub struct Request {
+    /// 预演时拒绝无法解析的别名
+    #[arg(long, requires = "dry_run")]
+    pub strict_target: bool,
+    /// MODBUS 的校验字节顺序
+    #[arg(long,value_parser=["low-first","high-first"])]
+    pub crc_order: Option<String>,
+    /// 匹配任意位置的字节子串
+    #[arg(long, conflicts_with_all=["expect","expect_regex","no_wait"])]
+    pub until: Option<String>,
+    /// 区分大小写，匹配完整行
+    #[arg(long, conflicts_with_all=["expect_regex","no_wait"])]
+    pub expect: Option<String>,
+    /// 使用 Rust regex 匹配完整行，整行相等请加 ^ 和 $
+    #[arg(long, conflicts_with = "no_wait")]
+    pub expect_regex: Option<String>,
+    /// 完整失败行，可重复，需配合 --expect 或 --expect-regex
+    #[arg(long)]
+    pub fail_on: Vec<String>,
+    /// 等待上限，裸数字为秒，支持 ms/s/m/h
+    #[arg(long,value_parser=duration,default_value="2s")]
+    pub timeout: Duration,
+    /// 仅确认写入
+    #[arg(long)]
+    pub no_wait: bool,
+}
+fn milliseconds(s: &str) -> Result<u32, String> {
+    let n = units(
+        s,
+        &[
+            ("ms", 1),
+            ("s", 1000),
+            ("m", 60000),
+            ("h", 3600000),
+            ("", 1),
+        ],
+        true,
+    )?;
+    if n > 60000 {
+        return Err("超时最大为 60000 ms".into());
+    }
+    Ok(n as u32)
+}
+fn units(s: &str, units: &[(&str, u64)], zero: bool) -> Result<u64, String> {
     for &(unit, k) in units {
         if let Some(n) = s.strip_suffix(unit) {
             if let Some(value) = n
                 .parse::<u64>()
                 .ok()
                 .and_then(|n| n.checked_mul(k))
-                .filter(|&n| n > 0)
+                .filter(|&n| zero || n > 0)
             {
                 return Ok(value);
             }
@@ -191,6 +336,7 @@ fn duration(s: &str) -> Result<Duration, String> {
             ("h", 3600000),
             ("", 1000),
         ],
+        false,
     )
     .map(Duration::from_millis)
 }
@@ -204,5 +350,16 @@ fn size(s: &str) -> Result<u64, String> {
             ("B", 1),
             ("", 1),
         ],
+        false,
     )
+}
+
+#[test]
+fn duration_units_are_compatible() {
+    assert_eq!(milliseconds("3000"), milliseconds("3s"));
+    assert_eq!(duration("3"), duration("3000ms"));
+    assert_eq!(milliseconds("0ms"), Ok(0));
+    assert!(duration("0").is_err());
+    assert!(milliseconds("60001").is_err());
+    assert!(duration("18446744073709551615h").is_err());
 }

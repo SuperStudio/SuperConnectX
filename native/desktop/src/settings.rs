@@ -7,7 +7,14 @@ use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
+pub(crate) static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub static CONFIRM_CLOSE: AtomicBool = AtomicBool::new(true);
+fn month() -> u32 {
+    30
+}
+pub fn check_file(path: &Path) -> Result<(), String> {
+    update(path, None, None).map(|_| ())
+}
 fn notice_duration() -> u32 {
     3000
 }
@@ -28,9 +35,25 @@ fn tx_prefix() -> String {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
     language: String,
+    #[serde(default)]
+    minimize_to_tray: bool,
+    #[serde(default)]
+    prevent_sleep: bool,
+    #[serde(default)]
+    log_path: String,
+    #[serde(default)]
+    max_log_age_days: u32,
+    #[serde(default)]
+    max_log_count: u32,
+    #[serde(default)]
+    export_time_range: u32,
+    #[serde(default = "default_true")]
+    auto_backup: bool,
+    #[serde(default = "month")]
+    backup_interval: u32,
     #[serde(default = "default_true")]
     auto_check_update: bool,
-    terminal_history_lines: u32,
+    terminal_history_lines: i32,
     #[serde(default = "crate::journal::default_display")]
     max_display_text: u32,
     #[serde(default)]
@@ -77,7 +100,12 @@ fn default_true() -> bool {
 impl Settings {
     fn validate(&self) -> Result<(), String> {
         if !matches!(self.language.as_str(), "zh-CN" | "en-US")
-            || !matches!(self.terminal_history_lines, 0 | 1000 | 3000 | 10000)
+            || !matches!(self.terminal_history_lines, -1 | 0 | 1000 | 3000 | 10000)
+            || self.max_log_age_days > 365
+            || self.max_log_count > 500
+            || self.export_time_range > 168
+            || !(1..=365).contains(&self.backup_interval)
+            || (!self.log_path.is_empty() && !Path::new(&self.log_path).is_absolute())
             || !(1..=100).contains(&self.max_display_text)
             || !matches!(self.notification_duration, 0 | 1000 | 3000 | 5000)
             || !crate::syntax::valid(&self.syntax_rule_groups)
@@ -101,8 +129,15 @@ impl Settings {
     }
 }
 // 仅补新版未保存的字段。逐项校验，旧版单个无效值不能让其余开关（尤其是关闭记录）失效。
-fn inherit(mut base: Value, current: &Value, legacy: &Value) -> Value {
+pub(crate) fn inherit(mut base: Value, current: &Value, legacy: &Value) -> Value {
     let keys = [
+        "autoBackup",
+        "backupInterval",
+        "exportTimeRange",
+        "preventSleep",
+        "minimizeToTray",
+        "maxLogAgeDays",
+        "maxLogCount",
         "maxDisplayText",
         "autoScrollToast",
         "notificationDuration",
@@ -172,6 +207,11 @@ fn update(
     }
     if let Some(mut next) = value {
         next.validate()?;
+        if !next.log_path.is_empty() && current.as_ref().is_none_or(|c| c.log_path != next.log_path)
+        {
+            tempfile::NamedTempFile::new_in(&next.log_path)
+                .map_err(|e| format!("日志目录不可写：{e}"))?;
+        }
         next.supported_baud_rates.sort_unstable();
         next.supported_baud_rates.dedup();
         let mut stored = serde_json::to_value(&next).map_err(err)?;
@@ -214,6 +254,8 @@ pub async fn desktop_settings(
     defaults: Option<Settings>,
 ) -> Result<Option<Settings>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _settings = LOCK.lock().map_err(err)?;
+        let mut source = None;
         let migration = defaults.and_then(|base| {
             if crate::is_smoke() || crate::measure_idle() || value.is_some() {
                 return None;
@@ -225,13 +267,41 @@ pub async fn desktop_settings(
             if let Some(ports) = desktop_ui::read(&dir, "com-settings.json") {
                 legacy["baudRates"] = ports["baudRates"].clone();
             }
+            source = Some(dir);
             Some((base, legacy))
         });
-        let stored = update(
-            &profiles::directory(&app)?.join("settings.json"),
-            value,
-            migration,
-        )?;
+        let path = profiles::directory(&app)?.join("settings.json");
+        let stored = if let Some(next) = value {
+            let old = update(&path, None, None)?;
+            let previous = old
+                .as_ref()
+                .map_or((false, false), |v| (v.minimize_to_tray, v.prevent_sleep));
+            // 系统拒绝唤醒锁或目录不可写时，回到原设置。不能把失败选项写成已生效。
+            let result = crate::system::apply(&app, next.minimize_to_tray, next.prevent_sleep)
+                .and_then(|_| update(&path, Some(next), None));
+            if result.is_err() {
+                let _ = crate::system::apply(&app, previous.0, previous.1);
+            }
+            result?
+        } else {
+            let stored = update(&path, None, migration)?;
+            if let Some(v) = &stored {
+                if let Some(dir) = source {
+                    if let Err(reason) = crate::migration::first_start(&profiles::directory(&app)?, &dir, v) {
+                        use tauri_plugin_dialog::DialogExt;
+                        app.dialog().message(format!("旧版自动迁移失败，原文件已保留。请检查后从文件菜单手动导入。{reason}")).show(|_| {});
+                    }
+                }
+                if let Err(reason) = crate::system::apply(&app, v.minimize_to_tray, v.prevent_sleep)
+                {
+                    use tauri_plugin_dialog::DialogExt;
+                    app.dialog()
+                        .message(format!("系统设置未能生效，请检查托盘和休眠设置。{reason}"))
+                        .show(|_| {});
+                }
+            }
+            stored
+        };
         CONFIRM_CLOSE.store(
             stored
                 .as_ref()

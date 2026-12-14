@@ -116,6 +116,13 @@
               />
             </template>
           </el-table-column>
+          <el-table-column :label="t('commandEditor.sendOptions')" class-name="preset-options" width="200" align="center">
+            <template #default="{ row }">
+              <label><input type="checkbox" :checked="row.hexMode === true" @change="changeOption(row, 'hexMode', $event)" />HEX</label>
+              <label><input type="checkbox" :checked="row.appendNewline ?? !row.hexMode" @change="changeOption(row, 'appendNewline', $event)" /> {{ t('commandEditor.newline') }}</label>
+              <label><input type="checkbox" :disabled="!row.hexMode" :checked="row.hexMode && row.appendCrc" @change="changeOption(row, 'appendCrc', $event)" />CRC</label>
+            </template>
+          </el-table-column>
           <el-table-column :label="t('commandEditor.columnContent')" min-width="200">
             <template #default="{ row }">
               <el-input
@@ -183,6 +190,9 @@ interface PresetCommand {
   command: string
   delay: number
   seqNum: number
+  hexMode?: boolean
+  appendNewline?: boolean
+  appendCrc?: boolean
 }
 
 const searchKeyword = ref('')
@@ -396,34 +406,25 @@ const initSortable = () => {
       list.splice(newIndex, 0, movedItem)
 
       // 重新分配 seqNum
-      const updates = list.map((cmd, i) => ({
-        id: cmd.id,
-        name: cmd.name,
-        command: cmd.command,
-        delay: cmd.delay,
-        seqNum: i + 1,
-        groupId: cmd.groupId
-      }))
-
-      for (const update of updates) {
-        await storage.updatePresetCommand(update)
-      }
-      commands.value = list
+      const updates = list.map((cmd, i) => ({ ...cmd, seqNum: i + 1 }))
+      for (const update of updates) await storage.updatePresetCommand(update)
+      commands.value = updates
       eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
     }
   })
 }
 
+const changeOption = (row: PresetCommand, key: 'hexMode' | 'appendNewline' | 'appendCrc', event: Event) => {
+  row[key] = (event.target as HTMLInputElement).checked
+  row.hexMode ??= false
+  if (key === 'hexMode') row.appendNewline = !row.hexMode
+  if (!row.hexMode) row.appendCrc = false
+  void updateCommand(row)
+}
+
 const updateCommand = async (row: PresetCommand) => {
   try {
-    await storage.updatePresetCommand({
-      id: row.id,
-      name: row.name,
-      command: row.command,
-      delay: row.delay,
-      seqNum: row.seqNum,
-      groupId: row.groupId
-    })
+    await storage.updatePresetCommand({ ...row })
     // 通知其他组件刷新命令列表
     eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
   } catch (error) {
@@ -508,6 +509,9 @@ const addCommand = async () => {
     const newCommand = await storage.addPresetCommand({
       name: '',
       command: '',
+      hexMode: false,
+      appendNewline: true,
+      appendCrc: false,
       delay: 0,
       seqNum: seqNum,
       groupId: selectedGroupId.value
@@ -531,20 +535,16 @@ const insertCommandAbove = async () => {
     // 把被插入位置及之后的命令序号+1
     for (const cmd of commands.value) {
       if ((cmd.seqNum ?? 999) >= insertSeq) {
-        await storage.updatePresetCommand({
-          id: cmd.id,
-          name: cmd.name,
-          command: cmd.command,
-          delay: cmd.delay,
-          seqNum: (cmd.seqNum ?? 999) + 1,
-          groupId: cmd.groupId
-        })
+        await storage.updatePresetCommand({ ...cmd, seqNum: (cmd.seqNum ?? 999) + 1 })
       }
     }
 
     const newCommand = await storage.addPresetCommand({
       name: '',
       command: '',
+      hexMode: false,
+      appendNewline: true,
+      appendCrc: false,
       delay: 0,
       seqNum: insertSeq,
       groupId: selectedGroupId.value

@@ -2,7 +2,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { screenSelection } from '../../native/desktop/ui/terminalSelection.js'
 import { checkData } from '../../apps/superconnectx/src/core/DataCheckEngine'
 import {
+  createReconnect,
+  decodeHistory,
   buildHex,
+  scrollbackLines,
+  sendOptions,
   createLoop,
   createResizeQueue,
   historyMatches,
@@ -87,13 +91,13 @@ it('循环使用开始时的命令和间隔，最小 100 ms，停止后不再下
   await loop.start(items, send)
   items[1].command = 'edited'
   await vi.advanceTimersByTimeAsync(99)
-  expect(send.mock.calls).toEqual([['A']])
+  expect(send.mock.calls.map(([item]) => [item.command])).toEqual([['A']])
   await vi.advanceTimersByTimeAsync(250)
-  expect(send.mock.calls).toEqual([['A'], ['B']])
+  expect(send.mock.calls.map(([item]) => [item.command])).toEqual([['A'], ['B']])
   await vi.advanceTimersByTimeAsync(1)
   loop.stop()
   await vi.advanceTimersByTimeAsync(500)
-  expect(send.mock.calls).toEqual([['A'], ['B'], ['A']])
+  expect(send.mock.calls.map(([item]) => [item.command])).toEqual([['A'], ['B'], ['A']])
   expect(stop).toHaveBeenCalledTimes(1)
 })
 
@@ -111,7 +115,7 @@ it('换组或断开后旧写入回执不能重启循环，新写入失败自动�
   resolve(true)
   await pending
   await vi.advanceTimersByTimeAsync(1000)
-  expect(send.mock.calls).toEqual([['old'], ['new']])
+  expect(send.mock.calls.map(([item]) => [item.command])).toEqual([['old'], ['new']])
   expect(stop).toHaveBeenCalledTimes(2)
   expect(vi.getTimerCount()).toBe(0)
 })
@@ -135,4 +139,65 @@ it('VT 选区支持逆向、宽字符、同词高亮、软换行与空格', () =
   expect(screenSelection(frame, 4, 3, 3, 5).value).toBe('中🚀')
   expect(screenSelection(frame, 4, 3, 5, 11).value).toBe('🚀\nab中')
   expect(screenSelection({ ...frame, spans: [3, 0, 1, 0, 0, 0, 1] }, 4, 1, 0, 3).value).toBe('   a')
+})
+
+it('显式预设优先，旧 HEX 裸发，旧文本继承换行，手动发送保持底栏选项', () => {
+  expect(sendOptions(undefined, true, true, true)).toEqual({ hex: true, newline: true, crc: true })
+  expect(sendOptions({}, true, true, true)).toEqual({ hex: true, newline: false, crc: false })
+  expect(sendOptions({}, false, true, true)).toEqual({ hex: false, newline: true, crc: false })
+  expect(
+    sendOptions({ hexMode: false, appendNewline: false, appendCrc: true }, true, true, true)
+  ).toEqual({ hex: false, newline: false, crc: false })
+  expect(
+    sendOptions({ hexMode: true, appendNewline: true, appendCrc: true }, false, false, false)
+  ).toEqual({ hex: true, newline: true, crc: true })
+})
+
+it('循环发送快照保留每条命令的独立选项', async () => {
+  const item = { command: '1A', delay: 100, hexMode: true, appendNewline: false, appendCrc: false }
+  const send = vi.fn().mockResolvedValue(false)
+  await createLoop(vi.fn()).start([item], send)
+  expect(send).toHaveBeenCalledWith(item)
+})
+
+it('自动回滚按显示容量换算且兼容旧行数及零回滚', () => {
+  for (const n of [0, 1000, 3000, 10000]) expect(scrollbackLines(n, 30)).toBe(n)
+  for (const [mb, expected] of [
+    [1, 10000],
+    [30, 120000],
+    [100, 200000],
+    [0, 120000],
+    [NaN, 120000]
+  ])
+    expect(scrollbackLines(-1, mb)).toBe(expected)
+})
+
+it('只重试未被取消的原连接，达到上限或连接成功即停止', async () => {
+  vi.useFakeTimers()
+  let enabled = true
+  const connect = vi.fn(async () => false)
+  const retry = createReconnect(() => enabled, connect)
+  retry.start()
+  retry.cancel()
+  await vi.runAllTimersAsync()
+  expect(connect).not.toHaveBeenCalled()
+  retry.start()
+  await vi.runAllTimersAsync()
+  expect(connect).toHaveBeenCalledTimes(6)
+  connect.mockResolvedValueOnce(true)
+  retry.start()
+  await vi.runAllTimersAsync()
+  expect(connect).toHaveBeenCalledTimes(7)
+  retry.start()
+  enabled = false
+  await vi.runAllTimersAsync()
+  expect(connect).toHaveBeenCalledTimes(7)
+})
+it('同一份接收快照可反复切换 HEX、国标和单字节显示', () => {
+  const bytes = Uint8Array.from([0xd6, 0xd0])
+  expect(decodeHistory(bytes, 'gbk')).toBe('中')
+  expect(decodeHistory(bytes, 'hex')).toBe('D6 D0')
+  expect(decodeHistory(bytes, 'latin1')).toBe('ÖÐ')
+  expect(decodeHistory(bytes, 'ascii')).toBe('��')
+  expect(decodeHistory(bytes, 'utf16le')).toBe('탖')
 })

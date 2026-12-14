@@ -11,6 +11,8 @@ pub struct SerialPreferences {
     pub baud: u32,
     pub line_ending: String,
     pub auto_newline: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crc_method: Option<String>,
     #[serde(flatten)]
     pub params: Params,
 }
@@ -20,6 +22,7 @@ impl Default for SerialPreferences {
             baud: 9600,
             line_ending: "CRLF".into(),
             auto_newline: true,
+            crc_method: None,
             params: Params::default(),
         }
     }

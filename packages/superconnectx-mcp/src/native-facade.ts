@@ -1,8 +1,11 @@
+import { StringDecoder } from 'node:string_decoder'
+import { binaryPayload } from './payload.js'
 import { SerialPort } from 'serialport'
 import type {
   DeviceTemplate,
   LogTailResult,
   McpFacade,
+  McpSendEncoding,
   SerialPortInfo,
   SessionSummary
 } from './types.js'
@@ -22,6 +25,7 @@ type NativeSession = {
   port: SerialPort
   lines: string[]
   info: SessionSummary
+  waiting?: boolean
 }
 
 const MAX_SESSION_LINES = 100_000
@@ -143,14 +147,18 @@ export class NativeMcpFacade implements McpFacade {
     return { sessionId, ownerId, port }
   }
 
-  async startSavedSession(): Promise<never> {
-    throw new Error('Saved connections are only available in the SuperConnectX desktop MCP runtime')
+  async sendSession(sessionId: string, command: string, options?: { encoding?: McpSendEncoding }) {
+    const session = this.require(sessionId)
+    if (session.waiting) throw new Error('Session busy waiting for reply')
+    return this.write(sessionId, session, command, options)
   }
 
-  async sendSession(sessionId: string, command: string) {
-    const session = this.require(sessionId)
+  private async write(sessionId: string, session: NativeSession, command: string, options?: { encoding?: McpSendEncoding }) {
+    const data = binaryPayload(command, options?.encoding)
     await new Promise<void>((resolve, reject) => {
-      session.port.write(command, (error) => (error ? reject(error) : resolve()))
+      session.port.write(data ? Buffer.from(data) : command, (error) =>
+        error ? reject(error) : resolve()
+      )
     })
     return { success: true, sessionId }
   }
@@ -158,31 +166,64 @@ export class NativeMcpFacade implements McpFacade {
   async sendSessionAndWait(
     sessionId: string,
     command: string,
-    wait: { type: 'literal' | 'regex'; pattern: string; timeoutMs: number }
+    wait: { type: 'literal' | 'regex'; pattern: string; timeoutMs: number },
+    options?: { encoding?: McpSendEncoding }
   ) {
-    const started = await this.sendSession(sessionId, command)
-    if ((started as { success?: boolean })?.success === false) return started
-    const deadline = Date.now() + Math.min(Math.max(wait.timeoutMs, 1), 120_000)
-    let matcher: RegExp | null = null
+    const session = this.require(sessionId)
+    if (session.waiting) throw new Error('Session busy waiting for reply')
+    if (!wait.pattern || !['literal', 'regex'].includes(wait.type) ||
+        !Number.isInteger(wait.timeoutMs) || wait.timeoutMs < 1 || wait.timeoutMs > 120_000) {
+      throw new Error('Invalid wait parameters')
+    }
+    let matcher: RegExp | undefined
     if (wait.type === 'regex') {
-      try {
-        matcher = new RegExp(wait.pattern)
-      } catch {
-        throw new Error(`Invalid wait regex: ${wait.pattern}`)
+      try { matcher = new RegExp(wait.pattern) }
+      catch { throw new Error('Invalid wait regex') }
+    }
+    // 先订阅本次输入，避免旧历史误判和驱动在写回调前同步回包的竞态。
+    const decoder = new StringDecoder('utf8')
+    let pending = ''
+    const response: string[] = []
+    let finish!: (matched?: string) => void
+    let abort!: (error: Error) => void
+    const evidence = new Promise<string | undefined>((resolve, reject) => {
+      finish = resolve
+      abort = reject
+    })
+    const onData = (chunk: Buffer) => {
+      const lines = (pending + decoder.write(chunk)).split(/\r\n|[\r\n]/)
+      pending = (lines.pop() ?? '').slice(-16384)
+      for (const line of [...lines, pending]) {
+        if (!line) continue
+        const safe = redactSensitiveText(line)
+        if (matcher ? matcher.test(safe) : safe.includes(wait.pattern)) {
+          finish(safe)
+          return
+        }
+      }
+      for (const line of lines) {
+        if (!line) continue
+        response.push(redactSensitiveText(line.slice(-16384)))
+        if (response.length > 500) response.shift()
       }
     }
-    while (Date.now() <= deadline) {
-      const result = await this.readSession(sessionId, { maxLines: 500 })
-      const index = result.lines.findIndex((line) => (matcher ? matcher.test(line) : line.includes(wait.pattern)))
-      if (index >= 0) {
-        return { success: true, response: result.lines.slice(index), matchedLine: result.lines[index] }
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-    return {
-      success: false,
-      timeout: true,
-      response: (await this.readSession(sessionId, { maxLines: 500 })).lines
+    const onClose = () => abort(new Error('Session disconnected'))
+    session.waiting = true
+    let timer!: ReturnType<typeof setTimeout>
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), wait.timeoutMs)
+    })
+    session.port.on('data', onData).once('close', onClose).once('error', abort)
+    try {
+      const completed = Promise.all([this.write(sessionId, session, command, options), evidence])
+      const matchedLine = (await Promise.race([completed, timeout]))?.[1]
+      if (matchedLine !== undefined) return { success: true, response: [matchedLine], matchedLine }
+      if (pending) response.push(redactSensitiveText(pending))
+      return { success: false, timeout: true, response: response.slice(-500) }
+    } finally {
+      clearTimeout(timer)
+      session.port.off('data', onData).off('close', onClose).off('error', abort)
+      session.waiting = false
     }
   }
 
@@ -194,10 +235,6 @@ export class NativeMcpFacade implements McpFacade {
     const text = applyLineEnding(command.text, command.lineEnding)
     if (command.wait) return this.sendSessionAndWait(sessionId, text, command.wait)
     return this.sendSession(sessionId, text)
-  }
-
-  async uploadSessionFile(): Promise<never> {
-    throw new Error('FTP upload is not available in the standalone CLI runtime')
   }
 
   async stopSession(sessionId: string) {

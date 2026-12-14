@@ -1,78 +1,43 @@
 # SuperConnectX MCP Skill 安装
 
-Skill **不连接设备**，只教 AI 如何安全调用 MCP 工具。真正连串口的是独立 CLI：`scx-mcp`。
+Skill 提供工具调用流程和安全规则。要访问已有桌面会话，请在「工具 → 设置 → MCP」启用本机 HTTP 服务。要独立连接串口，可安装 Node CLI `scx-mcp`。两个服务各自管理会话。
 
-```text
-AI Client
-  ├── Skill（本目录）      工作流 / 安全约束 / 证据格式
-  └── MCP Runtime
-        ├── scx-mcp CLI    不需要桌面端（推荐）
-        └── 桌面 MCP HTTP  需要打开 SuperConnectX
-```
+## 从桌面安装
 
-## 方式 A：Git 克隆（方便改）
+打开「工具 → 设置 → MCP」，选择安装 Skill。桌面端会检查以下两个目录。
 
-适合自己改 workflow、中文说明、设备经验后继续用。
+- `~/.agents/skills/superconnectx-mcp`
+- `~/.codex/skills/superconnectx-mcp`
+
+目录不存在时会创建。内置文件完全相同时可以重复安装。如果已有版本内容不同或缺少文件，桌面端会报错并保留该目录。更新前请先备份自定义内容，并将旧目录移到其他位置。
+
+## 从仓库单独复制 Skill
+
+只需 Skill 时可稀疏检出。已有完整仓库时，从仓库根目录执行最后两行即可。若目标已存在，请先核对现有内容。
 
 ```bash
-# 稀疏检出 skill 目录
 git clone --depth 1 --filter=blob:none --sparse https://github.com/SuperStudio/SuperConnectX.git scx-tmp
 cd scx-tmp
 git sparse-checkout set packages/superconnectx-mcp-skill
-
-# 安装到常见 Agent skill 目录（任选其一或都装）
-mkdir -p ~/.agents/skills ~/.codex/skills
-rm -rf ~/.agents/skills/superconnectx-mcp ~/.codex/skills/superconnectx-mcp
-cp -R packages/superconnectx-mcp-skill ~/.agents/skills/superconnectx-mcp
-cp -R packages/superconnectx-mcp-skill ~/.codex/skills/superconnectx-mcp
+mkdir -p ~/.agents/skills
+test ! -e ~/.agents/skills/superconnectx-mcp && cp -R packages/superconnectx-mcp-skill ~/.agents/skills/superconnectx-mcp
 ```
 
-改完后直接编辑 `~/.agents/skills/superconnectx-mcp/SKILL.md`；要从仓库同步时再重新 `cp -R`。
+如需安装到 Codex，可将最后两行中的 `.agents` 换成 `.codex`。
 
-若本机已 clone 整个 SuperConnectX 仓库，也可：
+## 从完整仓库安装 CLI
 
-```bash
-ln -sfn /path/to/SuperConnectX/packages/superconnectx-mcp-skill ~/.agents/skills/superconnectx-mcp
-```
-
-## 方式 B：桌面端一键安装
-
-打开 **SuperConnectX → 设置 → MCP → 安装 Skill**。
-
-客户端会把内置 skill 复制到：
-
-- `~/.agents/skills/superconnectx-mcp`
-- `~/.codex/skills/superconnectx-mcp`（若目录存在或可创建）
-
-之后可在上述目录直接改文档；客户端再次安装会覆盖同名 skill。
-
-## 方式 C：仓库一键安装
-
-不从 Release 下载 tgz。克隆仓库后执行：
-
-```bash
-bash scripts/install-mcp.sh
-```
-
-
-## 配套安装 CLI
-
-CLI 不发布到 npm。克隆仓库后执行：
+需要 Bash、Node.js 24 和仓库指定的 pnpm。在完整仓库根目录运行以下命令，仅安装 CLI。
 
 ```bash
 bash scripts/install-mcp-cli.sh
 export PATH="$HOME/.local/bin:$PATH"
 scx-mcp --doctor
-scx-mcp --print-config
+scx-mcp --mode read-only --print-config
 ```
 
+要同时安装 CLI 和两份 Skill，可将第一行换成 `bash scripts/install-mcp.sh`。**该脚本会替换上述两个 Skill 目录，请先备份本地修改。** CLI 默认权限为 `full`，上面的最后一行会单独生成只读配置。
 
 ## 验证
 
-在 AI 对话中引用 `$superconnectx-mcp` 或打开本 skill，然后让它执行：
-
-1. `serial_list_ports`
-2. `session_list`
-3. 只读日志工具
-
-若工具不可用，先检查 `scx-mcp --doctor` 和 MCP 配置，而不是改 Skill。
+将所选服务的配置加入 AI 客户端。引用 `$superconnectx-mcp`，先调用 `serial_list_ports` 和 `session_list`，有会话后再用 `log_tail`。如果工具不可用，请检查对应服务的连接配置和权限。

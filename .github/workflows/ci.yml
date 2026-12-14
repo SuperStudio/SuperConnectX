@@ -92,16 +92,18 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth dbus-daemon
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth dbus-daemon libdbus-1-dev
       - run: pnpm install --ignore-scripts --frozen-lockfile
-      - name: 新版桌面入口、Rust 格式、升级签名、终端与串口逻辑
+      - name: 对比本平台 cx 与桌面端混合预设的实际封包
+        run: npm run test:parity
+      - name: 桌面入口、签名、预设命令封包、MCP 二进制与权限测试
         run: npm run verify:desktop
       - name: Rust 核心、压测、兼容测试和类型检查
         run: npm run verify:core
       - name: 伪串口长时间空闲、回显和退出回收
         if: runner.os != 'Windows'
         run: python -B scripts/python/test_serial_echo.py
-      - name: 桌面打包、隐藏窗口验收及 Rust 会话回归
+      - name: 桌面打包、隐藏窗口 MCP 回环及 Rust 会话回归
         if: runner.os != 'Linux'
         run: npm run verify:packaged
       - name: 桌面打包、Xvfb 窗口验收及 Rust 会话回归
@@ -113,6 +115,10 @@ jobs:
           NO_AT_BRIDGE: '1'
           GDK_BACKEND: x11
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+      - name: 验证安装、覆盖安装与卸载
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python -B scripts/python/test_install.py
       - name: 汇总程序体积、日志回放和桌面 MCP
         shell: bash
         env:
@@ -134,6 +140,8 @@ jobs:
             '- 运行程序 ' + mb(executableBytes) + ' MB，已包含界面资源',
             '- 界面资源嵌入前 ' + mb(uiBytes) + ' MB',
             '- MCP 只读、读写、完整权限分别开放 ' + [mcp.toolCounts.read, mcp.toolCounts.write, mcp.toolCounts.full].join(' / ') + ' 个工具',
+            '- MCP 完整权限启用 FTP 上传后开放 ' + mcp.toolCounts.upload + ' 个工具，校验临时文件内容',
+            '- MCP 设备回环编码 ' + mcp.encodings.join(' / '),
             '- 串口回归 ' + (mcp.serialAliasTested ? '独占 PTY 和 COM 编号' : '内存回环'),
             '- 重启并读取持久化配置 ' + checks.at(-1).durationMs + ' ms',
             '- 回放 ' + replay.rows + ' 行，用时 ' + replay.millis + ' ms，末批挂载 ' + replay.mounted + ' 行',

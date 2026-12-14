@@ -17,6 +17,8 @@ import AppShell from '@superx/foundation/shell/AppShell.vue'
 import FtpPanel from './FtpPanel.vue'
 import Workspace from './Workspace.vue'
 import { changeBook, restoreCommands } from './commands'
+const FtpServer = defineAsyncComponent(() => import('./FtpServer.vue'))
+const VirtualPorts = defineAsyncComponent(() => import('./VirtualPorts.vue'))
 const Guide = defineAsyncComponent(() => import('./Guide.vue'))
 const AsciiTable = defineAsyncComponent(() => import('@renderer/components/AsciiTable.vue'))
 const desktop = ref(false),
@@ -31,6 +33,8 @@ const stopTheme = observeTheme()
 onBeforeUnmount(stopTheme)
 const devices = portsMonitor.devices
 const version = __SCX_VERSION__
+const ConfigZip = defineAsyncComponent(() => import('./ConfigZip.vue'))
+const transferVisible = ref(false)
 const LegacyImport = defineAsyncComponent(() => import('./LegacyImport.vue'))
 const migrating = ref(false),
   commandRevision = ref(0)
@@ -103,6 +107,10 @@ async function menuAction(action, anchor) {
   }
   if (action === 'font') return panel.value.chooseFont(anchor)
   if (action === 'fontSize') return panel.value.chooseFontSize(anchor)
+  if (action === 'configZip') {
+    transferVisible.value = true
+    return
+  }
   if (action === 'migrate') {
     migrating.value = true
     return
@@ -121,7 +129,19 @@ async function menuAction(action, anchor) {
     panel.value.showTool('logs')
     return open(false)
   }
-  if (['doc', 'ascii', 'logs', 'ftp', 'commands', 'settings', 'shortcuts'].includes(action))
+  if (
+    [
+      'doc',
+      'ascii',
+      'logs',
+      'ftp',
+      'ftpServer',
+      'virtualPorts',
+      'commands',
+      'settings',
+      'shortcuts'
+    ].includes(action)
+  )
     return panel.value.showTool(action)
   if (['column', 'row'].includes(action)) panel.value.split(action)
   else if (
@@ -189,6 +209,8 @@ async function search(direction = 0) {
 
 onMounted(async () => {
   const mode = await invoke('boot')
+  if (mode === 'desktop')
+    window.addEventListener('settings-save-failed', (e) => ElMessage.error(String(e.detail)))
   smokeMode.value = mode === 'smoke'
   if (mode === 'desktop' || mode === 'smoke') {
     try {
@@ -232,6 +254,9 @@ onMounted(async () => {
         book.groups.length === 1 &&
         book.commands.length === 2 &&
         book.commands[0].command === 'AT+TEST' &&
+        book.commands[0].hexMode === false &&
+        book.commands[0].appendNewline === true &&
+        book.commands[0].appendCrc === false &&
         book.commands[1].command === 'AT+LOCAL' &&
         book.commands[1].groupId === book.groups[0].groupId &&
         items.length === 2 &&
@@ -369,7 +394,11 @@ onMounted(async () => {
       if (!document.querySelector('[data-setting-id="mcp.' + key + '"]'))
         throw Error('MCP 未显示 ' + key)
     }
-    if (document.querySelector('[data-setting-id="mcp.allowExport"]')) return
+    if (
+      !document.querySelector('[data-setting-id="mcp.allowExport"]') ||
+      !document.querySelector('[data-setting-id="mcp.refreshTokenOnRestart"]')
+    )
+      return
     document.querySelector('[data-tab-id=settings] .tab-action-btn').click()
     await nextTick()
     if (document.querySelector('.settings-page')) throw Error('设置标签关闭失败')
@@ -393,6 +422,21 @@ onMounted(async () => {
     cell.dispatchEvent(new Event('change', { bubbles: true }))
     await nextTick()
     if ((await changeBook({ action: 'list' })).commands[0].command !== cell.value) return
+    detail = '命令表独立 HEX、换行与 CRC 保存失败'
+    const [binary, newline, crc] = document.querySelectorAll(
+      '.command-editor .preset-options input'
+    )
+    if (!binary || !newline.checked || !crc.disabled) return
+    binary.click()
+    await nextTick()
+    if (newline.checked || crc.disabled) return
+    crc.click()
+    await nextTick()
+    const saved = (await changeBook({ action: 'list' })).commands[0]
+    if (!saved.hexMode || saved.appendNewline !== false || !saved.appendCrc) return
+    binary.click()
+    await nextTick()
+    if (!newline.checked || !crc.disabled || crc.checked) return
     for (const id of ['commands', 'ascii', 'logs']) {
       document.querySelector('[data-tab-id=' + id + '] .tab-action-btn').click()
       await nextTick()
@@ -400,6 +444,22 @@ onMounted(async () => {
     await nextTick()
     detail = '多协议画布、滚动或清屏检查失败'
     if (!(await panel.value.smoke())) return
+    detail = 'FTP 服务端默认状态或工具页加载失败'
+    panel.value.showTool('ftpServer')
+    const serverDeadline = performance.now() + 4000
+    while (!document.querySelector('[data-ftp-server] form')) {
+      if (performance.now() > serverDeadline) return
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const service = await invoke('ftp_server', { action: 'status' })
+    if (
+      service.address ||
+      service.root ||
+      !document.querySelector('[data-ftp-server] form button:disabled')
+    )
+      return
+    document.querySelector('[data-tab-id=ftpServer] .tab-action-btn').click()
+    await nextTick()
     panel.value.showTool('ftp')
     await nextTick()
     detail = 'FTP 文件回归失败'
@@ -561,6 +621,8 @@ onMounted(async () => {
             :initial="protocol"
             :active="commandsActive"
         /></template>
+        <template #ftpServer><FtpServer /></template>
+        <template #virtualPorts><VirtualPorts /></template>
         <template #ftp><FtpPanel ref="ftpPanel" /></template>
         <template #logs>
           <div class="topbar">
@@ -657,6 +719,7 @@ onMounted(async () => {
     :app-version="version"
     :open-link="openLink"
   />
+  <ConfigZip v-if="transferVisible" v-model="transferVisible" />
   <LegacyImport
     v-if="migrating"
     v-model="migrating"

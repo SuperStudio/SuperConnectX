@@ -1,6 +1,8 @@
 <script setup>
+import { decorateTerminal } from './terminalSyntax'
 import { screenSelection } from './terminalSelection'
-import { ElMessage } from 'element-plus'
+import { i18n } from '@renderer/locales'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import SerialLog from './SerialLog.vue'
 import { serialOption } from '../../../apps/superconnectx/src/shared/SerialPortName'
 import { terminalTheme } from './terminalTheme'
@@ -8,7 +10,11 @@ import { connectionState, stateText } from './connectionState'
 import { getDefaultTerminalFont, normalizeFontFamily } from '@renderer/utils/FontDetector'
 import { terminalFontSize } from './shortcuts'
 import {
+  createReconnect,
+  decodeHistory,
   buildHex,
+  scrollbackLines,
+  sendOptions,
   createLoop,
   createResizeQueue,
   updateHistory,
@@ -77,6 +83,7 @@ const canvas = ref(null),
   port = ref(23),
   hex = ref(false),
   baud = ref(9600),
+  networkLog = ref(false),
   record = ref(false)
 const id = ref(0),
   busy = ref(false),
@@ -161,6 +168,8 @@ const repeating = ref(''),
 const findOpen = ref(false),
   findInput = ref(null),
   keyword = ref(''),
+  whole = ref(false),
+  pattern = ref(false),
   sensitive = ref(false)
 const currentHit = ref(0),
   hitCount = ref(0)
@@ -209,7 +218,14 @@ function runFind(index) {
       const [current, count] = log
         ? log.find(query, exact, index)
         : session
-          ? await invoke('session_find', { id: session, query, sensitive: exact, index })
+          ? await invoke('session_find', {
+              id: session,
+              query,
+              sensitive: exact,
+              index,
+              whole: whole.value,
+              pattern: pattern.value
+            })
           : [0, 0]
       if (revision !== findRevision) return
       currentHit.value = current
@@ -244,6 +260,11 @@ function closeFind(focus = true) {
     })
   }
   restoreFocus = null
+}
+function toggleSearch(word) {
+  if (word) whole.value = !whole.value
+  else pattern.value = !pattern.value
+  scheduleFind()
 }
 function matchCase() {
   sensitive.value = !sensitive.value
@@ -301,6 +322,7 @@ function journalOptions() {
   const settings = preferences.value
   return {
     enabled: settings.enableLogStorage,
+    interactive: interactive.value,
     maxDisplayText: settings.maxDisplayText,
     logFileName: settings.logFileName,
     remark: portRemark.value,
@@ -379,6 +401,11 @@ async function updateSerial(field, value) {
   if (kind.value !== 'serial' || configLocked.value) return
   configError.value = ''
   if (serialValue(field) === value) return
+  if (
+    interactive.value &&
+    ((field === 'hexDisplayMode' && value) || (field === 'encoding' && /^utf16/i.test(value)))
+  )
+    return report('请先切换到日志视图')
   const session = id.value
   const path = name.value
   configuring.value = true
@@ -423,9 +450,18 @@ function toggleNumbers() {
   numbered.value = !numbered.value
   persistSerial()
 }
-function toggleMode() {
+async function toggleMode() {
   if (kind.value !== 'serial') return
-  interactive.value = !interactive.value
+  const next = !interactive.value
+  if (next && (params.value.hexDisplayMode || /^utf16/i.test(params.value.encoding)))
+    return report('请先关闭 HEX 接收并切换到非 UTF-16 编码')
+  try {
+    await view('interactive', Number(next))
+  } catch (e) {
+    report(e)
+    return
+  }
+  interactive.value = next
   persistSerial()
 }
 async function toggleWrap() {
@@ -445,7 +481,11 @@ async function saveLog(snapshot = false) {
     return
   }
   try {
-    await invoke('save_terminal', { id: session, snapshot: snapshot === true })
+    await invoke('save_terminal', {
+      id: session,
+      snapshot: snapshot === true,
+      hours: preferences.value.exportTimeRange
+    })
   } catch (e) {
     report(e)
   }
@@ -672,6 +712,24 @@ async function draw(wait = true) {
     lastSeq = frame.lines.at(-1)?.seq ?? lastSeq
     return frame
   }
+  const rules = syntaxRules.value
+  if (rules?.length && !frame.alternate) {
+    try {
+      frame.decorated = await decorateTerminal(frame, rules, (lines) =>
+        invoke('syntax_matches', { rules, lines })
+      )
+    } catch (e) {
+      report(e)
+    }
+    if (
+      session !== id.value ||
+      token !== epoch ||
+      layout !== resizes.ready ||
+      seen !== frame.revision ||
+      rules !== syntaxRules.value
+    )
+      return
+  }
   lastPainted = frame
   // 只冻结正在拖动的画面。采集和计数继续，点击空白或滚动恢复最新帧。
   if (!drag) renderFrame(frame)
@@ -723,11 +781,18 @@ function copyCells(e) {
 watch(terminalTheme, () => {
   if (lastPainted && props.active && !logMode.value) renderFrame(drag?.frame ?? lastPainted)
 })
+watch(
+  syntaxRules,
+  () => {
+    seen = 0
+  },
+  { deep: true }
+)
 function renderFrame(frame) {
   const [cols, rows] = frame.size
   const { colors } = terminalTheme.value
   const ctx = canvas.value.getContext('2d')
-  paintFrame(ctx, frame, colors, padding, cell, height, font)
+  paintFrame(ctx, frame.decorated ?? frame, colors, padding, cell, height, font)
   // Rust 返回的是终端单元格的闭区间，按行裁剪，宽字符和软换行不按 JS 字符数估算。
   const shade = (first, last, color) => {
     ctx.fillStyle = color
@@ -775,7 +840,25 @@ async function poll() {
 }
 
 const presets = computed(() => optionsFor(kind.value === 'serial' ? 'com' : kind.value))
-// 连接参数按协议独立构造，密码只参与当次握手。
+const message = (key) => i18n.global.t('sessionTools.' + key)
+async function verifyHost() {
+  const address = { host: host.value, port: port.value }
+  const fingerprint = await invoke('ssh_fingerprint', address)
+  await ElMessageBox.confirm(
+    address.host + ':' + address.port + '  ' + fingerprint + '  ' + message('warning'),
+    message('pin'),
+    { confirmButtonText: message('confirm'), cancelButtonText: message('cancel') }
+  )
+  if (
+    kind.value === 'ssh' &&
+    host.value === address.host &&
+    port.value === address.port &&
+    !pin.value &&
+    !busy.value
+  )
+    pin.value = fingerprint
+}
+
 function endpoint() {
   if (kind.value === 'serial')
     return {
@@ -812,6 +895,7 @@ function resetProtocol() {
   loop.stop()
   forget()
   resetView()
+  networkLog.value = false
   logging.value = false
   failed.value = false
   input.value = ''
@@ -846,6 +930,34 @@ function protocolChanged() {
   if (kind.value === 'ssh') port.value = 22
   else if (kind.value === 'telnet') port.value = 23
 }
+const recentOpen = ref(false),
+  recentBytes = ref(new Uint8Array()),
+  recentEncoding = ref('hex')
+const recentText = computed(() => decodeHistory(recentBytes.value, recentEncoding.value))
+async function inspectRecent() {
+  const session = id.value
+  const data = await invoke('session_recent', { id: session })
+  if (session !== id.value) return
+  recentBytes.value = Uint8Array.from(data)
+  recentOpen.value = true
+}
+const reconnectEnabled = ref(false)
+let boundSerial
+const reconnect = createReconnect(
+  () =>
+    reconnectEnabled.value &&
+    !busy.value &&
+    !id.value &&
+    !record.value &&
+    ['serial', 'tcp', 'telnet'].includes(kind.value),
+  async () => {
+    if (kind.value === 'serial' && boundSerial && currentDevice.value?.serialNumber !== boundSerial)
+      return false
+    await toggle(true)
+    return !!id.value
+  }
+)
+watch([kind, name, host, port, reconnectEnabled, record], reconnect.cancel, { flush: 'sync' })
 async function connect() {
   await fit(true)
   if (kind.value === 'serial') {
@@ -861,18 +973,26 @@ async function connect() {
     target.password = password.value
     password.value = ''
   }
-  const journal = target.kind === 'serial' ? journalOptions() : null
+  // 网络会话可能含明文回显，每次新建连接由用户选择是否写入日志。
+  const journal =
+    target.kind === 'serial'
+      ? journalOptions()
+      : networkLog.value && target.kind !== 'loop' && preferences.value.enableLogStorage
+        ? { ...journalOptions(), interactive: true, remark: '' }
+        : null
   configError.value = ''
   const size = [cols, rows]
   const opened = await invoke('session_open', {
     // Windows 的隐藏测试没有 PTY。仅替换测试传输层，日志和发送仍走正式路径。
-    endpoint: testing && journal && !ports.value.length ? { kind: 'loop' } : target,
-    history: history.value,
+    endpoint:
+      testing && target.kind === 'serial' && !ports.value.length ? { kind: 'loop' } : target,
+    history: scrollbackLines(history.value, preferences.value.maxDisplayText),
     record: record.value,
     size,
     journal
   })
   forget()
+  boundSerial = target.kind === 'serial' ? currentDevice.value?.serialNumber : null
   id.value = opened
   logging.value = !!journal?.enabled
   resetView()
@@ -887,6 +1007,9 @@ async function connect() {
   failed.value = false
 }
 async function disconnect() {
+  reconnect.cancel()
+  recentOpen.value = false
+  recentBytes.value = new Uint8Array()
   clearTimeout(timer)
   loop.stop()
   const session = id.value
@@ -924,13 +1047,15 @@ async function handleFailure(session, reason) {
   report(reason)
   try {
     await disconnect()
+    if (reconnectEnabled.value) reconnect.start()
   } catch (e) {
     report(e)
   } finally {
     busy.value = false
   }
 }
-async function toggle() {
+async function toggle(retrying = false) {
+  if (retrying !== true) reconnect.cancel()
   if (busy.value) return
   busy.value = true
   error.value = ''
@@ -945,14 +1070,14 @@ async function toggle() {
     poll()
   }
 }
-async function send(text) {
+async function send(text, binary = hex.value) {
   let data
-  if (hex.value) {
+  if (binary) {
     const compact = text.replace(/\s/g, '')
     if (!/^(?:[a-fA-F0-9]{2})+$/.test(compact)) throw Error('HEX 需要完整的两位十六进制字节')
     data = compact.match(/../g).map((pair) => parseInt(pair, 16))
   }
-  return invoke('session_send', { id: id.value, ...(hex.value ? { data } : { text }) })
+  return invoke('session_send', { id: id.value, ...(binary ? { data } : { text }) })
 }
 // 直接输入与底栏的 HEX/行尾设置相互独立。限制排队量，断开后不把旧按键发给新会话。
 let outgoing = Promise.resolve(),
@@ -972,6 +1097,7 @@ function direct(text) {
       if (offset.value) await view('scroll')
       await invoke('session_send', {
         id: session,
+        direct: true,
         text
       })
     })
@@ -1103,19 +1229,21 @@ function inputKey(e) {
   }
 }
 async function submit(preset) {
-  const text = preset ?? input.value
+  const text = preset?.command ?? input.value
   if (!text.trim() || !id.value || busy.value || failed.value || sending.value) return false
   error.value = ''
   const session = id.value
   sending.value = true
   hideHistory()
   try {
-    const packet = hex.value ? hexPacket(text) : null
-    if (hex.value && !packet) throw Error('请输入完整的两位十六进制字节，最多 16 KiB')
+    const options = sendOptions(preset, hex.value, newline.value, crcEnabled.value)
+    const eol = options.newline ? ending.value : ''
+    const packet = options.hex
+      ? buildHex(text, eol, options.crc ? crcMethod.value : '', checkData)
+      : null
+    if (options.hex && !packet) throw Error('请输入完整的两位十六进制字节，最多 16 KiB')
     // 使用写入回执中的脱敏判定，避免把敏感命令另存到最近发送和输入历史。
-    const masked = await send(
-      hex.value ? packet.bytes : text + (newline.value ? endings[ending.value] : '')
-    )
+    const masked = await send(options.hex ? packet.bytes : text + (endings[eol] ?? ''), options.hex)
     if (session !== id.value) return false
     if (!masked && !['ssh', 'telnet'].includes(kind.value)) emit('sent', text.slice(0, 128))
     persistSerial()
@@ -1139,11 +1267,15 @@ async function submit(preset) {
 }
 function presetClick(c) {
   if (!id.value) {
+    const options = sendOptions(c, hex.value, newline.value, crcEnabled.value)
+    hex.value = options.hex
+    newline.value = options.newline
+    crcEnabled.value = options.crc
     pickHistory(c.command)
     return
   }
   if (repeating.value) loop.stop()
-  else submit(c.command)
+  else submit(c)
 }
 function repeat(c) {
   if (repeating.value) {
@@ -1185,6 +1317,7 @@ watch(
   }
 )
 onBeforeUnmount(() => {
+  reconnect.cancel()
   scrollNotice?.close()
   clearTimeout(findTimer)
   findRevision++
@@ -1262,6 +1395,11 @@ async function smokeJournal(picker) {
     input.value = long
     if (!(await submit())) throw Error('手动发送失败 ' + error.value)
     await echo(long)
+    if (ports.value.length) {
+      const snapshot = await invoke('session_recent', { id: id.value })
+      if (!decodeHistory(Uint8Array.from(snapshot), 'utf8').includes(long))
+        throw Error('串口接收快照内容不一致')
+    }
     if (
       !log.querySelector('[data-seq]:not(.sent)')?.textContent.includes(long) ||
       log.querySelector('b')
@@ -1398,6 +1536,11 @@ async function smokeJournal(picker) {
     root.value.querySelector('.group-loop').click()
     if (repeating.value) throw Error('停止循环失败')
     await echo('AT+TEST')
+    // 底栏仍为文本、换行和 CRC 都开启。预设自身已含 CRLF，只能发三个字节。
+    crcEnabled.value = true
+    if (!(await submit({ command: '410D0A', hexMode: true }))) throw Error('HEX 预设发送失败')
+    await echo('A')
+    if (hex.value || !newline.value || !crcEnabled.value) throw Error('预设覆盖了底栏设置')
     // 必须验证实际收发的字节数，避免只改了表单，Rust 仍以 UTF-8 编码。
     const restoreEncoding = await checkLiveSerial(root.value, nextTick, () => ({
       ...endpoint(),
@@ -1451,7 +1594,14 @@ async function smoke() {
   if (!picker) throw Error('未找到串口命令')
   picker.click()
   if (input.value !== 'AT+TEST' || id.value) throw Error('填入预设失败')
-  input.value = ''
+  const [newlineSwitch, hexSwitch] = root.value.querySelectorAll('.input-controls .el-switch')
+  hexSwitch.click()
+  await nextTick()
+  if (!hex.value || newline.value) throw Error('手动切换 HEX 未取消换行')
+  newlineSwitch.click()
+  await nextTick()
+  if (!root.value.querySelector('.hex-warning')?.textContent.includes('0D 0A'))
+    throw Error('HEX 换行未展示实际附加字节')
   input.value = '313233343536373839'
   hex.value = crcEnabled.value = true
   newline.value = false
@@ -1530,7 +1680,8 @@ async function smoke() {
         rejected = String(e).includes('握手失败')
       }
       if (!rejected) throw Error('错误主机指纹未被拒绝')
-      pin.value = await invoke('smoke_pin')
+      pin.value = await invoke('ssh_fingerprint', { host: host.value, port: port.value })
+      if (pin.value !== (await invoke('smoke_pin'))) throw Error('SSH 指纹探测错误')
       if (useKey.value) {
         password.value = 'incorrect'
         const result = await connect().then(() => '', String)
@@ -1539,8 +1690,10 @@ async function smoke() {
       }
       password.value = 'loopback'
     }
+    networkLog.value = ['ssh', 'telnet'].includes(device.kind)
     record.value = true
     await connect()
+    if (networkLog.value && !logging.value) throw Error('网络日志未开启')
     try {
       // 先验证字号再填满回滚。满容量时缩放会改变网格行数并触发正常的历史淘汰。
       if (device.kind === 'loop') {
@@ -1822,6 +1975,26 @@ defineExpose({
           Aa
         </button>
         <button
+          v-if="!logMode"
+          type="button"
+          class="scx-button icon-only"
+          title="全字匹配"
+          :aria-pressed="whole"
+          @click="toggleSearch(true)"
+        >
+          全字
+        </button>
+        <button
+          v-if="!logMode"
+          type="button"
+          class="scx-button icon-only"
+          title="正则表达式"
+          :aria-pressed="pattern"
+          @click="toggleSearch(false)"
+        >
+          .*
+        </button>
+        <button
           type="button"
           class="scx-button icon-only"
           title="上一个 (Shift + Enter)"
@@ -1902,10 +2075,23 @@ defineExpose({
             @click="toggle"
           >
             <el-icon><Close v-if="id" /><Refresh v-else /></el-icon
-            >{{ busy ? stateText[phase] : id ? '断开' : '连接' }}
+            >{{ busy ? stateText[phase] : id ? message('disconnect') : message('connect') }}
+          </button>
+          <label
+            v-if="['serial', 'tcp', 'telnet'].includes(kind) && !record"
+            :title="message('hint')"
+            ><input v-model="reconnectEnabled" type="checkbox" />{{ message('reconnect') }}</label
+          >
+          <button
+            v-if="kind === 'serial' && id"
+            type="button"
+            class="scx-button"
+            @click="inspectRecent().catch(report)"
+          >
+            {{ message('recent') }}
           </button>
           <button type="button" class="scx-button" @click="clear">
-            <el-icon><Delete /></el-icon>清空
+            <el-icon><Delete /></el-icon>{{ message('clear') }}
           </button>
           <button
             type="button"
@@ -1913,21 +2099,21 @@ defineExpose({
             :aria-pressed="findOpen"
             @click="showFind"
           >
-            <el-icon><Search /></el-icon>搜索
+            <el-icon><Search /></el-icon>{{ message('find') }}
           </button>
+          <select
+            v-if="preferences.syntaxRuleGroups?.length"
+            v-model="syntaxId"
+            aria-label="语法高亮"
+            title="选择高亮规则组"
+            style="max-width: 130px"
+          >
+            <option :value="null">关闭高亮</option>
+            <option v-for="g of preferences.syntaxRuleGroups" :key="g.id" :value="g.id">
+              {{ g.name }}
+            </option>
+          </select>
           <template v-if="logMode">
-            <select
-              v-if="preferences.syntaxRuleGroups?.length"
-              v-model="syntaxId"
-              aria-label="语法高亮"
-              title="选择高亮规则组"
-              style="max-width: 130px"
-            >
-              <option :value="null">关闭高亮</option>
-              <option v-for="g of preferences.syntaxRuleGroups" :key="g.id" :value="g.id">
-                {{ g.name }}
-              </option>
-            </select>
             <button
               type="button"
               class="scx-button"
@@ -1969,15 +2155,24 @@ defineExpose({
               @change="changeTimestamp"
             />
           </template>
-          <button
-            v-else
-            type="button"
-            class="scx-button"
-            :disabled="!id || !offset"
-            @click="view('scroll', 0).catch(report)"
-          >
-            回到底部
-          </button>
+          <template v-else>
+            <button
+              type="button"
+              class="scx-button"
+              :disabled="!id"
+              @click="view('scroll', 200000).catch(report)"
+            >
+              回到顶部
+            </button>
+            <button
+              type="button"
+              class="scx-button"
+              :disabled="!id || !offset"
+              @click="view('scroll', 0).catch(report)"
+            >
+              回到底部
+            </button>
+          </template>
           <template v-if="kind === 'serial'">
             <button type="button" class="scx-button" @click="toggleMode">
               {{ interactive ? '日志视图' : '终端模式' }}
@@ -2071,9 +2266,15 @@ defineExpose({
           aria-label="终端回滚行数"
           title="终端可向上翻看的历史行数，设为 0 时只保留当前屏幕"
         >
+          <option :value="-1">按显示容量</option>
           <option :value="0">仅当前屏</option>
           <option v-for="n in [1000, 3000, 10000]" :key="n" :value="n">历史 {{ n }} 行</option>
         </select>
+        <label
+          v-if="kind !== 'serial' && kind !== 'loop' && preferences.enableLogStorage"
+          title="记录收发内容。设备回显和二进制数据可能包含明文。"
+          ><input v-model="networkLog" type="checkbox" />{{ message('networkLog') }}</label
+        >
         <label title="另存设备发来的原始字节，不含发送内容。连接时选择保存位置。"
           ><input v-model="record" type="checkbox" :disabled="!!id || busy" />
           录制原始接收数据</label
@@ -2106,6 +2307,17 @@ defineExpose({
           placeholder="已核实的 SHA256:… 主机指纹"
           :disabled="busy"
         />
+        <button
+          type="button"
+          :disabled="busy || !!pin"
+          @click="
+            verifyHost().catch((e) => {
+              if (e !== 'cancel' && e !== 'close') report(e)
+            })
+          "
+        >
+          {{ message('verify') }}
+        </button>
       </div>
 
       <div v-if="kind === 'serial'" class="param-row">
@@ -2253,6 +2465,9 @@ defineExpose({
         </button>
       </div>
       <div class="terminal-input">
+        <div v-if="hex && newline" role="status" class="hex-warning">
+          HEX 将追加 {{ ending }}（{{ { CR: '0D', LF: '0A', CRLF: '0D 0A' }[ending] }}）
+        </div>
         <div class="input-row">
           <div class="input-controls">
             <el-switch
@@ -2265,6 +2480,7 @@ defineExpose({
               inline-prompt
               size="small"
               title="右键选择行尾"
+              @change="persistSerial"
               @contextmenu.prevent.stop="showEndingMenu"
               @keydown.shift.f10.prevent="showEndingMenu"
             />
@@ -2277,6 +2493,12 @@ defineExpose({
               inline-prompt
               size="small"
               aria-label="发送格式"
+              @change="
+                (enabled) => {
+                  if (enabled) newline = false
+                  persistSerial()
+                }
+              "
             />
           </div>
           <div class="input-wrapper">
@@ -2313,7 +2535,7 @@ defineExpose({
             :disabled="!id || failed || busy || sending || !input.trim()"
             @click="submit()"
           >
-            <el-icon><Promotion /></el-icon>发送
+            <el-icon><Promotion /></el-icon>{{ message('send') }}
           </button>
         </div>
         <div v-if="hex" class="crc-bar">
@@ -2333,6 +2555,24 @@ defineExpose({
         </div>
       </div>
     </div>
+    <el-dialog
+      v-model="recentOpen"
+      :title="message('title')"
+      width="min(720px,92vw)"
+      append-to-body
+      @closed="recentBytes = new Uint8Array()"
+    >
+      <select v-model="recentEncoding" :aria-label="message('encoding')">
+        <option value="hex">HEX</option>
+        <option v-for="(label, key) in encodings" :key="key" :value="key">{{ label }}</option>
+      </select>
+      <button type="button" class="scx-button" @click="inspectRecent().catch(report)">
+        {{ message('refresh') }}
+      </button>
+      <pre
+        style="white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto"
+        >{{ recentText }}</pre>
+    </el-dialog>
   </div>
 </template>
 <style
@@ -2617,6 +2857,10 @@ canvas {
 .serial .send-btn {
   margin: 0 0 0 8px;
   align-self: center;
+}
+.hex-warning {
+  color: var(--el-color-warning);
+  font-size: 12px;
 }
 .command-input {
   color: var(--text-primary);

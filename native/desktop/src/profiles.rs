@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 pub(crate) use scx_core::storage::{bounded, save, LIMIT};
-static LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 type Result<T> = std::result::Result<T, String>;
 #[derive(Serialize, Deserialize)]
 pub struct Profile {
@@ -22,7 +22,7 @@ pub struct Profile {
     id: Option<u64>,
     label: String,
     #[serde(default)]
-    history: Option<u32>,
+    history: Option<i32>,
     endpoint: Endpoint,
 }
 #[derive(Serialize)]
@@ -38,7 +38,7 @@ impl Profile {
     fn valid(&self) -> bool {
         self.id.is_none_or(|n| (1..=9007199254740991).contains(&n))
             && valid(&self.label, 128)
-            && matches!(self.history, None | Some(0 | 1000 | 3000 | 10000))
+            && matches!(self.history, None | Some(-1 | 0 | 1000 | 3000 | 10000))
             && match &self.endpoint {
                 Endpoint::Loop => true,
                 Endpoint::Serial { name, baud, params } => {
@@ -75,7 +75,9 @@ impl Profile {
 fn legacy(row: &Value) -> Option<Profile> {
     let label = row.get("name")?.as_str()?.trim().to_string();
     let kind = row.get("connectionType")?.as_str()?;
-    let endpoint = if kind == "com" {
+    let endpoint = if kind == "loop" {
+        Endpoint::Loop
+    } else if kind == "com" {
         let params = serde_json::from_value(row.clone()).ok()?;
         Endpoint::Serial {
             params,
@@ -159,7 +161,7 @@ pub(crate) fn local_rows(dir: &Path, file: &str, key: &str) -> Result<Vec<Value>
     import(&path, key)
 }
 
-fn load(path: &Path) -> Result<Vec<Profile>> {
+pub(crate) fn load(path: &Path) -> Result<Vec<Profile>> {
     let file = match File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
@@ -198,6 +200,11 @@ fn assign_id(used: &mut std::collections::HashSet<u64>, preferred: Option<u64>) 
 }
 fn update(path: &Path, change: Change, rows: Vec<Value>) -> Result<Report> {
     let _guard = LOCK.lock().map_err(err)?;
+    let _library = scx_core::storage::lock(path.parent().ok_or("缺少配置目录")?, "library.lock")?;
+    update_locked(path, change, rows)
+}
+// 配置 ZIP 在隔离目录准备合并结果，调用方已经锁住正式连接库。
+pub(crate) fn update_locked(path: &Path, change: Change, rows: Vec<Value>) -> Result<Report> {
     let mut items = load(path)?;
     let mut skipped = 0;
     let before = items.len();

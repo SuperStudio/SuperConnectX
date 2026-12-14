@@ -62,6 +62,17 @@ impl Params {
             && matches!(self.flow_control.as_str(), "none" | "hardware" | "software")
             && self.encoding().is_some()
     }
+    /// 应答断言不使用替换字符，避免无效字节被当作有效文本。
+    pub fn decode_strict(&self, data: &[u8]) -> Option<String> {
+        match self.encoding.as_str() {
+            "ascii" if !data.is_ascii() => None,
+            "latin1" => Some(data.iter().copied().map(char::from).collect()),
+            _ => self
+                .encoding()?
+                .decode_without_bom_handling_and_without_replacement(data)
+                .map(|s| s.into_owned()),
+        }
+    }
     pub fn configure(&self, builder: SerialPortBuilder) -> Result<SerialPortBuilder, String> {
         if !self.valid() {
             return Err("串口参数或编码不受支持".into());
