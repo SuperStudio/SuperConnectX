@@ -1,6 +1,73 @@
 //! 两种入口共用升级通道判断，必须完整匹配产物名。带 -cli 的附件不能当成桌面包。
 use semver::Version;
 use serde_json::{json, Value};
+
+pub const INDEX_LIMIT: u64 = 64 * 1024;
+
+pub fn index_url(repo: &str) -> String {
+    format!("https://raw.githubusercontent.com/{repo}/updates/rust.json")
+}
+
+// 联合发行的标签用 Electron 版本，独立发行的标签必须对应本次 Rust 版本。
+// 只接受规范化的版本标签，避免从索引或界面传入任意下载路径。
+pub fn valid_tag(tag: &str, version: &Version) -> bool {
+    tag.strip_prefix('v')
+        .and_then(|value| Version::parse(value).ok())
+        .is_some_and(|v| {
+            v.build.is_empty()
+                && tag == format!("v{v}")
+                && (v.major == 1 || (v.major == 2 && v == *version))
+        })
+}
+
+pub fn index_candidate(index: &[u8], current: &Version) -> Option<Value> {
+    let index: Value = serde_json::from_slice(index).ok()?;
+    let mut best: Option<(Version, Value)> = None;
+    for channel in ["stable", "preview"] {
+        let entry = &index[channel];
+        let Some(version) = entry["version"]
+            .as_str()
+            .and_then(|v| Version::parse(v).ok())
+        else {
+            continue;
+        };
+        let Some(tag) = entry["releaseTag"].as_str() else {
+            continue;
+        };
+        if !accepts(current, &version)
+            || !version.build.is_empty()
+            || version.pre.is_empty() != (channel == "stable")
+            || !valid_tag(tag, &version)
+        {
+            continue;
+        }
+        if best
+            .as_ref()
+            .is_none_or(|(v, _)| version.cmp_precedence(v).is_gt())
+        {
+            best = Some((
+                version.clone(),
+                json!({
+                    "version":version.to_string(), "releaseTag":tag,
+                    "releaseNotes":entry["releaseNotes"].as_str(), "releaseDate":entry["releaseDate"].as_str()
+                }),
+            ));
+        }
+    }
+    best.map(|(_, entry)| entry)
+}
+
+// 索引尚未建立、不可用或落后时，独立的 2.x Release 仍可提供更新。
+pub fn prefer_index(indexed: &Value, legacy: &Value) -> bool {
+    let version = |value: &Value| {
+        value["version"]
+            .as_str()
+            .and_then(|v| Version::parse(v).ok())
+    };
+    version(indexed)
+        .is_some_and(|v| version(legacy).is_none_or(|old| v.cmp_precedence(&old).is_ge()))
+}
+
 pub fn select(rows: &[Value], current: &Version, target: &str) -> Result<Value, String> {
     let mut best = None;
     for row in rows {
@@ -59,4 +126,34 @@ pub fn feed_versions(repo: &str, text: &str, current: &Version) -> Vec<Version> 
     tags.sort_by(|a, b| b.cmp_precedence(a));
     tags.dedup();
     tags
+}
+
+#[test]
+fn joint_release_index_preserves_independent_versions_and_channels() {
+    let current = Version::parse("2.0.0").unwrap();
+    let preview = Version::parse("2.0.0-12").unwrap();
+    let index = br#"{"stable":{"version":"2.0.1","releaseTag":"v1.2.17"},"preview":{"version":"2.1.0-2","releaseTag":"v1.2.18"}}"#;
+    assert_eq!(
+        index_candidate(index, &current).unwrap()["releaseTag"],
+        "v1.2.17"
+    );
+    let candidate = index_candidate(index, &preview).unwrap();
+    assert_eq!(candidate["version"], "2.1.0-2");
+    assert!(prefer_index(&candidate, &json!({"version":"2.1.0-1"})));
+    assert!(prefer_index(&candidate, &json!({"version":"2.1.0-2"})));
+    assert!(!prefer_index(&candidate, &json!({"version":"2.1.0"})));
+    assert!(index_candidate(b"unavailable", &current).is_none());
+    for (tag, version) in [
+        ("v2.1.1", "2.1.0"),
+        ("v1.2.17/../x", "2.1.0"),
+        ("v1.2.17", "2.1.0-2"),
+        ("v1.2.17", "2.0.0"),
+    ] {
+        let bytes =
+            serde_json::to_vec(&json!({"stable":{"version":version,"releaseTag":tag}})).unwrap();
+        assert!(
+            index_candidate(&bytes, &current).is_none(),
+            "{tag} {version}"
+        );
+    }
 }

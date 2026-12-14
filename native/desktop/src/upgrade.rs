@@ -1,4 +1,4 @@
-//! 下载地址固定到构建时的仓库、版本和架构。渲染层只能请求版本，不能指定 URL、文件路径或密钥。
+//! 下载地址固定到构建时的仓库和架构。界面只传版本及发布标签，主进程构造并验证下载地址。
 use crate::{err, is_smoke, measure_idle, releases};
 use semver::Version;
 use serde_json::{json, Value};
@@ -62,13 +62,18 @@ fn platform() -> Result<(&'static str, &'static str)> {
         _ => Err("当前平台缺少升级包".into()),
     }
 }
-fn release_dir(tag: &str, current: &str) -> Result<String> {
-    let v = Version::parse(tag).map_err(err)?;
+fn release_dir(version: &str, release_tag: Option<&str>, current: &str) -> Result<String> {
+    let v = Version::parse(version).map_err(err)?;
     let here = Version::parse(current).map_err(err)?;
-    if tag != v.to_string() || !scx_core::releases::accepts(&here, &v) {
+    if version != v.to_string() || !scx_core::releases::accepts(&here, &v) {
         return Err("仅支持更高的 2.x 版本，正式版不能升级到预发布版".into());
     }
-    Ok(format!("{}/releases/download/v{v}", releases::project()))
+    let default_tag = format!("v{v}");
+    let tag = release_tag.unwrap_or(&default_tag);
+    if !scx_core::releases::valid_tag(tag, &v) {
+        return Err("无效的发布标签".into());
+    }
+    Ok(format!("{}/releases/download/{tag}", releases::project()))
 }
 fn validate(manifest: &Value, version: &str, dir: &str) -> Result<(String, u64)> {
     let (target, suffix) = platform()?;
@@ -109,12 +114,13 @@ fn check_signature(update: &Update, bytes: &[u8], file: &str) -> Result<()> {
 async fn fetch(
     app: &AppHandle,
     version: &str,
+    release_tag: Option<&str>,
     progress: &Channel<Value>,
 ) -> Result<(Update, Vec<u8>)> {
     if !enabled() {
         return Err("当前构建未配置应用内升级，请从发布页安装".into());
     }
-    let dir = release_dir(version, env!("CARGO_PKG_VERSION"))?;
+    let dir = release_dir(version, release_tag, env!("CARGO_PKG_VERSION"))?;
     let url = format!("{dir}/latest.json");
     let client = reqwest::Client::builder()
         .https_only(true)
@@ -218,6 +224,7 @@ pub async fn download_upgrade(
     app: AppHandle,
     state: State<'_, Upgrade>,
     version: String,
+    release_tag: Option<String>,
     progress: Channel<Value>,
 ) -> Result<()> {
     let (cancel, rx) = oneshot::channel();
@@ -230,7 +237,10 @@ pub async fn download_upgrade(
         task.busy = true;
         task.cancel = Some(cancel);
     }
-    let outcome = tokio::select! {_ = rx=>Err("下载已取消".into()),result=fetch(&app,&version,&progress)=>result};
+    let outcome = tokio::select! {
+        _ = rx => Err("下载已取消".into()),
+        result = fetch(&app, &version, release_tag.as_deref(), &progress) => result
+    };
     let mut task = state.task.lock().map_err(err)?;
     task.busy = false;
     if task.cancel.take().is_none() {
@@ -298,9 +308,14 @@ fn only_newer_matching_builds() {
         "2.0.0+fake",
         "../latest",
     ] {
-        assert!(release_dir(bad, "2.0.0").is_err())
+        assert!(release_dir(bad, None, "2.0.0").is_err())
     }
-    let dir = release_dir("2.0.0-12", "2.0.0-11").unwrap();
+    let dir = release_dir("2.0.0-12", Some("v1.2.17"), "2.0.0-11").unwrap();
+    assert!(dir.ends_with("/v1.2.17"));
+    assert!(release_dir("2.0.0-12", Some("v2.0.0-13"), "2.0.0-11").is_err());
+    assert!(release_dir("2.0.0-12", None, "2.0.0-11")
+        .unwrap()
+        .ends_with("/v2.0.0-12"));
     let (target, suffix) = platform().unwrap();
     let mut data = json!({"version":"2.0.0-12","platforms":{(target):{"url":format!("{dir}/SuperConnectX-v2.0.0-12-{suffix}"),"signature":"sample","size":123}}});
     assert!(validate(&data, "2.0.0-12", &dir).is_ok());

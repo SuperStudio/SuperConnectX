@@ -43,7 +43,7 @@ export function upgradeFixture(dir, repo) {
   const entry = {
     size: bytes.length,
     signature,
-    url: 'https://github.com/' + repo + '/releases/download/v2.99.0/' + name
+    url: 'https://github.com/' + repo + '/releases/download/v1.99.0/' + name
   }
   writeFileSync(
     join(dir, 'upgrade-test.json'),

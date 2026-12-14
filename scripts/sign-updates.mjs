@@ -107,8 +107,18 @@ export function preview(dir, version, cliDir) {
   checksums(dir)
 }
 
-export function releaseNotes(repo, version, notes, signed) {
-  const base = 'https://github.com/' + repo + '/releases/download/v' + version + '/'
+function releaseBase(repo, version, tag) {
+  // 附件名和签名绑定 Rust 版本，只有下载目录随联合发行标签变化。
+  assert(
+    tag === 'v' + version ||
+      /^v1\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(tag),
+    '无效的发布标签'
+  )
+  return 'https://github.com/' + repo + '/releases/download/' + tag + '/'
+}
+
+export function releaseNotes(repo, version, notes, signed, tag = 'v' + version) {
+  const base = releaseBase(repo, version, tag)
   const link = (label, suffix) =>
     '[' + label + '](' + base + 'SuperConnectX-v' + version + '-' + suffix + ')'
   const rows = [
@@ -149,8 +159,9 @@ export function releaseNotes(repo, version, notes, signed) {
   ].join('\n')
 }
 
-export function prepare(dir, version, repo, key, env, notes, cliDir) {
+export function prepare(dir, version, repo, key, env, notes, cliDir, tag = 'v' + version) {
   assert(key && env.TAURI_SIGNING_PRIVATE_KEY, '缺少升级公钥或环境签名密钥')
+  const base = releaseBase(repo, version, tag)
   const prefix = 'SuperConnectX-v' + version + '-'
   const cli = validateAssets(dir, version, cliDir)
   const platforms = {}
@@ -162,7 +173,7 @@ export function prepare(dir, version, repo, key, env, notes, cliDir) {
     verifyPackage(bytes, key, signature, version, name)
     platforms[target] = {
       signature,
-      url: 'https://github.com/' + repo + '/releases/download/v' + version + '/' + name,
+      url: base + name,
       size: bytes.length
     }
   }

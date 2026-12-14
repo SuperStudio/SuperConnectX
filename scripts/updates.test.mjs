@@ -45,7 +45,8 @@ for (const version of ['2.0.0-45', '2.0.0'])
       ]) {
         writeFileSync(join(dir, 'SuperConnectX-v' + version + '-' + suffix), 'test ' + suffix)
       }
-      const publish = () => prepare(dir, version, repo, key, env, '测试说明', cli)
+      const tag = version.includes('-') ? 'v' + version : 'v1.2.17'
+      const publish = () => prepare(dir, version, repo, key, env, '测试说明', cli, tag)
       const names = cliFiles(version)
       for (const name of names.slice(1)) writeFileSync(join(cli, name), 'test ' + name)
       assert.throws(publish, /独立 CLI/)
@@ -84,7 +85,10 @@ for (const version of ['2.0.0-45', '2.0.0'])
         for (const file of [...names, 'SHA256SUMS']) rmSync(join(dir, file))
       } else assert.throws(() => preview(dir, version, cli), /仅允许预发布/)
       assert.throws(() => prepare(dir, version, repo, key, {}, '说明', cli), /缺少/)
-      assert.doesNotMatch(releaseNotes(repo, version, '# 测试', true), /未签名/)
+      assert.throws(() => prepare(dir, version, repo, key, env, '说明', cli, '../other'), /标签/)
+      const notes = releaseNotes(repo, version, '# 测试', true, tag)
+      assert.doesNotMatch(notes, /未签名/)
+      assert(notes.includes('/releases/download/' + tag + '/SuperConnectX-v' + version + '-'))
       const result = publish()
       for (const name of names) {
         const bytes = readFileSync(join(dir, name))
@@ -96,7 +100,8 @@ for (const version of ['2.0.0-45', '2.0.0'])
       assert(!JSON.stringify(result).includes('-portable.'))
       assert.equal(Object.keys(result.platforms).length, 4)
       const { url, signature } = result.platforms['darwin-aarch64']
-      assert(url.startsWith('https://github.com/owner/Example/releases/download/v' + version + '/'))
+      assert.equal(result.version, version)
+      assert(url.startsWith('https://github.com/owner/Example/releases/download/' + tag + '/'))
       const name = url.split('/').at(-1)
       const bytes = readFileSync(join(dir, name))
       assert.throws(() => verifyPackage(bytes, key, signature, '3.0.0', name))
@@ -104,7 +109,10 @@ for (const version of ['2.0.0-45', '2.0.0'])
       assert.throws(() => verifyPackage(Buffer.from('bad'), key, signature, version, name))
       const sums = readFileSync(join(dir, 'SHA256SUMS'), 'utf8')
       assert(!sums.includes('SHA256SUMS'))
-      assert.deepEqual(readdirSync(dir).filter((name) => name.startsWith('latest')), ['latest.json'])
+      assert.deepEqual(
+        readdirSync(dir).filter((name) => name.startsWith('latest')),
+        ['latest.json']
+      )
       assert.equal(sums.trim().split('\n').length, 23)
       assert.deepEqual(JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')), result)
     } finally {
@@ -114,8 +122,13 @@ for (const version of ['2.0.0-45', '2.0.0'])
   })
 
 test('2.x 发布命令始终保留 1.x 的 Latest', () => {
-  const workflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8')
-  const commands = workflow.split(/\r?\n/).filter((line) => line.trim().startsWith('gh release create '))
+  const workflow = readFileSync(
+    new URL('../.github/workflows/release.yml', import.meta.url),
+    'utf8'
+  )
+  const commands = workflow
+    .split(/\r?\n/)
+    .filter((line) => line.trim().startsWith('gh release create '))
   assert.equal(commands.length, 1)
   assert.match(commands[0], /gh release create "\$TAG" --latest=false /)
 })

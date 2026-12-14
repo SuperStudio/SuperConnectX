@@ -39,7 +39,11 @@ async function download() {
     if (serial === token) progress.value = value
   }
   try {
-    await invoke('download_upgrade', { version: info.value.version, progress: channel })
+    await invoke('download_upgrade', {
+      version: info.value.version,
+      releaseTag: info.value.releaseTag,
+      progress: channel
+    })
     if (serial === token) state.value = 'ready'
   } catch (e) {
     if (serial !== token) return
@@ -72,7 +76,7 @@ async function close() {
 }
 function visit(link) {
   props.desktop
-    .open(link, info.value?.version || props.desktop.version)
+    .open(link, info.value?.version || props.desktop.version, info.value?.releaseTag)
     .catch((e) => (error.value = String(e)))
 }
 defineExpose({ open })

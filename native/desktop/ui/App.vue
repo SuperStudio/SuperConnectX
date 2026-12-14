@@ -99,7 +99,7 @@ onBeforeUnmount(() => clearTimeout(backgroundTimer))
 const updates = {
   version,
   check: checkRelease,
-  open: (link, version) => invoke('open_project_link', { link, version })
+  open: (link, version, releaseTag) => invoke('open_project_link', { link, version, releaseTag })
 }
 async function menuAction(action, anchor) {
   if (['appDir', 'dataDir', 'enableCx', 'exit'].includes(action)) {

@@ -27,7 +27,10 @@ pub fn suffix() -> Option<&'static str> {
         _ => None,
     }
 }
-use scx_core::releases::{accepts, feed_versions, select};
+use scx_core::releases::{
+    accepts, feed_versions, index_candidate, index_url, prefer_index, select, valid_tag,
+    INDEX_LIMIT,
+};
 #[tauri::command]
 pub async fn check_release() -> Result<Value, String> {
     let mut result = query().await?;
@@ -42,19 +45,42 @@ async fn query() -> Result<Value, String> {
         return Err("测量期间禁用联网".into());
     }
     if is_smoke() {
-        return select(
-            &[
-                json!({"draft":false,"prerelease":false,"tag_name":"v2.99.0","body":"<b>回归样本</b>","assets":[{"name":format!("SuperConnectX-v2.99.0-{target}"),"size":12}]}),
-            ],
+        return Ok(index_candidate(
+            r#"{"stable":{"version":"2.99.0","releaseTag":"v1.99.0","releaseNotes":"<b>回归样本</b>"}}"#.as_bytes(),
             &current,
-            target,
-        );
+        ).unwrap_or_else(|| json!({"version":current.to_string()})));
     }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
         .user_agent(concat!("SuperConnectX/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(err)?;
+    let indexed = async {
+        let response = client
+            .get(index_url(repo()))
+            .timeout(Duration::from_secs(4))
+            .send()
+            .await
+            .ok()?;
+        let bytes = read_response_limited(response, INDEX_LIMIT as usize)
+            .await
+            .ok()?;
+        index_candidate(&bytes, &current)
+    };
+    let (indexed, legacy) = tokio::join!(indexed, query_legacy(&client, &current, target));
+    if let Some(info) =
+        indexed.filter(|info| legacy.as_ref().map_or(true, |v| prefer_index(info, v)))
+    {
+        return Ok(info);
+    }
+    legacy
+}
+
+async fn query_legacy(
+    client: &reqwest::Client,
+    current: &Version,
+    target: &str,
+) -> Result<Value, String> {
     let response = client
         .get(format!(
             "https://api.github.com/repos/{}/releases?per_page=30",
@@ -75,7 +101,7 @@ async fn query() -> Result<Value, String> {
         if !text.contains("<feed") {
             return Err("发行订阅格式无效".into());
         }
-        for next in feed_versions(repo(), text, &current).into_iter().take(5) {
+        for next in feed_versions(repo(), text, current).into_iter().take(5) {
             let url = format!("{}/releases/download/v{next}/SHA256SUMS", project());
             let response = client.get(url).send().await.map_err(err)?;
             if response.status().as_u16() == 404 {
@@ -92,13 +118,19 @@ async fn query() -> Result<Value, String> {
     }
     let bytes = read_response(response).await?;
     let rows: Vec<Value> = serde_json::from_slice(&bytes).map_err(err)?;
-    select(&rows, &current, target)
+    select(&rows, current, target)
 }
 pub async fn read_response(response: reqwest::Response) -> Result<Vec<u8>, String> {
+    read_response_limited(response, 4 * 1024 * 1024).await
+}
+async fn read_response_limited(
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
     let mut response = response.error_for_status().map_err(err)?;
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(err)? {
-        if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+        if bytes.len() + chunk.len() > limit {
             return Err("发布信息过大".into());
         }
         bytes.extend_from_slice(&chunk)
@@ -126,7 +158,11 @@ fn has_installer(body: &str, version: &Version, target: &str) -> Result<bool, St
 }
 
 #[tauri::command]
-pub async fn open_project_link(link: String, version: Option<String>) -> Result<(), String> {
+pub async fn open_project_link(
+    link: String,
+    version: Option<String>,
+    release_tag: Option<String>,
+) -> Result<(), String> {
     if is_smoke() || measure_idle() {
         return Err("测试期间禁止打开浏览器".into());
     }
@@ -141,11 +177,15 @@ pub async fn open_project_link(link: String, version: Option<String>) -> Result<
         if !accepts(&Version::parse(CURRENT).map_err(err)?, &v) {
             return Err("无效的更新版本".into());
         }
+        let tag = release_tag.unwrap_or_else(|| format!("v{v}"));
+        if !valid_tag(&tag, &v) {
+            return Err("无效的发布标签".into());
+        }
         if link == "release" {
-            format!("{repo}/releases/tag/v{v}")
+            format!("{repo}/releases/tag/{tag}")
         } else {
             format!(
-                "{repo}/releases/download/v{v}/SuperConnectX-v{v}-{}",
+                "{repo}/releases/download/{tag}/SuperConnectX-v{v}-{}",
                 suffix().ok_or("不支持的平台")?
             )
         }

@@ -4,6 +4,8 @@ use anyhow::{anyhow, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use minisign_verify::{PublicKey, Signature};
 use reqwest::blocking::Client;
+use reqwest::blocking::Response;
+use scx_core::releases::{index_candidate, index_url, INDEX_LIMIT};
 use semver::Version;
 use serde_json::{json, Value};
 use std::{
@@ -48,7 +50,10 @@ fn suffix() -> Result<&'static str> {
     })
 }
 fn fetch(client: &Client, url: &str, limit: u64) -> Result<Vec<u8>> {
-    let response = client.get(url).send()?.error_for_status()?;
+    read_download(client.get(url).send()?, limit)
+}
+fn read_download(response: Response, limit: u64) -> Result<Vec<u8>> {
+    let response = response.error_for_status()?;
     ensure!(
         response.content_length().is_none_or(|n| n <= limit),
         "下载超出长度上限"
@@ -167,6 +172,53 @@ fn fallback(client: &Client, here: &Version, target: &str) -> Result<Version> {
     }
     Ok(here.clone())
 }
+
+fn legacy_release(client: &Client, here: &Version, target: &str) -> Result<Version> {
+    let result = fetch(
+        client,
+        &format!("https://api.github.com/repos/{REPO}/releases?per_page=30"),
+        4 * 1024 * 1024,
+    );
+    match result {
+        Ok(data) => select(&serde_json::from_slice::<Vec<Value>>(&data)?, here, target),
+        Err(e)
+            if matches!(
+                e.downcast_ref::<reqwest::Error>()
+                    .and_then(|e| e.status())
+                    .map(|s| s.as_u16()),
+                Some(403 | 429)
+            ) =>
+        {
+            eprintln!("GitHub API 限流，改用同仓库的发行订阅和校验清单");
+            fallback(client, here, target)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn choose_release(legacy: Result<Version>, indexed: Option<Value>) -> Result<(Version, String)> {
+    if let Some((version, tag)) = indexed.as_ref().and_then(|entry| {
+        Some((
+            Version::parse(entry["version"].as_str()?).ok()?,
+            entry["releaseTag"].as_str()?,
+        ))
+    }) {
+        if !legacy
+            .as_ref()
+            .is_ok_and(|v| v.cmp_precedence(&version).is_gt())
+        {
+            return Ok((version, tag.to_owned()));
+        }
+    }
+    let version = legacy?;
+    let tag = format!("v{version}");
+    Ok((version, tag))
+}
+
+fn archive_url(tag: &str, file: &str) -> String {
+    format!("https://github.com/{REPO}/releases/download/{tag}/{file}")
+}
+
 // 保留旧程序的文件句柄。即使等待确认时有另一个进程换了文件，也不能提交旧的候选版本。
 fn unchanged(original: &std::fs::File, path: &Path) -> Result<bool> {
     let before = original.metadata()?;
@@ -207,26 +259,14 @@ pub fn run(check: bool, yes: bool, json: bool) -> Result<()> {
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(120))
         .build()?;
-    let index = fetch(
-        &client,
-        &format!("https://api.github.com/repos/{REPO}/releases?per_page=30"),
-        4 * 1024 * 1024,
-    );
-    let next = match index {
-        Ok(data) => select(&serde_json::from_slice::<Vec<Value>>(&data)?, &here, target)?,
-        Err(e)
-            if matches!(
-                e.downcast_ref::<reqwest::Error>()
-                    .and_then(|e| e.status())
-                    .map(|s| s.as_u16()),
-                Some(403 | 429)
-            ) =>
-        {
-            eprintln!("GitHub API 限流，改用同仓库的发行订阅和校验清单");
-            fallback(&client, &here, target)?
-        }
-        Err(e) => return Err(e),
-    };
+    let indexed = client
+        .get(index_url(REPO))
+        .timeout(Duration::from_secs(4))
+        .send()
+        .ok()
+        .and_then(|response| read_download(response, INDEX_LIMIT).ok())
+        .and_then(|data| index_candidate(&data, &here));
+    let (next, tag) = choose_release(legacy_release(&client, &here, target), indexed)?;
     let summary = json!({"current":VERSION,"latest":next.to_string(),"available":next!=here,"managed":bundled,"repository":REPO,"signedUpdates":enabled()});
     if next == here || check {
         return output(
@@ -252,7 +292,7 @@ pub fn run(check: bool, yes: bool, json: bool) -> Result<()> {
         }
     }
     let file = format!("SuperConnectX-v{next}-{target}");
-    let url = format!("https://github.com/{REPO}/releases/download/v{next}/{file}");
+    let url = archive_url(&tag, &file);
     let signature = fetch(&client, &format!("{url}.sig"), 4096)?;
     let archive = fetch(&client, &url, MAX)?;
     verify(KEY, &signature, &archive, &file, &next.to_string())?;
@@ -325,6 +365,25 @@ mod tests {
         assert_eq!(
             scx_core::releases::feed_versions(REPO, &text, &Version::parse("2.0.0").unwrap()),
             [Version::parse("2.1.0").unwrap()]
+        );
+    }
+
+    #[test]
+    fn joint_release_uses_its_tag_for_the_signed_cli_archive() {
+        let here = Version::parse("2.0.0").unwrap();
+        let index = br#"{"stable":{"version":"2.1.0","releaseTag":"v1.2.17"}}"#;
+        let (version, tag) = choose_release(
+            Err(anyhow!("API unavailable")),
+            index_candidate(index, &here),
+        )
+        .unwrap();
+        let file = format!("SuperConnectX-v{version}-linux-x64-cli.tar.gz");
+        assert!(archive_url(&tag, &file)
+            .ends_with("/v1.2.17/SuperConnectX-v2.1.0-linux-x64-cli.tar.gz"));
+        let newer = Version::parse("2.2.0").unwrap();
+        assert_eq!(
+            choose_release(Ok(newer.clone()), index_candidate(index, &here)).unwrap(),
+            (newer, "v2.2.0".into())
         );
     }
     #[test]
