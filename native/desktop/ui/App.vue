@@ -495,13 +495,13 @@ onMounted(async () => {
     }
     await mainMenu('工具', 'checkUpdate')
     const until = performance.now() + 3000
-    while (!document.querySelector('.update-content')?.textContent.includes('99.0.0')) {
+    while (!document.querySelector('.update-content')?.textContent.includes('2.99.0')) {
       if (performance.now() > until) return
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
     await nextTick()
     if (
-      !document.querySelector('.update-content')?.textContent.includes('99.0.0') ||
+      !document.querySelector('.update-content')?.textContent.includes('2.99.0') ||
       document.querySelector('.release-notes-content b')
     )
       return

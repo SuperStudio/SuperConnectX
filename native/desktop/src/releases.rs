@@ -27,7 +27,7 @@ pub fn suffix() -> Option<&'static str> {
         _ => None,
     }
 }
-use scx_core::releases::select;
+use scx_core::releases::{accepts, feed_versions, select};
 #[tauri::command]
 pub async fn check_release() -> Result<Value, String> {
     let mut result = query().await?;
@@ -44,7 +44,7 @@ async fn query() -> Result<Value, String> {
     if is_smoke() {
         return select(
             &[
-                json!({"draft":false,"prerelease":false,"tag_name":"v99.0.0","body":"<b>回归样本</b>","assets":[{"name":format!("SuperConnectX-v99.0.0-{target}"),"size":12}]}),
+                json!({"draft":false,"prerelease":false,"tag_name":"v2.99.0","body":"<b>回归样本</b>","assets":[{"name":format!("SuperConnectX-v2.99.0-{target}"),"size":12}]}),
             ],
             &current,
             target,
@@ -63,15 +63,32 @@ async fn query() -> Result<Value, String> {
         .send()
         .await
         .map_err(err)?;
-    // GitHub 未认证请求可能限流，此时只核对最新稳定版的精确文件名。
+    // Latest 留给 Electron。限流时从订阅选取 2.x 标签，再检查该标签下的精确包名。
     if matches!(response.status().as_u16(), 403 | 429) {
-        let response = client
-            .get(format!("{}/releases/latest/download/SHA256SUMS", project()))
+        let feed = client
+            .get(format!("{}/releases.atom", project()))
             .send()
             .await
             .map_err(err)?;
-        let bytes = read_response(response).await?;
-        return from_checksums(std::str::from_utf8(&bytes).map_err(err)?, &current, target);
+        let bytes = read_response(feed).await?;
+        let text = std::str::from_utf8(&bytes).map_err(err)?;
+        if !text.contains("<feed") {
+            return Err("发行订阅格式无效".into());
+        }
+        for next in feed_versions(repo(), text, &current).into_iter().take(5) {
+            let url = format!("{}/releases/download/v{next}/SHA256SUMS", project());
+            let response = client.get(url).send().await.map_err(err)?;
+            if response.status().as_u16() == 404 {
+                continue;
+            }
+            let bytes = read_response(response).await?;
+            if has_installer(std::str::from_utf8(&bytes).map_err(err)?, &next, target)? {
+                return Ok(json!({"version":next.to_string()}));
+            }
+        }
+        return Ok(
+            json!({"version":current.to_string(),"notice":"GitHub 接口限流，订阅中没有更高的兼容版本。"}),
+        );
     }
     let bytes = read_response(response).await?;
     let rows: Vec<Value> = serde_json::from_slice(&bytes).map_err(err)?;
@@ -88,33 +105,24 @@ pub async fn read_response(response: reqwest::Response) -> Result<Vec<u8>, Strin
     }
     Ok(bytes)
 }
-fn from_checksums(body: &str, current: &Version, target: &str) -> Result<Value, String> {
+fn has_installer(body: &str, version: &Version, target: &str) -> Result<bool, String> {
+    let expected = format!("SuperConnectX-v{version}-{target}");
     let mut valid = false;
     for line in body.lines() {
         let Some((hash, name)) = line.split_once("  ") else {
             continue;
         };
-        if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
-            continue;
-        }
-        valid = true;
-        let Some(tag) = name
-            .strip_prefix("SuperConnectX-v")
-            .and_then(|s| s.strip_suffix(&format!("-{target}")))
-        else {
-            continue;
-        };
-        let Ok(v) = Version::parse(tag) else { continue };
-        if v.major >= 2 && v.pre.is_empty() && v.cmp_precedence(current).is_gt() {
-            return Ok(json!({"version":v.to_string()}));
+        if hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+            valid = true;
+            if name == expected {
+                return Ok(true);
+            }
         }
     }
     if !valid {
-        return Err("无法解析稳定版发布清单".into());
+        return Err("无法解析发布清单".into());
     }
-    Ok(
-        json!({"version":current.to_string(),"notice":"GitHub 接口限流，稳定版清单中没有更高的兼容版本。预发布版请查看发布页。"}),
-    )
+    Ok(false)
 }
 
 #[tauri::command]
@@ -130,7 +138,7 @@ pub async fn open_project_link(link: String, version: Option<String>) -> Result<
         format!("{repo}/releases")
     } else if matches!(link.as_str(), "download" | "release") {
         let v = Version::parse(&version.ok_or("缺少版本号")?).map_err(err)?;
-        if v.major < 2 || v <= Version::parse(CURRENT).map_err(err)? {
+        if !accepts(&Version::parse(CURRENT).map_err(err)?, &v) {
             return Err("无效的更新版本".into());
         }
         if link == "release" {
@@ -174,14 +182,16 @@ pub async fn open_project_link(link: String, version: Option<String>) -> Result<
 fn only_compatible_updates() {
     let release = |v: &str, target: &str| json!({"draft":false,"prerelease":v.contains('-'),"tag_name":format!("v{v}"),"assets":[{"name":format!("SuperConnectX-v{v}-{target}"),"size":1}]});
     let rows = [
-        release("5.0.0", "darwin-x64.dmg"),
+        release("3.0.0", "darwin-arm64.dmg"),
+        release("2.3.0", "darwin-x64.dmg"),
         release("3.0.0-1", "darwin-arm64.dmg"),
         release("2.1.0", "darwin-arm64.dmg"),
         release("2.0.1", "darwin-arm64.dmg"),
     ];
     for (cur, expected) in [
         ("2.0.0", "2.1.0"),
-        ("2.0.0-4", "3.0.0-1"),
+        ("2.0.0-4", "2.1.0"),
+        ("1.9.0", "1.9.0"),
         ("4.0.0", "4.0.0"),
     ] {
         assert_eq!(
@@ -193,17 +203,17 @@ fn only_compatible_updates() {
 
 #[test]
 fn fallback_checks_exact_installer() {
-    let current = Version::parse("2.0.0-4").unwrap();
+    let version = Version::parse("2.1.0").unwrap();
     let line = format!("{}  SuperConnectX-v2.1.0-darwin-arm64.dmg", "a".repeat(64));
-    assert_eq!(
-        from_checksums(&line, &current, "darwin-arm64.dmg").unwrap()["version"],
-        "2.1.0"
-    );
-    assert_eq!(
-        from_checksums(&line, &current, "darwin-x64.dmg").unwrap()["version"],
-        "2.0.0-4"
-    );
-    assert!(from_checksums("<html>", &current, "darwin-x64.dmg").is_err())
+    assert!(has_installer(&line, &version, "darwin-arm64.dmg").unwrap());
+    assert!(!has_installer(&line, &version, "darwin-x64.dmg").unwrap());
+    assert!(!has_installer(
+        &line.replace("2.1.0", "3.0.0"),
+        &version,
+        "darwin-arm64.dmg"
+    )
+    .unwrap());
+    assert!(has_installer("<html>", &version, "darwin-x64.dmg").is_err())
 }
 #[test]
 #[ignore = "手动联网核对发布源，不下载或启动安装程序"]

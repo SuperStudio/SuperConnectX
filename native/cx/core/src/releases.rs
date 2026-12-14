@@ -11,10 +11,7 @@ pub fn select(rows: &[Value], current: &Version, target: &str) -> Result<Value, 
             continue;
         };
         let Ok(v) = Version::parse(tag) else { continue };
-        if v.major < 2
-            || (current.pre.is_empty() && !v.pre.is_empty())
-            || v.cmp_precedence(current).is_le()
-        {
+        if !accepts(current, &v) {
             continue;
         }
         let name = format!("SuperConnectX-v{v}-{target}");
@@ -37,4 +34,29 @@ pub fn select(rows: &[Value], current: &Version, target: &str) -> Result<Value, 
         }
         None => json!({"version":current.to_string()}),
     })
+}
+
+// API、限流回退与直接下载必须遵守同一规则，防止绕过更新检查跨主版本安装。
+pub fn accepts(current: &Version, next: &Version) -> bool {
+    current.major == 2
+        && next.major == current.major
+        && next.cmp_precedence(current).is_gt()
+        && (!current.pre.is_empty() || next.pre.is_empty())
+}
+
+// 发布订阅只能提供候选版本。只认本仓库链接，绝不直接跟随 feed 中的下载地址。
+pub fn feed_versions(repo: &str, text: &str, current: &Version) -> Vec<Version> {
+    let prefix = format!("href=\"https://github.com/{repo}/releases/tag/v");
+    let mut tags = text
+        .split(&prefix)
+        .skip(1)
+        .filter_map(|s| {
+            s.split_once('"')
+                .and_then(|(tag, _)| Version::parse(tag).ok())
+        })
+        .filter(|v| accepts(current, v))
+        .collect::<Vec<_>>();
+    tags.sort_by(|a, b| b.cmp_precedence(a));
+    tags.dedup();
+    tags
 }

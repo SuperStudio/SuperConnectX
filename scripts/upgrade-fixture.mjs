@@ -35,18 +35,18 @@ export function upgradeFixture(dir, repo) {
       : process.platform === 'linux'
         ? ['linux-x86_64', 'linux-x64.deb']
         : ['windows-x86_64', 'win32-x64.exe']
-  const name = 'SuperConnectX-v99.0.0-' + suffix
+  const name = 'SuperConnectX-v2.99.0-' + suffix
   const path = join(dir, name)
   const bytes = Buffer.from('SCX verified update fixture')
   writeFileSync(path, bytes)
-  const signature = sign(path, '99.0.0', env)
+  const signature = sign(path, '2.99.0', env)
   const entry = {
     size: bytes.length,
     signature,
-    url: 'https://github.com/' + repo + '/releases/download/v99.0.0/' + name
+    url: 'https://github.com/' + repo + '/releases/download/v2.99.0/' + name
   }
   writeFileSync(
     join(dir, 'upgrade-test.json'),
-    JSON.stringify({ key, manifest: { version: '99.0.0', platforms: { [target]: entry } } })
+    JSON.stringify({ key, manifest: { version: '2.99.0', platforms: { [target]: entry } } })
   )
 }

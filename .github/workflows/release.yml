@@ -132,11 +132,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # 1.x 的 Electron 更新器使用 Latest，2.x 按版本标签发现更新。
           options=()
-          if [[ "$MODE" == prerelease ]]; then options+=(--prerelease --latest=false); fi
+          if [[ "$MODE" == prerelease ]]; then options+=(--prerelease); fi
           if [[ -z "$(git ls-remote origin "refs/tags/$TAG")" ]]; then
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
           fi
           git fetch --no-tags origin "refs/tags/$TAG"
           test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$GITHUB_SHA"
-          gh release create "$TAG" "${options[@]}" --verify-tag --title "$TAG" --notes-file release-notes.md release-assets/*
+          gh release create "$TAG" --latest=false "${options[@]}" --verify-tag --title "$TAG" --notes-file release-notes.md release-assets/*

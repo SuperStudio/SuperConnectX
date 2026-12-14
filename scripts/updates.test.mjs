@@ -104,44 +104,21 @@ for (const version of ['2.0.0-45', '2.0.0'])
       assert.throws(() => verifyPackage(Buffer.from('bad'), key, signature, version, name))
       const sums = readFileSync(join(dir, 'SHA256SUMS'), 'utf8')
       assert(!sums.includes('SHA256SUMS'))
-      assert.equal(sums.trim().split('\n').length, version.includes('-') ? 23 : 26)
-      for (const [channel, expected] of Object.entries({
-        'latest.yml': ['win32-x64.exe'],
-        'latest-mac.yml': ['darwin-arm64.zip', 'darwin-x64.zip'],
-        'latest-linux.yml': ['linux-x64.deb']
-      })) {
-        const path = join(dir, channel)
-        if (version.includes('-')) {
-          assert.throws(() => readFileSync(path), { code: 'ENOENT' })
-          continue
-        }
-        const raw = readFileSync(path)
-        assert(
-          sums.includes(createHash('sha256').update(raw).digest('hex') + '  ' + channel + '\n')
-        )
-        const feed = JSON.parse(raw)
-        assert.equal(feed.version, version)
-        assert.equal(feed.releaseDate, result.pub_date)
-        assert.deepEqual(
-          feed.files,
-          expected.map((suffix) => {
-            const url = 'SuperConnectX-v' + version + '-' + suffix
-            const data = Buffer.from('test ' + suffix)
-            return {
-              url,
-              size: data.length,
-              sha512: createHash('sha512').update(data).digest('base64')
-            }
-          })
-        )
-        assert.equal(feed.path, feed.files[0].url)
-        assert.equal(feed.sha512, feed.files[0].sha512)
-      }
+      assert.deepEqual(readdirSync(dir).filter((name) => name.startsWith('latest')), ['latest.json'])
+      assert.equal(sums.trim().split('\n').length, 23)
+      assert.deepEqual(JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')), result)
     } finally {
       rmSync(cli, { recursive: true, force: true })
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+test('2.x 发布命令始终保留 1.x 的 Latest', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8')
+  const commands = workflow.split(/\r?\n/).filter((line) => line.trim().startsWith('gh release create '))
+  assert.equal(commands.length, 1)
+  assert.match(commands[0], /gh release create "\$TAG" --latest=false /)
+})
 
 test('手动默认仅构建，版本限制通道，签名只能在匹配的标签上执行', () => {
   const branch = 'refs/heads/master-rust'

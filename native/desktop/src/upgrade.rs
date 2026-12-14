@@ -65,12 +65,8 @@ fn platform() -> Result<(&'static str, &'static str)> {
 fn release_dir(tag: &str, current: &str) -> Result<String> {
     let v = Version::parse(tag).map_err(err)?;
     let here = Version::parse(current).map_err(err)?;
-    if tag != v.to_string()
-        || v.major < 2
-        || !v.cmp_precedence(&here).is_gt()
-        || (here.pre.is_empty() && !v.pre.is_empty())
-    {
-        return Err("不能降级、重复安装或从正式版跳到预发布版".into());
+    if tag != v.to_string() || !scx_core::releases::accepts(&here, &v) {
+        return Err("仅支持更高的 2.x 版本，正式版不能升级到预发布版".into());
     }
     Ok(format!("{}/releases/download/v{v}", releases::project()))
 }
@@ -294,7 +290,14 @@ pub async fn install_upgrade(app: AppHandle, version: String) -> Result<()> {
 
 #[test]
 fn only_newer_matching_builds() {
-    for bad in ["1.9.0", "2.0.0", "2.0.1-1", "2.0.0+fake", "../latest"] {
+    for bad in [
+        "3.0.0",
+        "1.9.0",
+        "2.0.0",
+        "2.0.1-1",
+        "2.0.0+fake",
+        "../latest",
+    ] {
         assert!(release_dir(bad, "2.0.0").is_err())
     }
     let dir = release_dir("2.0.0-12", "2.0.0-11").unwrap();

@@ -129,26 +129,6 @@ fn select(rows: &[Value], current: &Version, target: &str) -> Result<Version> {
     }
     Ok(v)
 }
-// 发布订阅只能提供候选版本。只认本仓库链接，绝不直接跟随 feed 中的下载地址。
-fn feed_versions(text: &str, current: &Version) -> Vec<Version> {
-    let prefix = format!("href=\"https://github.com/{REPO}/releases/tag/v");
-    let mut tags = text
-        .split(&prefix)
-        .skip(1)
-        .filter_map(|s| {
-            s.split_once('"')
-                .and_then(|(tag, _)| Version::parse(tag).ok())
-        })
-        .filter(|v| {
-            v.major >= 2
-                && v.cmp_precedence(current).is_gt()
-                && (!current.pre.is_empty() || v.pre.is_empty())
-        })
-        .collect::<Vec<_>>();
-    tags.sort_by(|a, b| b.cmp_precedence(a));
-    tags.dedup();
-    tags
-}
 fn fallback(client: &Client, here: &Version, target: &str) -> Result<Version> {
     let feed = fetch(
         client,
@@ -157,7 +137,10 @@ fn fallback(client: &Client, here: &Version, target: &str) -> Result<Version> {
     )?;
     let text = std::str::from_utf8(&feed)?;
     ensure!(text.contains("<feed"), "发行订阅格式无效");
-    for next in feed_versions(text, here).into_iter().take(5) {
+    for next in scx_core::releases::feed_versions(REPO, text, here)
+        .into_iter()
+        .take(5)
+    {
         let url = format!("https://github.com/{REPO}/releases/download/v{next}/SHA256SUMS");
         let data = match fetch(client, &url, 65536) {
             Ok(data) => data,
@@ -337,10 +320,10 @@ mod tests {
     #[test]
     fn fallback_rejects_wrong_sources_and_prereleases() {
         let text = format!(
-            r#"href="https://github.com/{REPO}/releases/tag/v2.1.1-2" href="https://github.com/other/repo/releases/tag/v4.0.0" href="https://github.com/{REPO}/releases/tag/v2.1.0""#
+            r#"href="https://github.com/{REPO}/releases/tag/v3.0.0" href="https://github.com/{REPO}/releases/tag/v2.1.1-2" href="https://github.com/other/repo/releases/tag/v4.0.0" href="https://github.com/{REPO}/releases/tag/v2.1.0""#
         );
         assert_eq!(
-            feed_versions(&text, &Version::parse("2.0.0").unwrap()),
+            scx_core::releases::feed_versions(REPO, &text, &Version::parse("2.0.0").unwrap()),
             [Version::parse("2.1.0").unwrap()]
         );
     }
