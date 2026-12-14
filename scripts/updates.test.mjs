@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { prepare, verifyPackage, cliFiles } from './sign-updates.mjs'
+import { plan, reusable, systems } from './release-plan.mjs'
+import { prepare, verifyPackage, cliFiles, preview, releaseNotes } from './sign-updates.mjs'
 import { parseRemote, repository } from './update-config.mjs'
 import { fixtureKeys } from './upgrade-fixture.mjs'
 
@@ -55,6 +56,35 @@ for (const version of ['2.0.0-45', '2.0.0'])
       writeFileSync(join(cli, names[0]), '')
       assert.throws(publish, /CLI 归档/)
       writeFileSync(join(cli, names[0]), 'test')
+      // 同一组样本验证无签名分支，清单只能有安装附件和命令行包。
+      if (version.includes('-')) {
+        preview(dir, version, cli)
+        const listing = readdirSync(dir)
+        assert.equal(listing.length, 15)
+        assert(!listing.some((name) => name.startsWith('latest') || name.endsWith('.sig')))
+        const sums = readFileSync(join(dir, 'SHA256SUMS'), 'utf8')
+        assert.equal(sums.trim().split('\n').length, 14)
+        for (const name of listing.filter((n) => n !== 'SHA256SUMS')) {
+          const digest = createHash('sha256')
+            .update(readFileSync(join(dir, name)))
+            .digest('hex')
+          assert(sums.includes(digest + '  ' + name + '\n'))
+        }
+        const notes = releaseNotes(repo, version, '# 测试\n更新内容', false)
+        assert.match(notes, /未签名预发布版/)
+        assert(notes.includes('更新内容'))
+        const links = [...notes.matchAll(/\]\((https:[^)]+)\)/g)].map((m) => m[1])
+        assert.deepEqual(
+          links.sort(),
+          listing
+            .filter((n) => !n.endsWith('.app.tar.gz'))
+            .map((n) => 'https://github.com/' + repo + '/releases/download/v' + version + '/' + n)
+            .sort()
+        )
+        for (const file of [...names, 'SHA256SUMS']) rmSync(join(dir, file))
+      } else assert.throws(() => preview(dir, version, cli), /仅允许预发布/)
+      assert.throws(() => prepare(dir, version, repo, key, {}, '说明', cli), /缺少/)
+      assert.doesNotMatch(releaseNotes(repo, version, '# 测试', true), /未签名/)
       const result = publish()
       for (const name of names) {
         const bytes = readFileSync(join(dir, name))
@@ -112,3 +142,55 @@ for (const version of ['2.0.0-45', '2.0.0'])
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+test('手动默认仅构建，版本限制通道，签名只能在匹配的标签上执行', () => {
+  const branch = 'refs/heads/master-rust'
+  const manual = (mode, key = '', version = '2.0.0-11') =>
+    plan(version, branch, 'workflow_dispatch', mode, key)
+  assert.equal(manual().mode, 'build')
+  assert.equal(manual('build', 'pub').delegate, false)
+  assert.equal(manual('prerelease').signed, false)
+  assert.equal(manual('prerelease', 'pub').delegate, true)
+  assert.equal(manual('release', 'pub', '2.0.0').delegate, true)
+  assert.throws(() => manual('release', 'pub'), /发布类型/)
+  assert.throws(() => manual('release', '', '2.0.0'), /公钥/)
+  assert.throws(() => manual('prerelease', '', '2.0.0'), /发布类型/)
+  assert.throws(() => plan('2.0.0', 'refs/tags/v2.0.1', 'push', '', 'pub'), /不匹配/)
+  assert.throws(() => plan('2.0.0', 'refs/tags/v2.0.0', 'push', '', ''), /公钥/)
+  assert.equal(plan('2.0.0-11', 'refs/tags/v2.0.0-11', 'push', '', '').mode, 'prerelease')
+  const tag = plan('2.0.0', 'refs/tags/v2.0.0', 'workflow_dispatch', 'release', 'pub')
+  assert(tag.signed && !tag.delegate)
+})
+test('仅复用本仓库同提交成功的推送 CI，且四端产物完整、有效、公钥相同', () => {
+  const repo = 'owner/Example'
+  const run = {
+    path: '.github/workflows/ci.yml',
+    head_repository: { full_name: repo },
+    head_sha: 'commit',
+    event: 'push',
+    status: 'completed',
+    conclusion: 'success'
+  }
+  const artifacts = systems.flatMap((os) =>
+    ['desktop', 'cli'].map((type) => ({
+      name: type + '-' + os + '-key',
+      size_in_bytes: 1,
+      expired: false
+    }))
+  )
+  const can = (patch = {}, files = artifacts) =>
+    reusable({ ...run, ...patch }, repo, 'commit', files, 'key')
+  assert(can())
+  for (const patch of [
+    { head_sha: 'stale' },
+    { head_repository: { full_name: 'fork/demo' } },
+    { path: 'other.yml' },
+    { event: 'pull_request' },
+    { status: 'in_progress' },
+    { conclusion: 'failure' }
+  ])
+    assert(!can(patch))
+  assert(!can({}, artifacts.slice(1)))
+  for (const patch of [{ expired: true }, { size_in_bytes: 0 }, { name: 'desktop-macos-15-old' }])
+    assert(!can({}, [{ ...artifacts[0], ...patch }, ...artifacts.slice(1)]))
+})

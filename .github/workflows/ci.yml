@@ -44,6 +44,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: 标记本次构建使用的升级公钥
+        id: signing
+        shell: bash
+        run: |
+          python -c 'import hashlib,os; print("key="+hashlib.sha256(os.environ.get("SCX_UPDATER_PUBLIC_KEY","").strip().encode()).hexdigest())' >> "$GITHUB_OUTPUT"
       - run: rustup component add rustfmt clippy
       # 只保留第三方依赖。按运行器、架构、工具链和工作区清单区分，提交号不参与依赖键。
       - name: 恢复 Cargo 依赖编译缓存
@@ -78,7 +83,7 @@ jobs:
           '
       - uses: actions/upload-artifact@v4
         with:
-          name: cli-${{ matrix.os }}
+          name: cli-${{ matrix.os }}-${{ steps.signing.outputs.key }}
           path: native/cx/target/distribution/SuperConnectX-v*-cli.*
           if-no-files-found: error
       - uses: actions/setup-node@v4
@@ -162,6 +167,6 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-${{ matrix.os }}
+          name: desktop-${{ matrix.os }}-${{ steps.signing.outputs.key }}
           path: native/desktop/target/distribution/SuperConnectX-v*
           if-no-files-found: error

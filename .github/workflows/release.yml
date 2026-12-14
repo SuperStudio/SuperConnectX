@@ -1,71 +1,142 @@
 name: SuperConnectX Release
+run-name: 'SuperConnectX · ${{ inputs.mode || github.ref_name }} · ${{ github.ref_name }}'
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'build 仅构建 / prerelease 预发布 / release 正式发布'
+        required: true
+        type: choice
+        default: build
+        options: [build, prerelease, release]
+      reuse_ci:
+        description: '发布时复用同一提交、相同公钥的成功 CI 产物'
+        type: boolean
+        default: true
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 permissions:
   contents: read
+  actions: read
 
 jobs:
   validate:
     runs-on: ubuntu-24.04
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      tag: ${{ steps.plan.outputs.tag }}
+      signed: ${{ steps.plan.outputs.signed }}
+      delegate: ${{ steps.plan.outputs.delegate }}
+      source: ${{ steps.plan.outputs.source }}
+      fingerprint: ${{ steps.plan.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@v4
-      - name: 核对发布版本和当前仓库公钥
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: 核对发布通道、版本和可复用的 CI
+        id: plan
         env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          REUSE_CI: ${{ github.event.inputs.reuse_ci }}
           SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            test -n "$SCX_UPDATER_PUBLIC_KEY" || { echo "请先运行 npm run updater:setup -- $GITHUB_REPOSITORY"; exit 1; }
-          fi
           node scripts/check-desktop.mjs
-          version="v$(node -p "require('./package.json').version")"
-          test "$(head -n 1 latest.md | tr -d '\r')" = "# $version"
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "$version"; fi
+          node scripts/release-plan.mjs
+
+  # scx-release 只对 v* 标签开放。GITHUB_TOKEN 创建标签不会触发 push 工作流。
+  dispatch-tag:
+    needs: validate
+    if: needs.validate.outputs.delegate == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: 将签名发布转交同一提交的版本标签
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          MODE: ${{ needs.validate.outputs.mode }}
+          REUSE_CI: ${{ inputs.reuse_ci }}
+        run: |
+          if [[ -z "$(git ls-remote origin "refs/tags/$TAG")" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          fi
+          git fetch --no-tags origin "refs/tags/$TAG"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$GITHUB_SHA"
+          gh workflow run release.yml --ref "$TAG" -f mode="$MODE" -f reuse_ci="$REUSE_CI"
+          echo "签名发布已转交 $TAG，请查看标签对应的 Release 运行。" >> "$GITHUB_STEP_SUMMARY"
+
   build:
     needs: validate
+    if: needs.validate.outputs.delegate == 'false' && needs.validate.outputs.source == ''
     uses: ./.github/workflows/ci.yml
+
   publish:
-    needs: build
-    environment: scx-release
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [validate, build]
+    if: >-
+      !cancelled() && needs.validate.result == 'success' &&
+      needs.validate.outputs.delegate == 'false' && needs.validate.outputs.mode != 'build' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.validate.outputs.source != ''))
+    environment: ${{ needs.validate.outputs.signed == 'true' && 'scx-release' || 'scx-preview' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       actions: read
+    env:
+      TAG: ${{ needs.validate.outputs.tag }}
+      EXPECTED_KEY: ${{ needs.validate.outputs.fingerprint }}
+      MODE: ${{ needs.validate.outputs.mode }}
+      SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - uses: actions/download-artifact@v4
         with:
-          pattern: desktop-*
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.validate.outputs.source || github.run_id }}
+          pattern: desktop-*-${{ needs.validate.outputs.fingerprint }}
           merge-multiple: true
           path: release-assets
       - uses: actions/download-artifact@v4
         with:
-          pattern: cli-*
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.validate.outputs.source || github.run_id }}
+          pattern: cli-*-${{ needs.validate.outputs.fingerprint }}
           merge-multiple: true
           path: cli-assets
       - name: 检查单文件附件格式与 CPU 架构
         run: python3 -B scripts/python/check_cli_assets.py cli-assets
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
       - uses: pnpm/action-setup@v4
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      # 私钥只在标签签名步骤可见。普通 CI 和来自 fork 的 PR 只使用公钥或临时测试密钥。
-      - name: 分别签名并核验桌面与独立 CLI，更新清单仅包含桌面安装包
+        if: needs.validate.outputs.signed == 'true'
+      - if: needs.validate.outputs.signed == 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: 核验桌面与 CLI，生成签名和更新清单
+        if: needs.validate.outputs.signed == 'true'
         env:
-          SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node scripts/sign-updates.mjs
+      - name: 核验未签名预发布包，仅生成校验和及下载说明
+        if: needs.validate.outputs.signed == 'false'
+        run: node scripts/sign-updates.mjs --unsigned-preview
       - name: 发布已验证的版本
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           options=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then options+=(--prerelease --latest=false); fi
-          gh release create "${options[@]}" "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file latest.md release-assets/*
+          if [[ "$MODE" == prerelease ]]; then options+=(--prerelease --latest=false); fi
+          if [[ -z "$(git ls-remote origin "refs/tags/$TAG")" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          fi
+          git fetch --no-tags origin "refs/tags/$TAG"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$GITHUB_SHA"
+          gh release create "$TAG" "${options[@]}" --verify-tag --title "$TAG" --notes-file release-notes.md release-assets/*

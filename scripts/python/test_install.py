@@ -89,11 +89,18 @@ def windows(root):
 def linux(root):
     archive = DIST / (PREFIX + ".deb")
     package = run("dpkg-deb", "-f", archive, "Package").decode().strip()
-    assert package == "superconnectx"
+    assert package == "superconnectx", (
+        f"deb 包名应沿用 1.x 的 superconnectx，实际为 {package!r}"
+    )
+    assert run("dpkg-deb", "-f", archive, "Architecture").strip() == b"amd64"
     binary = Path("/usr/bin/cx")
     assert not binary.exists() and not shutil.which("superconnectx")
     for _ in range(2):
         run("sudo", "-n", "dpkg", "-i", archive)
+        assert (
+            run("dpkg-query", "-W", "-f=${Status}", package) == b"install ok installed"
+        )
+        assert os.access("/usr/bin/superconnectx", os.X_OK)
         check(binary, root)
     run("sudo", "-n", "dpkg", "-r", package)
     assert not binary.exists() and not Path("/usr/bin/superconnectx").exists()

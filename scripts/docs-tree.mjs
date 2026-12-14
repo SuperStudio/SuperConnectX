@@ -45,7 +45,8 @@ const project = {
               'UpdateDialog.vue': '更新确认'
             }
           ],
-          'tauri.conf.json': '应用标识、窗口、权限与打包配置'
+          'tauri.conf.json': '应用标识、窗口、权限与打包配置',
+          'tauri.linux.conf.json': '沿用 1.x Debian 包名'
         }
       ],
       'terminal-core': 'VT 网格、回滚、查找和帧输出',
@@ -91,6 +92,7 @@ const project = {
       'unit-coverage.mjs': '从全量采集结果生成核心报告',
       'unit-coverage.test.mjs': '覆盖率门槛和缺失文件回归',
       'distribution.mjs': '桌面分发文件',
+      'release-plan.mjs': '发布通道、签名策略与 CI 复用',
       'sign-updates.mjs': '签名和发布清单',
       'setup-updater.mjs': '仓库级升级密钥配置',
       'docs-tree.mjs': '生成本页',

@@ -18,6 +18,9 @@ for (const obsolete of [
 ])
   assert(!existsSync(obsolete), '旧入口或模板仍存在 ' + obsolete)
 const config = JSON.parse(read('native/desktop/tauri.conf.json'))
+// Tauri 将混合大小写的产品名转成 super-connect-x，无法覆盖 1.x 的 deb。
+const linuxConfig = JSON.parse(read('native/desktop/tauri.linux.conf.json'))
+assert.equal(linuxConfig.productName, 'superconnectx', 'Linux 必须沿用 1.x 的 Debian 包名')
 for (const file of ['native/cx/cli/Cargo.toml', 'native/cx/Cargo.lock']) {
   const version = file.endsWith('toml')
     ? /^version = "([^"]+)"/m

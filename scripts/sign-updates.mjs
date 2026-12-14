@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, readdirSync, writeFileSync, lstatSync, copyFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { plan } from './release-plan.mjs'
 import { repository, publicKey } from './update-config.mjs'
 
 const targets = {
@@ -81,8 +82,7 @@ export function cliFiles(version) {
     .map((s) => 'SuperConnectX-v' + version + '-' + s)
     .sort()
 }
-export function prepare(dir, version, repo, key, env, notes, cliDir) {
-  assert(key && env.TAURI_SIGNING_PRIVATE_KEY, '缺少升级公钥或环境签名密钥')
+function validateAssets(dir, version, cliDir) {
   const prefix = 'SuperConnectX-v' + version + '-'
   const files = readdirSync(dir).sort()
   assert.deepEqual(files, suffixes.map((s) => prefix + s).sort(), '缺失平台产物或混入了旧文件')
@@ -96,6 +96,63 @@ export function prepare(dir, version, repo, key, env, notes, cliDir) {
     const stat = lstatSync(join(cliDir, file))
     assert(stat.isFile() && stat.size > 0 && stat.size <= 64 * 1024 * 1024, 'CLI 归档大小无效')
   }
+  return cli
+}
+
+// 未配置公钥的测试包只允许手动安装，不能产生任何自动更新元数据。
+export function preview(dir, version, cliDir) {
+  assert(/^2\.\d+\.\d+-[0-9A-Za-z.-]+$/.test(version), '无签名发布仅允许预发布版本')
+  const cli = validateAssets(dir, version, cliDir)
+  for (const name of cli) copyFileSync(join(cliDir, name), join(dir, name))
+  checksums(dir)
+}
+
+export function releaseNotes(repo, version, notes, signed) {
+  const base = 'https://github.com/' + repo + '/releases/download/v' + version + '/'
+  const link = (label, suffix) =>
+    '[' + label + '](' + base + 'SuperConnectX-v' + version + '-' + suffix + ')'
+  const rows = [
+    ['macOS Apple Silicon', 'darwin-arm64', 'dmg', 'zip'],
+    ['macOS Intel', 'darwin-x64', 'dmg', 'zip'],
+    ['Windows x64', 'win32-x64', 'exe', 'portable.zip'],
+    ['Linux x64', 'linux-x64', 'deb', 'portable.tar.gz']
+  ]
+  const table = rows.map(([platform, target, installer, archive]) => {
+    const cli = target === 'win32-x64' ? 'zip' : 'tar.gz'
+    return (
+      '| ' +
+      [
+        platform,
+        link(installer.toUpperCase(), target + '.' + installer),
+        link(
+          archive === 'zip' ? '应用 ZIP' : '免安装版',
+          target + (archive === 'zip' ? '.' : '-') + archive
+        ),
+        link('cx', target + '-cli.' + cli)
+      ].join(' | ') +
+      ' |'
+    )
+  })
+  const [title, ...body] = notes.split(/\r?\n/)
+  return [
+    title,
+    '',
+    ...(signed ? [] : ['> **未签名预发布版**。请手动下载安装。此版本不提供自动更新清单。', '']),
+    '## 下载',
+    '',
+    '| 系统 | 安装包 | 压缩包 | 独立命令行 |',
+    '| --- | --- | --- | --- |',
+    ...table,
+    '',
+    '桌面版已包含 cx。下载后可核对 [SHA256SUMS](' + base + 'SHA256SUMS)。',
+    ...body
+  ].join('\n')
+}
+
+export function prepare(dir, version, repo, key, env, notes, cliDir) {
+  assert(key && env.TAURI_SIGNING_PRIVATE_KEY, '缺少升级公钥或环境签名密钥')
+  const prefix = 'SuperConnectX-v' + version + '-'
+  const cli = validateAssets(dir, version, cliDir)
   const platforms = {}
   for (const [target, suffix] of Object.entries(targets)) {
     const name = prefix + suffix
@@ -145,6 +202,11 @@ export function prepare(dir, version, repo, key, env, notes, cliDir) {
       writeFileSync(join(dir, channel), JSON.stringify(feed, null, 2) + '\n')
     }
   }
+  checksums(dir)
+  return manifest
+}
+
+function checksums(dir) {
   const sums = readdirSync(dir)
     .filter((file) => file !== 'SHA256SUMS')
     .sort()
@@ -159,16 +221,27 @@ export function prepare(dir, version, repo, key, env, notes, cliDir) {
     )
     .join('')
   writeFileSync(join(dir, 'SHA256SUMS'), sums)
-  return manifest
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
   const repo = repository()
-  assert.equal(process.env.GITHUB_REF, 'refs/tags/v' + version)
+  const key = publicKey(repo)
+  const { GITHUB_REF, GITHUB_EVENT_NAME, MODE, TAG, EXPECTED_KEY } = process.env
+  const result = plan(version, GITHUB_REF, GITHUB_EVENT_NAME, MODE, key)
+  const unsigned = process.argv[2] === '--unsigned-preview'
+  assert.equal(result.fingerprint, EXPECTED_KEY, '构建后公钥已改变，请重新构建')
+  assert.equal(result.tag, TAG)
+  assert.equal(result.mode, MODE)
+  assert(
+    result.mode !== 'build' && !result.delegate && result.signed === !unsigned,
+    '发布模式与签名配置不符'
+  )
   assert.equal(repo, process.env.GITHUB_REPOSITORY)
   const notes = readFileSync('latest.md', 'utf8')
   assert.equal(notes.split(/\r?\n/)[0], '# v' + version)
-  prepare('release-assets', version, repo, publicKey(repo), process.env, notes, 'cli-assets')
-  console.log('四个平台升级签名、文件名和版本均已核验')
+  if (unsigned) preview('release-assets', version, 'cli-assets')
+  else prepare('release-assets', version, repo, key, process.env, notes, 'cli-assets')
+  writeFileSync('release-notes.md', releaseNotes(repo, version, notes, !unsigned))
+  console.log(unsigned ? '未签名测试包与校验和已生成' : '四个平台升级签名、文件名和版本均已核验')
 }
