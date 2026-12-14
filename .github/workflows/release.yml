@@ -3,13 +3,94 @@ name: Build and Release
 on:
   push:
     tags:
-      - 'v*'
+      - 'v1.*'
   workflow_dispatch:   # 允许手动触发（仅构建，不发布）
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: electron-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  rust-source:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v1.')
+    runs-on: ubuntu-22.04
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test scripts/joint-release.test.mjs
+      - id: source
+        run: node scripts/joint-release.mjs source
+
+  prepare-rust:
+    needs: rust-source
+    if: needs.rust-source.outputs.commit != ''
+    runs-on: ubuntu-22.04
+    environment: scx-release
+    permissions:
+      contents: read
+      actions: read
+    env:
+      RUST_COMMIT: ${{ needs.rust-source.outputs.commit }}
+      SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.rust-source.outputs.commit }}
+          path: rust-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/joint-release.mjs plan
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.plan.outputs.run }}
+          pattern: desktop-*-${{ steps.plan.outputs.fingerprint }}
+          merge-multiple: true
+          path: rust-assets
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.plan.outputs.run }}
+          pattern: cli-*-${{ steps.plan.outputs.fingerprint }}
+          merge-multiple: true
+          path: rust-cli
+      - run: python3 -B rust-source/scripts/python/check_cli_assets.py rust-cli
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: rust-source/package.json
+      - run: pnpm --dir rust-source install --frozen-lockfile --ignore-scripts
+      - name: 验证 Rust 产物并按联合标签生成签名清单
+        env:
+          RUST_KEY_FINGERPRINT: ${{ steps.plan.outputs.fingerprint }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/joint-release.mjs sign
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-release-assets
+          path: rust-assets/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-release-meta
+          path: |
+            rust-entry.json
+            rust-notes.md
+          if-no-files-found: error
+
   build:
     name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -239,17 +320,28 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: [build, build-ubuntu24]
-    if: startsWith(github.ref, 'refs/tags/v')   # 仅打 tag 时发布 pre-release，手动触发只构建
+    needs: [build, build-ubuntu24, rust-source, prepare-rust]
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      needs.build.result == 'success' && needs.build-ubuntu24.result == 'success' &&
+      needs.rust-source.result == 'success' &&
+      ((needs.rust-source.outputs.commit == '' && needs.prepare-rust.result == 'skipped') ||
+       needs.prepare-rust.result == 'success')
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
 
-      - name: Download artifacts
+      - name: Download Electron artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: '{windows-release,linux-release,linux-ubuntu24-release,macos-arm64,macos-x64}'
           path: release-assets
           merge-multiple: true
 
@@ -283,6 +375,22 @@ jobs:
             '
           fi
 
+      # Electron 清单必须在合并前生成，否则会把 Rust DMG 暴露给 Electron 更新器。
+      - uses: actions/download-artifact@v4
+        if: needs.prepare-rust.result == 'success'
+        with:
+          name: rust-release-assets
+          path: rust-assets
+      - uses: actions/download-artifact@v4
+        if: needs.prepare-rust.result == 'success'
+        with:
+          name: rust-release-meta
+          path: rust-meta
+      - name: 合并两套附件与发布说明
+        id: merge
+        if: needs.prepare-rust.result == 'success'
+        run: node scripts/joint-release.mjs merge
+
       # 生成 SHA256 校验和文件：让用户下载后能自证安装包完整性（开源项目无代码签名时的可信度补充）
       - name: Generate SHA256 checksums
         working-directory: release-assets
@@ -306,6 +414,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          RUST_VERSION: ${{ steps.merge.outputs.version }}
         run: |
           tag="$GITHUB_REF_NAME"
 
@@ -317,16 +426,38 @@ jobs:
           fi
           echo "Assets found: ${#assets[@]} file(s)"
 
-          # Delete existing release/draft if any (ignore errors)
-          gh release delete "$tag" --repo "$REPO" --cleanup-tag --yes 2>/dev/null || true
+          notes=latest.md
+          title="$tag"
+          if [[ -n "$RUST_VERSION" ]]; then
+            notes=release-notes.md
+            title="$tag · Rust v$RUST_VERSION"
+          fi
 
-          # 创建 pre-release：版本在 GitHub 标为预发布，测试者手动下载验证。
-          # 应用内 autoUpdater.allowPrerelease=false，预发布不会自动推送给普通用户；
-          # 待验证稳定后，再单独发布同版本号的正式 release（去掉 --prerelease 重跑）。
+          # 保持 Electron Latest 指向原正式版。标签和已发布附件都不覆盖。
           gh release create "$tag" \
-            --prerelease \
+            --prerelease --latest=false --verify-tag \
             --repo "$REPO" \
-            --target "$GITHUB_SHA" \
-            --title "$tag" \
-            --notes-file latest.md \
+            --title "$title" \
+            --notes-file "$notes" \
             "${assets[@]}"
+
+  publish-rust-index:
+    needs: [release, rust-source, prepare-rust]
+    if: needs.release.result == 'success' && needs.prepare-rust.result == 'success'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-release-meta
+          path: rust-meta
+      - name: 校验公开附件并更新 Rust 预览索引
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUST_COMMIT: ${{ needs.rust-source.outputs.commit }}
+        run: node scripts/joint-release.mjs publish-index
