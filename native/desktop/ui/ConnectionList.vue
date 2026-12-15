@@ -115,6 +115,7 @@ watch(
       connectionType: p.endpoint.kind,
       host: p.endpoint.host || p.endpoint.name || '本机回环',
       port: p.endpoint.port || p.endpoint.baud,
+      ftpMode: p.endpoint.ftpMode,
       username: p.endpoint.user,
       profile: p
     }))

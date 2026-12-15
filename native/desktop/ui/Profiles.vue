@@ -59,12 +59,14 @@ defineExpose({ smoke, edit, change })
 </script>
 <template>
   <div class="profiles">
-    <button class="scx-button" :disabled="disabled" @click="toggle">连接配置</button>
+    <button class="scx-button" :disabled="disabled" @click="toggle">
+      {{ $t('desktop.connectProfile') }}
+    </button>
     <el-dialog
       v-if="!disabled"
       v-model="opened"
       width="min(480px,94vw)"
-      title="连接配置"
+      :title="$t('desktop.connectProfile')"
       append-to-body
       class="profiles-dialog"
       :close-on-click-modal="false"
@@ -80,15 +82,19 @@ defineExpose({ smoke, edit, change })
       >
         <input v-model="label" maxlength="64" placeholder="当前连接名称" aria-label="配置名称" />
         <button class="scx-button primary" :disabled="busy || !label.trim()">
-          {{ original ? '更新' : '保存' }}
+          {{ original ? $t('desktop.update') : $t('desktop.saveProfile') }}
         </button>
         <button class="scx-button" type="button" :disabled="busy" @click="change('import')">
-          导入
+          {{ $t('desktop.import') }}
         </button>
       </form>
       <p>可导入 Electron 的 ZIP 或 connections.json。不会保存密码，也不会自动连接。</p>
       <div v-if="message" role="status">{{ message }}</div>
-      <div v-for="p in items" :key="p.label" class="row">
+      <div
+        v-for="p in items.filter((item) => item.endpoint.kind !== 'ftp')"
+        :key="p.label"
+        class="row"
+      >
         <button class="scx-button pick" :disabled="busy" @click="apply(p)">
           {{ p.label }} · {{ p.endpoint.kind.toUpperCase() }}
         </button>
@@ -97,7 +103,7 @@ defineExpose({ smoke, edit, change })
           :disabled="busy"
           @click="confirm === p.label ? change('delete', { label: p.label }) : (confirm = p.label)"
         >
-          {{ confirm === p.label ? '确认删除' : '删除' }}
+          {{ confirm === p.label ? $t('desktop.confirmDelete') : $t('desktop.remove') }}
         </button>
       </div>
     </el-dialog>

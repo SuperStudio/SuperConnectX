@@ -158,6 +158,18 @@ fn check_ui(value: &Value) -> Result<()> {
         return Ok(());
     }
     for (key, rows) in value.as_object().ok_or("无效的界面配置")? {
+        if key == "scx.logFilter" {
+            if !rows.as_object().is_some_and(|fields| {
+                fields.iter().all(|(name, value)| match name.as_str() {
+                    "pattern" => value.as_str().is_some_and(|p| p.len() <= 8192),
+                    "panelWidth" => value.is_number(),
+                    _ => false,
+                })
+            }) {
+                return Err("日志筛选配置无效".into());
+            }
+            continue;
+        }
         if key == "scx.serial" {
             let ports = rows.as_object().ok_or("无效的串口界面偏好")?;
             for (port, row) in ports {
@@ -314,12 +326,24 @@ pub async fn maintenance(
     selection: Option<Vec<String>>,
 ) -> Result<Value> {
     tauri::async_runtime::spawn_blocking(move || {
-        let archive = if matches!(action.as_str(), "exportZip" | "importZip") {
+        let archive = if matches!(
+            action.as_str(),
+            "exportZip" | "importZip" | "supercom" | "legacyBackup"
+        ) {
             if crate::is_smoke() || crate::measure_idle() {
                 return Err("自动测试不打开系统文件选择器".into());
             }
-            let dialog = app.dialog().file().add_filter("SuperConnectX", &["zip"]);
-            let picked = if action == "exportZip" {
+            let dialog = app.dialog().file();
+            let dialog = if action == "supercom" {
+                dialog.add_filter("SuperCom", &["json"])
+            } else if action == "legacyBackup" {
+                dialog
+            } else {
+                dialog.add_filter("SuperConnectX", &["zip"])
+            };
+            let picked = if action == "legacyBackup" {
+                dialog.blocking_pick_folder()
+            } else if action == "exportZip" {
                 dialog
                     .set_file_name("SuperConnectX.zip")
                     .blocking_save_file()
@@ -337,7 +361,21 @@ pub async fn maintenance(
         let dir = directory(&app)?;
         let sessions = app.state::<Sessions>();
         let ui = ui.unwrap_or_default();
-        if matches!(action.as_str(), "restore" | "importZip")
+        // 导入期间禁止新连接，避免通过空闲检查后又创建会话，随后刷新导致丢失。
+        let importing = matches!(
+            action.as_str(),
+            "restore" | "importZip" | "supercom" | "legacyBackup"
+        );
+        let _operation = if importing {
+            Some(
+                crate::upgrade::ACTIVITY
+                    .try_write()
+                    .map_err(|_| "正在连接或升级，请稍后导入")?,
+            )
+        } else {
+            None
+        };
+        if importing
             && app
                 .state::<crate::ftp::Client>()
                 .try_lock()
@@ -366,6 +404,19 @@ pub async fn maintenance(
             serde_json::to_value(defaults).map_err(err)?
         };
         if let Some(path) = archive {
+            if matches!(action.as_str(), "supercom" | "legacyBackup") {
+                if crate::sessions::has_active(&sessions)? {
+                    return Err("请先断开活动连接".into());
+                }
+                let data = crate::legacy_import::convert(
+                    &dir,
+                    &path,
+                    s.clone(),
+                    action == "legacyBackup",
+                )?;
+                let imported = apply_data(&dir, &data, &ui, &s)?;
+                return Ok(json!({"success":true,"ui":imported}));
+            }
             let selected = selection.ok_or("请选择配置类型")?;
             if action == "exportZip" {
                 crate::config_zip::write(&dir, &path, &selected, &s)?;
@@ -520,4 +571,19 @@ fn invalid_restore_never_replaces_existing_files() {
     assert_eq!(read(&path).unwrap(), before);
     assert!(!dir.join("profiles.json").exists());
     assert_eq!(list(dir).unwrap().len(), 1);
+}
+
+#[test]
+fn filter_backup_accepts_only_display_settings() {
+    assert!(
+        check_ui(&serde_json::json!({"scx.logFilter":{"pattern":"abc","panelWidth":321.5}}))
+            .is_ok()
+    );
+    for invalid in [
+        serde_json::json!({"token":"secret"}),
+        serde_json::json!({"pattern":false}),
+        serde_json::json!({"panelWidth":"abc"}),
+    ] {
+        assert!(check_ui(&serde_json::json!({"scx.logFilter":invalid})).is_err());
+    }
 }

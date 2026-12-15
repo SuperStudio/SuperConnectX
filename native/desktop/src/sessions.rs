@@ -20,6 +20,7 @@ use std::{
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+const MAX_SESSIONS: usize = 32;
 static NEXT: AtomicU32 = AtomicU32::new(1);
 type Result<T> = std::result::Result<T, String>;
 #[derive(Default)]
@@ -447,8 +448,8 @@ pub async fn session_open(
         if measure_idle() {
             return Err("不能建立连接".into());
         }
-        if state.lock().map_err(err)?.active.len() >= 8 {
-            return Err("最多同时连接 8 路".into());
+        if state.lock().map_err(err)?.active.len() >= MAX_SESSIONS {
+            return Err(format!("最多同时连接 {MAX_SESSIONS} 路"));
         }
         let sample = if record && is_smoke() {
             Some(tempfile::tempdir().map_err(err)?)
@@ -507,7 +508,7 @@ pub async fn session_open(
             other => other.open(|pass| crate::ssh::Auth::select(&app, pass), size)?,
         };
         let mut slot = state.lock().map_err(err)?;
-        if slot.stopped || slot.active.len() >= 8 {
+        if slot.stopped || slot.active.len() >= MAX_SESSIONS {
             return Err("窗口已关闭或连接已满".into());
         }
         let mut out: Box<dyn Write + Send> = match path {

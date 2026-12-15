@@ -4,10 +4,13 @@
 mod cli_path;
 mod commands;
 mod config_zip;
+mod credentials;
 mod desktop_ui;
 mod ftp;
+mod ftp_access;
 mod ftp_server;
 mod journal;
+mod legacy_import;
 #[cfg(any(target_os = "linux", test))]
 mod linux_serial;
 mod maintenance;
@@ -16,6 +19,7 @@ mod migration;
 mod profiles;
 mod redaction;
 mod releases;
+mod startup;
 mod system;
 mod terminal_log;
 mod virtual_ports;
@@ -368,6 +372,7 @@ fn main() {
         std::process::exit(code);
     }
     let mut context = tauri::generate_context!();
+    startup::options().configure(context.config_mut());
     // 隐藏测试在慢速机器上可能跨过 WebKit 的后台挂起时间。仅回归进程禁用节流。
     if is_smoke() {
         for window in &mut context.config_mut().app.windows {

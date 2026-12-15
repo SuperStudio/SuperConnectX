@@ -85,6 +85,7 @@ export const syntaxMatches = (rules, lines) =>
   window.__TAURI__.core.invoke('syntax_matches', { rules, lines })
 const backupKeys = [
   'scx.serial',
+  'scx.logFilter',
   'scx.shortcuts',
   'scx.sent.loop',
   'scx.sent.serial',
@@ -92,13 +93,21 @@ const backupKeys = [
   'scx.sent.udp'
 ]
 export async function maintenance(action, options = {}) {
-  if (desktop && ['backup', 'auto', 'restore', 'importZip', 'exportZip'].includes(action)) {
+  if (
+    desktop &&
+    ['backup', 'auto', 'restore', 'importZip', 'exportZip', 'legacyBackup', 'supercom'].includes(
+      action
+    )
+  ) {
     options.defaults = preferences.value
     if (action !== 'exportZip')
       options.ui = Object.fromEntries(
         backupKeys.map((key) => [
           key,
-          JSON.parse(localStorage.getItem(key) || (key === 'scx.serial' ? '{}' : '[]'))
+          JSON.parse(
+            localStorage.getItem(key) ||
+              (['scx.serial', 'scx.logFilter'].includes(key) ? '{}' : '[]')
+          )
         ])
       )
   }

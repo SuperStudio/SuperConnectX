@@ -28,7 +28,7 @@
         />
       </el-form-item>
       <template v-if="kind === 'serial'">
-        <el-form-item label="串口" required>
+        <el-form-item :label="$t('desktop.serial')" required>
           <select
             v-model="name"
             aria-label="配置串口"
@@ -49,7 +49,7 @@
               {{ serialOption(device, showFriendlyName) }}
             </option>
           </select>
-          <el-button @click="$emit('refresh')">刷新</el-button>
+          <el-button @click="$emit('refresh')">{{ $t('desktop.refresh') }}</el-button>
         </el-form-item>
         <div class="serial-fields">
           <el-form-item label="波特率" required>
@@ -132,6 +132,21 @@
             <option v-for="(text, key) in encodings" :key="key" :value="key">{{ text }}</option>
           </select>
         </el-form-item>
+        <template v-if="kind === 'ftp'">
+          <el-form-item :label="$t('desktop.mode')"
+            ><select v-model="ftpMode" @change="port = ftpMode === 'server' ? 2121 : 21">
+              <option value="client">{{ $t('desktop.client') }}</option>
+              <option value="server">{{ $t('desktop.server') }}</option>
+            </select></el-form-item
+          >
+          <el-form-item :label="t('dialog.username')"><el-input v-model="user" /></el-form-item>
+          <el-form-item v-if="ftpMode === 'server'" :label="$t('desktop.allow')"
+            ><label v-for="op in ftpOps" :key="op"
+              ><input v-model="permissions" type="checkbox" :value="op" />{{ op }}　</label
+            ></el-form-item
+          >
+          <p>{{ $t('desktop.ftpHint') }}</p>
+        </template>
         <template v-if="kind === 'ssh'">
           <el-form-item :label="t('dialog.username')" required
             ><el-input v-model="user"
@@ -142,17 +157,17 @@
           <el-form-item :label="t('ssh.authMethod')">
             <select v-model="useKey" :disabled="busy">
               <option :value="false">连接时填写密码</option>
-              <option :value="true">连接时选择私钥</option>
+              <option :value="true">{{ $t('desktop.key') }}</option>
             </select>
           </el-form-item>
         </template>
       </template>
-      <el-form-item label="终端回滚">
+      <el-form-item v-if="kind !== 'ftp'" label="终端回滚">
         <select v-model="history" :disabled="busy">
           <option v-for="n in [0, 1000, 3000, 10000]" :key="n" :value="n">{{ n }} 行</option>
         </select>
       </el-form-item>
-      <el-form-item v-if="connectionId && kind !== 'ssh'" label="MCP 连接 ID"
+      <el-form-item v-if="connectionId && kind !== 'ssh' && kind !== 'ftp'" label="MCP 连接 ID"
         ><code style="user-select: text">{{ connectionId }}</code></el-form-item
       >
       <div v-if="error" role="alert">{{ error }}</div>
@@ -181,10 +196,14 @@ import { encodings } from './encodings'
 import { useI18n } from 'vue-i18n'
 import { ElTabs, ElTabPane } from 'element-plus'
 const { t } = useI18n()
+const ftpMode = ref('client')
+const ftpOps = ['get', 'put', 'delete', 'rename']
+const permissions = ref([...ftpOps])
 const protocols = {
   serial: '串口',
   telnet: 'Telnet',
   ssh: 'SSH',
+  ftp: 'FTP',
   tcp: 'TCP',
   udp: 'UDP',
   loop: '回环'
@@ -232,7 +251,17 @@ watch(
   }
 )
 function switchKind() {
-  if (!original.value) port.value = kind.value === 'ssh' ? 22 : kind.value === 'telnet' ? 23 : ''
+  if (!original.value)
+    port.value =
+      kind.value === 'ftp'
+        ? ftpMode.value === 'client'
+          ? 21
+          : 2121
+        : kind.value === 'ssh'
+          ? 22
+          : kind.value === 'telnet'
+            ? 23
+            : ''
 }
 const serialOptions = ref(serialParams())
 let suggested = ''
@@ -252,6 +281,8 @@ function open(protocol = 'serial') {
   connectionId.value = undefined
   suggested = ''
   serialOptions.value = serialParams()
+  ftpMode.value = 'client'
+  permissions.value = [...ftpOps]
   kind.value = Object.hasOwn(protocols, protocol) ? (protocol as Kind) : 'serial'
   original.value = label.value = name.value = host.value = user.value = pin.value = error.value = ''
   busy.value = useKey.value = false
@@ -276,6 +307,8 @@ function openEdit(value: unknown) {
       port?: number
       user?: string
       pin?: string
+      ftpMode?: string
+      permissions?: string[]
       useKey?: boolean
     }
   }
@@ -290,6 +323,8 @@ function openEdit(value: unknown) {
   encoding.value = e.kind === 'telnet' ? (e.encoding ?? 'utf8') : 'utf8'
   host.value = e.host ?? ''
   port.value = e.port ?? ''
+  ftpMode.value = e.ftpMode ?? 'client'
+  permissions.value = [...(e.permissions ?? ftpOps)]
   user.value = e.user ?? ''
   pin.value = e.pin ?? ''
   useKey.value = !!e.useKey
@@ -324,6 +359,12 @@ function submit() {
       return
     }
     Object.assign(endpoint, { host: host.value.trim(), port: +port.value })
+    if (kind.value === 'ftp')
+      Object.assign(endpoint, {
+        user: user.value.trim(),
+        ftpMode: ftpMode.value,
+        permissions: [...permissions.value]
+      })
     if (kind.value === 'telnet') endpoint.encoding = encoding.value
     if (kind.value === 'ssh') {
       if (!user.value.trim()) {

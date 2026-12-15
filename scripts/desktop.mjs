@@ -33,8 +33,8 @@ console.log('更新源', repo, process.env.SCX_UPDATER_PUBLIC_KEY ? '已配置�
 
 const cwd = fileURLToPath(new URL('../native/desktop/', import.meta.url))
 const mode = process.argv[2] || 'build'
-if (!['build', 'test', 'run', 'package'].includes(mode))
-  throw Error('请选择 build、test、package 或 run')
+if (!['build', 'test', 'run', 'package', 'linux-compat'].includes(mode))
+  throw Error('请选择 build、test、package、linux-compat 或 run')
 if (process.argv[3] && process.argv[3] !== process.platform) throw Error('请在目标操作系统执行打包')
 const manifest = createRequire(import.meta.url)('../package.json')
 await build({
@@ -103,13 +103,17 @@ if (!assets.some((f) => /^json\.worker[-.]/.test(f.name))) throw Error('缺少 J
 const uiBytes = assets.reduce((n, f) => n + statSync(join(f.parentPath, f.name)).size, 0)
 console.log('内嵌界面资源（压缩前）', uiBytes, 'bytes')
 const options = { cwd, stdio: 'inherit' }
-execFileSync('cargo', ['build', '--release', '--locked', '-j', '3'], options)
+// 跨发行版复测必须运行下载的程序，不允许在 24.04 上重编译待测的 22.04 附件。
+const replayDeb = mode === 'linux-compat'
+if (replayDeb && process.platform !== 'linux') throw Error('需要 Linux')
+if (!replayDeb) execFileSync('cargo', ['build', '--release', '--locked', '-j', '3'], options)
 let app = join(
   cwd,
   'target',
   'release',
   'superconnectx' + (process.platform === 'win32' ? '.exe' : '')
 )
+if (replayDeb) app = join(cwd, 'target/compat/usr/bin/superconnectx')
 const executableBytes = statSync(app).size
 console.log('桌面可执行文件', executableBytes, 'bytes')
 let product, unpacked, testedCli
@@ -199,7 +203,8 @@ if (mode === 'package') {
         : join(product, 'Contents/MacOS/cx')
   )
 }
-if (mode === 'test' || mode === 'package') {
+if (replayDeb) testedCli = join(cwd, 'target/compat/usr/bin/cx')
+if (mode === 'test' || mode === 'package' || replayDeb) {
   const start = performance.now()
   // Unix 走真实 serialport 驱动，Windows 无 PTY，使用 Rust 内存回环。
   // 首字节为 NUL 的连接用于模拟设备主动断线，正常回显批次以 ANSI 转义开头。

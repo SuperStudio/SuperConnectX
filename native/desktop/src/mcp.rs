@@ -437,6 +437,11 @@ pub async fn mcp_config(
                 serde_json::from_slice(&profiles::bounded(fs::File::open(&path).map_err(err)?)?)
                     .map_err(err)?;
         }
+        // 首次查询状态 → WebView 注册工具通道 → 监听回环地址。临时端口不改写原启动设置。
+        if let Some(port) = crate::startup::options().port {
+            state.settings.enabled = true;
+            state.settings.port = port;
+        }
         state.loaded = true;
     }
     if let Some(mut next) = settings {

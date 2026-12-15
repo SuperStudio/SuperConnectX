@@ -27,9 +27,9 @@ import logoImage from '@renderer/assets/icon.png'
 import TabBar from '@renderer/components/app/TabBar.vue'
 import ConnectionList from './ConnectionList.vue'
 import { changeProfiles, profiles } from './profileStore'
-import { workspaceState, splitRatio } from './workspaceState'
+import { workspaceState, splitRatio, maxSessions } from './workspaceState'
 import TerminalPanel from './TerminalPanel.vue'
-const emit = defineEmits(['action', 'sent'])
+const emit = defineEmits(['action', 'sent', 'ftpProfile'])
 const props = defineProps({ active: Boolean, ftpLocked: Boolean })
 const { invoke } = window.__TAURI__.core
 const sidebar = ref(null),
@@ -56,7 +56,9 @@ function toolTab(id) {
     id,
     key: id,
     tool: true,
-    title: tools[id],
+    get title() {
+      return i18n.global.t('desktop.' + id, tools[id])
+    },
     connectionType: id === 'commands' ? 'commandEditor' : id
   }
 }
@@ -342,8 +344,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', shortcut, true)
 })
 function add(activate = true) {
-  if (terminals.value.length >= 8) {
-    message.value = '最多同时打开 8 个标签'
+  if (terminals.value.length >= maxSessions) {
+    message.value = `最多同时打开 ${maxSessions} 个标签`
     return false
   }
   message.value = ''
@@ -368,7 +370,7 @@ async function importSerialTabs() {
   const ports = portsMonitor.devices.value
   for (const row of rows) {
     const path = canonical(row.name, ports)
-    if (terminals.value.length >= 8 || portTab(tabs.value, path, ports)) continue
+    if (terminals.value.length >= maxSessions || portTab(tabs.value, path, ports)) continue
     add(false)
     const tab = tabs.value.at(-1)
     tab.openingPath = path
@@ -429,6 +431,13 @@ async function remove(tab) {
 }
 
 async function open(profile, edit = false) {
+  if (profile.endpoint.kind === 'ftp') {
+    if (edit) return sidebar.value.edit(profile)
+    const server = profile.endpoint.ftpMode === 'server'
+    showTool(server ? 'ftpServer' : 'ftp')
+    emit('ftpProfile', { ...profile.endpoint })
+    return
+  }
   const path =
     profile.endpoint.kind === 'serial'
       ? canonical(profile.endpoint.name, portsMonitor.devices.value)
@@ -492,6 +501,7 @@ const mcp = desktopMcp({
     const found = profiles.value.filter((p) => p.id === id)
     if (found.length !== 1) throw Error('Saved connection not found')
     const profile = found[0]
+    if (profile.endpoint.kind === 'ftp') throw Error('Open FTP from the desktop')
     if (profile.endpoint.kind === 'ssh') throw Error('SSH requires user authentication')
     let path = null
     if (profile.endpoint.kind === 'serial') {
@@ -667,7 +677,7 @@ async function smoke() {
   const openLoop = () =>
     invoke('session_open', { endpoint: { kind: 'loop' }, record: false, size: [64, 8] })
   try {
-    for (let i = 0; i < 8; i++) ids.push(await openLoop())
+    for (let i = 0; i < maxSessions; i++) ids.push(await openLoop())
     if (
       await openLoop().then(
         () => true,
@@ -675,6 +685,8 @@ async function smoke() {
       )
     )
       throw Error('连接上限失效')
+    // 校验并发上限后保留八路进行高流量回放。
+    while (ids.length > 8) await invoke('session_close', { id: ids.pop() })
     // 八路同时积累回滚，按会话核对末行和字节计数，后台不需要持续拉帧。
     const bytes = Array.from({ length: 8 }, (_, i) =>
       Array.from(new TextEncoder().encode((String.fromCharCode(65 + i) + '\r\n').repeat(2048)))

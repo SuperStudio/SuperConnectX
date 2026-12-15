@@ -37,6 +37,8 @@ for (const version of ['2.0.0-45', '2.0.0'])
       for (const suffix of [
         'win32-x64.exe',
         'linux-x64.deb',
+        'linux-x64.AppImage',
+        'linux-x64.snap',
         'win32-x64-portable.zip',
         'linux-x64-portable.tar.gz',
         ...['arm64', 'x64'].flatMap((arch) =>
@@ -61,10 +63,10 @@ for (const version of ['2.0.0-45', '2.0.0'])
       if (version.includes('-')) {
         preview(dir, version, cli)
         const listing = readdirSync(dir)
-        assert.equal(listing.length, 15)
+        assert.equal(listing.length, 17)
         assert(!listing.some((name) => name.startsWith('latest') || name.endsWith('.sig')))
         const sums = readFileSync(join(dir, 'SHA256SUMS'), 'utf8')
-        assert.equal(sums.trim().split('\n').length, 14)
+        assert.equal(sums.trim().split('\n').length, 16)
         for (const name of listing.filter((n) => n !== 'SHA256SUMS')) {
           const digest = createHash('sha256')
             .update(readFileSync(join(dir, name)))
@@ -113,7 +115,7 @@ for (const version of ['2.0.0-45', '2.0.0'])
         readdirSync(dir).filter((name) => name.startsWith('latest')),
         ['latest.json']
       )
-      assert.equal(sums.trim().split('\n').length, 23)
+      assert.equal(sums.trim().split('\n').length, 25)
       assert.deepEqual(JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')), result)
     } finally {
       rmSync(cli, { recursive: true, force: true })

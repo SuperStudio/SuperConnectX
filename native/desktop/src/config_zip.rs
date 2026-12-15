@@ -42,7 +42,12 @@ fn connections(dir: &Path) -> Result<Value> {
                 }
                 e
             }
-            Some("ssh") => json!({"host":e["host"],"port":e["port"],"username":e["user"]}),
+            Some("ftp") => {
+                json!({"host":e["host"],"port":e["port"],"username":e["user"],"ftpMode":e["ftpMode"],"ftpPermissions":e["permissions"]})
+            }
+            Some("ssh") => {
+                json!({"host":e["host"],"port":e["port"],"username":e["user"],"authMethod":if e["useKey"]==true{"key"}else{"password"}})
+            }
             Some("loop") => json!({}),
             _ => json!({"host":e["host"],"port":e["port"],"encoding":e["encoding"]}),
         };
@@ -108,7 +113,7 @@ pub fn write(dir: &Path, path: &Path, keys: &[String], settings: &Value) -> Resu
     Ok(())
 }
 
-pub fn merge(dir: &Path, path: &Path, keys: &[String], mut settings: Value) -> Result<Value> {
+pub fn merge(dir: &Path, path: &Path, keys: &[String], settings: Value) -> Result<Value> {
     let file = File::open(path).map_err(err)?;
     if file.metadata().map_err(err)?.len() > 64 * 1024 * 1024 {
         return Err("导入包超过 64 MiB".into());
@@ -127,6 +132,10 @@ pub fn merge(dir: &Path, path: &Path, keys: &[String], mut settings: Value) -> R
         }
         input[key] = value["data"].take();
     }
+    merge_input(dir, input, settings)
+}
+
+pub(crate) fn merge_input(dir: &Path, mut input: Value, mut settings: Value) -> Result<Value> {
     let mut out = json!({});
     if let Some(legacy) = input.get_mut("settings") {
         let map = legacy.as_object_mut().ok_or("全局设置格式无效")?;

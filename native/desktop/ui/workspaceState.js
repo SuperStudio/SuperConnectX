@@ -1,5 +1,6 @@
 import { terminalFontSize } from './shortcuts'
 
+export const maxSessions = 32
 export function splitRatio(value) {
   return Number.isFinite(value) ? Math.min(0.8, Math.max(0.2, value)) : 0.5
 }
@@ -45,7 +46,8 @@ function offline(endpoint) {
 }
 // 读写使用同一套白名单。恢复时重新生成本次运行的标签 ID，靠位置还原分屏和当前页。
 export function workspaceState(input, tools) {
-  if (!Array.isArray(input?.tabs) || input.tabs.length > 8 + Object.keys(tools).length) return null
+  if (!Array.isArray(input?.tabs) || input.tabs.length > maxSessions + Object.keys(tools).length)
+    return null
   const tabs = []
   let count = 0
   const opened = new Set()
@@ -57,7 +59,7 @@ export function workspaceState(input, tools) {
       tabs.push({ tool: item.tool, fixed })
     } else {
       const endpoint = offline(item?.endpoint)
-      if (!endpoint || ++count > 8) return null
+      if (!endpoint || ++count > maxSessions) return null
       tabs.push({
         endpoint,
         fixed,

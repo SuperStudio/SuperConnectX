@@ -94,6 +94,8 @@ const project = {
       'desktop.mjs': '前端打包、Rust 编译和隐藏验收',
       'unit-coverage.mjs': '从全量采集结果生成核心报告',
       'unit-coverage.test.mjs': '覆盖率门槛和缺失文件回归',
+      'linux-bundles.sh': '从实际 deb 生成并核对 AppImage 和 Snap',
+      'snapcraft.yaml': '严格隔离的 Linux Snap 配置',
       'distribution.mjs': '桌面分发文件',
       'release-plan.mjs': '发布通道、签名策略与 CI 复用',
       'sign-updates.mjs': '签名和发布清单',

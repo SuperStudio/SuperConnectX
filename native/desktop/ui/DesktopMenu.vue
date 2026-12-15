@@ -1,14 +1,18 @@
 <script setup>
 import { onBeforeUnmount, ref, onMounted, nextTick } from 'vue'
+import { editableLog } from './journalEdit'
 import { blackTerminal } from './terminalTheme'
 import logoImage from '@renderer/assets/icon.png'
 defineProps({ hasTabs: Boolean })
 const emit = defineEmits(['action'])
+const heading = { 文件: 'file', 编辑: 'edit', 工具: 'tools', 视图: 'view', 帮助: 'help' }
 const menus = {
   文件: {
     create: '新建连接',
     add: '临时终端',
     migrate: '从本机旧版迁移',
+    supercom: '从 SuperCom 导入',
+    legacyBackup: '导入旧版备份目录',
     configZip: '导入或导出配置 ZIP',
     importConnections: '导入连接配置',
     open: '打开日志文件',
@@ -22,6 +26,7 @@ const menus = {
     font: '终端字体…',
     fontSize: '终端字号…',
     toggleWrap: '自动换行',
+    toggleEdit: '日志可编辑',
     toggleNumbers: '串口日志行号',
     commands: '预设命令'
   },
@@ -56,6 +61,7 @@ const requiresTab = new Set([
   'saveLog',
   'toggleWrap',
   'toggleMode',
+  'toggleEdit',
   'toggleNumbers'
 ])
 // 悬停菜单必须能响应鼠标移出。系统上下文菜单会占用事件循环直到点击，保留给右键操作。
@@ -167,7 +173,7 @@ onBeforeUnmount(() => {
         @click="open(name, $event.currentTarget)"
         @keydown.down.prevent="open(name, $event.currentTarget, true)"
       >
-        {{ name }}
+        {{ $t('desktop.' + heading[name]) }}
       </button>
     </div>
     <Teleport to="body">
@@ -188,8 +194,12 @@ onBeforeUnmount(() => {
           :disabled="!hasTabs && requiresTab.has(key)"
           @click="choose(key)"
         >
-          <span>{{ key === 'toggleBlack' && blackTerminal ? '✓' : '' }}</span
-          >{{ label }}
+          <span>{{
+            (key === 'toggleEdit' && editableLog) || (key === 'toggleBlack' && blackTerminal)
+              ? '✓'
+              : ''
+          }}</span
+          >{{ $t('desktop.' + key, label) }}
         </button>
       </div>
     </Teleport>

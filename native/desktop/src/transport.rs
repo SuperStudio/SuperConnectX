@@ -20,8 +20,19 @@ pub enum Endpoint {
         pin: String,
         #[serde(default, skip_serializing)]
         password: String,
+        #[serde(default, skip_serializing)]
+        credential: crate::credentials::Policy,
         #[serde(default, rename = "useKey")]
         use_key: bool,
+    },
+    Ftp {
+        host: String,
+        port: u16,
+        user: String,
+        #[serde(rename = "ftpMode")]
+        mode: String,
+        #[serde(default = "crate::ftp_access::defaults")]
+        permissions: Vec<String>,
     },
     Serial {
         name: String,
@@ -71,11 +82,13 @@ impl Endpoint {
                 user,
                 pin,
                 password,
+                credential,
                 use_key,
             } => {
-                ssh = Some((user, pin, password, use_key));
+                ssh = Some((user, pin, password, use_key, credential));
                 (host, port, "SSH")
             }
+            Self::Ftp { .. } => return Err("请从 FTP 工具打开连接".into()),
             Self::Loop => return Ok(None),
             Self::Serial { .. } => return Err("串口需要先解析设备身份".into()),
             Self::Tcp { host, port } => (host, port, "TCP"),
@@ -94,14 +107,27 @@ impl Endpoint {
         {
             return Err("测试模式禁止外部连接".into());
         }
-        if let Some((user, pin, password, use_key)) = ssh {
-            let auth = if use_key {
-                select_key(&password)?
-            } else {
-                crate::ssh::Auth::Password(password)
-            };
-            return crate::ssh::Shell::connect(host, port, user, auth, pin, size)
-                .map(|s| Some(Transport::Ssh(Box::new(s))));
+        if let Some((user, pin, password, use_key, credential)) = ssh {
+            return crate::credentials::authenticate(
+                (
+                    if use_key { "ssh-key" } else { "ssh" },
+                    host,
+                    port,
+                    &user,
+                    &pin,
+                ),
+                credential,
+                password,
+                |password| {
+                    let auth = if use_key {
+                        select_key(&password)?
+                    } else {
+                        crate::ssh::Auth::Password(password)
+                    };
+                    crate::ssh::Shell::connect(host, port, user.clone(), auth, pin.clone(), size)
+                        .map(|s| Some(Transport::Ssh(Box::new(s))))
+                },
+            );
         }
         if kind == "UDP" {
             let target = (host, port)

@@ -194,6 +194,9 @@ pub(crate) fn legacy_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, S
     if is_smoke() || measure_idle() {
         return Ok(crate::profiles::directory(app)?.join("userdata"));
     }
+    if let Some(dir) = &crate::startup::options().dir {
+        return Ok(dir.join("userdata"));
+    }
     // Electron 在 Linux 上使用 XDG_CONFIG_HOME，其他两端使用应用数据目录。
     #[cfg(target_os = "linux")]
     let base = app.path().config_dir();

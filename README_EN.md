@@ -13,7 +13,7 @@ Choose a 2.x build on [GitHub Releases](../../releases), including prereleases. 
 | macOS Apple Silicon | darwin-arm64.dmg or .zip | darwin-arm64-cli.tar.gz |
 | macOS Intel | darwin-x64.dmg or .zip | darwin-x64-cli.tar.gz |
 | Windows x64 | win32-x64.exe or win32-x64-portable.zip | win32-x64-cli.zip |
-| Linux x64 | linux-x64.deb or linux-x64-portable.tar.gz | linux-x64-cli.tar.gz |
+| Linux x64 | linux-x64.deb or linux-x64-portable.tar.gz / linux-x64.AppImage / linux-x64.snap | linux-x64-cli.tar.gz |
 
 Check the filename and `SHA256SUMS` on the same release page. Windows setup may download WebView2 if missing. macOS uses WebKit and Linux uses WebKitGTK.
 

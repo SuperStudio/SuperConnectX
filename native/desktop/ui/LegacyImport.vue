@@ -13,7 +13,7 @@ const items = [
     title: '预设命令',
     hint: '合并同协议的同名组。命令内容按明文保存，可能含敏感信息。'
   },
-  { id: 'tabs', title: '上次的串口标签', hint: '追加尚未打开的串口，最多八路。保留当前会话。' }
+  { id: 'tabs', title: '上次的串口标签', hint: '追加尚未打开的串口，最多 32 路。保留当前会话。' }
 ]
 const busy = ref('')
 const results = ref({})

@@ -13,7 +13,7 @@ Tauri 2、Rust、Vue 3 を使ったデスクトップ端末と、単独で動作
 | macOS Apple Silicon | darwin-arm64.dmg または .zip | darwin-arm64-cli.tar.gz |
 | macOS Intel | darwin-x64.dmg または .zip | darwin-x64-cli.tar.gz |
 | Windows x64 | win32-x64.exe または win32-x64-portable.zip | win32-x64-cli.zip |
-| Linux x64 | linux-x64.deb または linux-x64-portable.tar.gz | linux-x64-cli.tar.gz |
+| Linux x64 | linux-x64.deb または linux-x64-portable.tar.gz / linux-x64.AppImage / linux-x64.snap | linux-x64-cli.tar.gz |
 
 同じリリースの `SHA256SUMS` と照合してください。Windows で WebView2 がない場合、インストーラーがダウンロードします。macOS は WebKit、Linux は WebKitGTK を使います。
 

@@ -41,6 +41,20 @@ impl Profile {
             && matches!(self.history, None | Some(-1 | 0 | 1000 | 3000 | 10000))
             && match &self.endpoint {
                 Endpoint::Loop => true,
+                Endpoint::Ftp {
+                    host,
+                    port,
+                    user,
+                    mode,
+                    permissions,
+                } => {
+                    valid(host, 255)
+                        && *port > 0
+                        && user.len() <= 128
+                        && !user.chars().any(char::is_control)
+                        && matches!(mode.as_str(), "client" | "server")
+                        && crate::ftp_access::valid(permissions)
+                }
                 Endpoint::Serial { name, baud, params } => {
                     valid(name, 512) && *baud > 0 && params.valid()
                 }
@@ -85,9 +99,25 @@ fn legacy(row: &Value) -> Option<Profile> {
             baud: row.get("baudRate")?.as_u64()?.try_into().ok()?,
         }
     } else {
-        let host = row.get("host")?.as_str()?.trim().to_string();
+        // 旧版服务端可省略监听地址，默认仅允许本机访问。
+        let host = match row["host"].as_str().map(str::trim) {
+            Some(host) if !host.is_empty() => host.to_owned(),
+            _ if kind == "ftp" && row["ftpMode"] == "server" => "127.0.0.1".to_owned(),
+            _ => return None,
+        };
         let port = row.get("port")?.as_u64()?.try_into().ok()?;
         match kind {
+            "ftp" => Endpoint::Ftp {
+                host,
+                port,
+                user: row["username"].as_str().unwrap_or("").to_owned(),
+                mode: row["ftpMode"].as_str().unwrap_or("client").to_owned(),
+                permissions: if row["ftpPermissions"].is_null() {
+                    crate::ftp_access::defaults()
+                } else {
+                    serde_json::from_value(row["ftpPermissions"].clone()).ok()?
+                },
+            },
             "tcp" => Endpoint::Tcp { host, port },
             "udp" => Endpoint::Udp { host, port },
             "telnet" => Endpoint::Telnet {
@@ -105,7 +135,8 @@ fn legacy(row: &Value) -> Option<Profile> {
                 user: row.get("username")?.as_str()?.into(),
                 pin: String::new(),
                 password: String::new(),
-                use_key: false,
+                credential: Default::default(),
+                use_key: row["authMethod"] == "key",
             },
             _ => return None,
         }
@@ -275,6 +306,10 @@ pub(crate) fn directory(app: &AppHandle) -> Result<PathBuf> {
     Ok(if is_smoke() {
         PathBuf::from(std::env::var_os("SCX_LAB_TEMP").ok_or("缺少测试目录")?)
     } else {
+        if let Some(dir) = &crate::startup::options().dir {
+            std::fs::create_dir_all(dir).map_err(err)?;
+            return Ok(dir.clone());
+        }
         app.path().app_config_dir().map_err(err)?
     })
 }
@@ -327,6 +362,21 @@ mod tests {
         assert!(report.items[1].id.is_some());
         assert!(!fs::read_to_string(&path).unwrap().contains("secret"));
         assert_eq!(load(&path).unwrap()[0].label, "主机");
+    }
+    #[test]
+    fn ftp_profile_excludes_secrets() {
+        let row = json!({"connectionType":"ftp","ftpMode":"server","name":"ftp","host":"localhost","port":2121,"username":"u","password":"secret","ftpDirectory":"private","ftpPermissions":["get"]});
+        let data = serde_json::to_value(legacy(&row).unwrap()).unwrap();
+        assert_eq!(data["endpoint"]["ftpMode"], "server");
+        assert_eq!(data["endpoint"]["permissions"], json!(["get"]));
+        assert!(!data.to_string().contains("secret"));
+        assert!(!data.to_string().contains("private"));
+        let mut no_host = row;
+        no_host.as_object_mut().unwrap().remove("host");
+        let local = serde_json::to_value(legacy(&no_host).unwrap()).unwrap();
+        assert_eq!(local["endpoint"]["host"], "127.0.0.1");
+        no_host["ftpMode"] = json!("client");
+        assert!(legacy(&no_host).is_none());
     }
     #[test]
     fn telnet_preserves_encoding_and_discards_credentials() {

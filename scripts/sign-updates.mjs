@@ -21,6 +21,8 @@ const suffixes = [
   'darwin-x64.zip',
   'win32-x64-portable.zip',
   'linux-x64-portable.tar.gz',
+  'linux-x64.snap',
+  'linux-x64.AppImage',
   ...Object.values(targets)
 ]
 export function verifyPackage(data, pub, signature, version, filename) {
@@ -153,6 +155,12 @@ export function releaseNotes(repo, version, notes, signed, tag = 'v' + version) 
     '| 系统 | 安装包 | 压缩包 | 独立命令行 |',
     '| --- | --- | --- | --- |',
     ...table,
+    '',
+    'Linux x64 另提供 ' +
+      link('AppImage', 'linux-x64.AppImage') +
+      ' 和 ' +
+      link('Snap', 'linux-x64.snap') +
+      '。',
     '',
     '桌面版已包含 cx。下载后可核对 [SHA256SUMS](' + base + 'SHA256SUMS)。',
     ...body

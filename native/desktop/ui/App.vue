@@ -1,6 +1,7 @@
 <script setup>
 import { observeTheme, restoreTerminalTheme, toggleBlack } from './terminalTheme'
-import { preferences, loadSettings } from './settings'
+import { editableLog } from './journalEdit'
+import { preferences, loadSettings, maintenance } from './settings'
 import { defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 
 import WindowTitleBar from '@superx/foundation/shell/WindowTitleBar.vue'
@@ -9,7 +10,7 @@ import LayoutToggle from '@superx/foundation/shell/LayoutToggle.vue'
 import StatusBar from '@superx/foundation/shell/StatusBar.vue'
 import AboutDialog from '@renderer/components/AboutDialog.vue'
 import UpdateDialog from './UpdateDialog.vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import ResourceMonitor from '@superx/foundation/shell/ResourceMonitor.vue'
 import DesktopMenu from './DesktopMenu.vue'
 import { portsMonitor } from './serialPorts'
@@ -39,7 +40,8 @@ const LegacyImport = defineAsyncComponent(() => import('./LegacyImport.vue'))
 const migrating = ref(false),
   commandRevision = ref(0)
 const CommandPage = defineAsyncComponent(() => import('./CommandPage.vue'))
-const ftpPanel = ref(null)
+const ftpPanel = ref(null),
+  ftpProfile = ref(null)
 const about = ref(false),
   update = ref(false),
   updater = ref(null)
@@ -107,12 +109,35 @@ async function menuAction(action, anchor) {
   }
   if (action === 'font') return panel.value.chooseFont(anchor)
   if (action === 'fontSize') return panel.value.chooseFontSize(anchor)
+  if (['supercom', 'legacyBackup'].includes(action)) {
+    try {
+      await ElMessageBox.confirm(
+        action === 'supercom'
+          ? '合并预设命令并覆盖同名高亮规则。导入前自动备份，完成后重新加载。'
+          : '选择可信的 1.x 日期备份目录。合并连接和命令，覆盖设置、快捷键、普通发送历史和过滤条件。历史可能含明文。导入前自动备份，完成后重新加载。',
+        '确认导入'
+      )
+      const result = await maintenance(action)
+      if (result?.success) {
+        for (const [key, value] of Object.entries(result.ui || {}))
+          localStorage.setItem(key, JSON.stringify(value))
+        window.location.reload()
+      }
+    } catch (e) {
+      if (e !== 'cancel' && e !== 'close') ElMessage.error(String(e))
+    }
+    return
+  }
   if (action === 'configZip') {
     transferVisible.value = true
     return
   }
   if (action === 'migrate') {
     migrating.value = true
+    return
+  }
+  if (action === 'toggleEdit') {
+    editableLog.value = !editableLog.value
     return
   }
   if (action === 'toggleBlack') return toggleBlack(desktop.value)
@@ -610,6 +635,7 @@ onMounted(async () => {
         ref="panel"
         :active="!desktop || visible"
         :ftp-locked="ftpPanel?.locked"
+        @ftp-profile="ftpProfile = $event"
         @sent="lastSent = $event"
         @action="menuAction"
       >
@@ -621,9 +647,13 @@ onMounted(async () => {
             :initial="protocol"
             :active="commandsActive"
         /></template>
-        <template #ftpServer><FtpServer /></template>
+        <template #ftpServer
+          ><FtpServer :profile="ftpProfile" @consumed="ftpProfile = null"
+        /></template>
         <template #virtualPorts><VirtualPorts /></template>
-        <template #ftp><FtpPanel ref="ftpPanel" /></template>
+        <template #ftp
+          ><FtpPanel ref="ftpPanel" :profile="ftpProfile" @consumed="ftpProfile = null"
+        /></template>
         <template #logs>
           <div class="topbar">
             <button class="scx-button push" :disabled="!!busy" @click="open(true)">示例日志</button>

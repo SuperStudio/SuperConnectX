@@ -4,7 +4,7 @@
 
 跨平台串口与网络调试工具。桌面版使用 Tauri 2、Rust 和 Vue 3。命令行 `cx` 是可单独运行的 Rust 程序。两个入口共用串口驱动、设备编号、通信参数和日志检索能力。
 
-[GitHub Releases](../../releases) · [桌面使用说明](doc/Tauri桌面端.md) · [命令行](doc/cx命令行.md) · [目录架构](doc/目录架构.md) · [迁移差异](doc/迁移差异审查.md) · [完整文档](doc/README.md)
+[GitHub Releases](../../releases) · [桌面使用说明](doc/Tauri桌面端.md) · [命令行](doc/cx命令行.md) · [目录架构](doc/目录架构.md) · [维护与排障](doc/桌面维护与排障.md) · [完整文档](doc/README.md)
 
 ## 下载
 
@@ -15,7 +15,7 @@
 | macOS Apple Silicon | `darwin-arm64.dmg` 或 `.zip` | `darwin-arm64-cli.tar.gz` |
 | macOS Intel | `darwin-x64.dmg` 或 `.zip` | `darwin-x64-cli.tar.gz` |
 | Windows x64 | `win32-x64.exe` 或 `win32-x64-portable.zip` | `win32-x64-cli.zip` |
-| Linux x64 | `linux-x64.deb` 或 `linux-x64-portable.tar.gz` | `linux-x64-cli.tar.gz` |
+| Linux x64 | `linux-x64.deb` 或 `linux-x64-portable.tar.gz`、`linux-x64.AppImage`、`linux-x64.snap` | `linux-x64-cli.tar.gz` |
 
 Windows 和 Linux 的 `portable` 包解压到单独目录，保留 `superconnectx.portable`，直接运行 `superconnectx.exe` 或 `./superconnectx`。需已有 WebView2 或 WebKitGTK 4.1。配置仍保存在系统用户目录。升级时退出应用并整包替换。
 
@@ -25,7 +25,7 @@ Windows 和 Linux 的 `portable` 包解压到单独目录，保留 `superconnect
 
 安装桌面版后，Mac 首次打开应用会创建 `cx` 命令链接，Windows 安装器会追加当前用户的 PATH，Linux deb 提供 `/usr/bin/cx`。新开终端运行 `cx -v`。Mac 若仍找不到命令，请选「工具 → 启用终端命令 cx…」。详见[命令行安装说明](doc/cx命令行.md)。
 
-- **桌面**　首次打开可先用「文件 → 临时终端」测试本机回环。串口默认显示全部类型，选择设备、波特率和校验位后连接。支持串口、TCP、UDP、Telnet、SSH、FTP 客户端与服务端、八路终端、分屏和快捷键。
+- **桌面**　首次打开可先用「文件 → 临时终端」测试本机回环。串口默认显示全部类型，选择设备、波特率和校验位后连接。支持串口、TCP、UDP、Telnet、SSH、FTP 客户端与服务端、32 路终端、分屏和快捷键。
 - **查日志**　Ctrl+F 搜索当前终端。「日志过滤」支持正则筛选与多行复制。「工具 → 日志检索」可打开本地日志文件。终端背景跟随主题，可切换固定黑底。
 - **自动化**　独立版解压后直接运行 `./cx`，Windows 使用 `.\cx.exe`。加入 PATH 后可使用下面的命令。前三条不会访问串口，最后一条只检查版本。
 
@@ -40,7 +40,7 @@ cx update --check
 
 ## 从 1.x 迁移
 
-先备份旧数据。1.x 不会通过「检查更新」升级到 2.x。请从 Releases 手动下载安装，之后桌面端和独立 cx 只检查更高的 2.x 版本。详见[平台限制与回退](doc/应用内升级.md)。新配置目录首次启动会自动迁移兼容设置、连接和预设。已有配置或需要补导时，同机使用「文件 → 从本机旧版迁移」，跨机器用旧版 ZIP 分别导入连接和预设。导入不会自动连接、发送或搬运登录密码和私钥路径。命令、串口日志和普通协议的历史可能包含明文。自动备份默认每 30 天执行。Windows 虚拟串口需安装 com0com。详见[桌面端说明](doc/Tauri桌面端.md)和[迁移差异](doc/迁移差异审查.md)。
+先备份旧数据。1.x 不会通过「检查更新」升级到 2.x。请从 Releases 手动下载安装，之后桌面端和独立 cx 只检查更高的 2.x 版本。详见[平台限制与回退](doc/应用内升级.md)。新配置目录首次启动会自动迁移兼容设置、连接和预设。已有配置或需要补导时，同机使用「文件 → 从本机旧版迁移」，跨机器用旧版 ZIP 分别导入连接和预设。导入不会自动连接、发送或搬运登录密码和私钥路径。命令、串口日志和普通协议的历史可能包含明文。自动备份默认每 30 天执行。Windows 虚拟串口需安装 com0com。详见[桌面端说明](doc/Tauri桌面端.md)和[维护与排障](doc/桌面维护与排障.md)。
 
 ## 从源码开发
 

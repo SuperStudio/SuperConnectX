@@ -195,7 +195,11 @@ impl client::Handler for Probe {
 }
 
 #[tauri::command]
-pub async fn ssh_fingerprint(host: String, port: u16) -> Result<String, String> {
+pub async fn ssh_fingerprint(
+    app: tauri::AppHandle,
+    host: String,
+    port: u16,
+) -> Result<String, String> {
     if port == 0
         || host.trim().is_empty()
         || (crate::is_smoke()
@@ -214,6 +218,35 @@ pub async fn ssh_fingerprint(host: String, port: u16) -> Result<String, String> 
     )
     .await
     .map_err(|_| "获取主机指纹超时")?;
-    rx.try_recv()
-        .map_err(|_| "未获取主机指纹，请检查 SSH 服务".into())
+    let pin = rx
+        .try_recv()
+        .map_err(|_| "未获取主机指纹，请检查 SSH 服务")?;
+    // 旧版 TOFU 记录只作交叉检查，不能代替用户确认，也不允许外部 ZIP 覆盖信任。
+    let dir = crate::desktop_ui::legacy_dir(&app)?;
+    if let Some(known) = crate::desktop_ui::read(&dir, "ssh-known-hosts.json") {
+        check_previous(&known, &host, port, &pin)?;
+    }
+    Ok(pin)
+}
+
+fn check_previous(
+    known: &serde_json::Value,
+    host: &str,
+    port: u16,
+    pin: &str,
+) -> Result<(), String> {
+    if let Some(old) = known["hosts"][format!("{host}:{port}")]["fingerprint"].as_str() {
+        if old != pin {
+            return Err("主机指纹与 1.x 信任记录不同，请联系管理员核实密钥变更".into());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn historical_pin_is_host_and_port_specific() {
+    let known = serde_json::json!({"hosts":{"example:22":{"fingerprint":"old"}}});
+    assert!(check_previous(&known, "example", 22, "old").is_ok());
+    assert!(check_previous(&known, "example", 22, "new").is_err());
+    assert!(check_previous(&known, "example", 2222, "new").is_ok());
 }

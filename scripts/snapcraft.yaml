@@ -1,0 +1,26 @@
+name: superconnectx
+version: '@VERSION@'
+summary: SuperConnectX terminal and serial tools
+description: Serial, SSH, network terminal and log viewer with cx CLI.
+base: core22
+grade: stable
+confinement: strict
+apps:
+  superconnectx:
+    command: usr/bin/superconnectx
+    extensions: [gnome]
+    plugs: [network, network-bind, home, serial-port, password-manager-service]
+  cx:
+    command: usr/bin/cx
+    plugs: [network, network-bind, home, serial-port]
+parts:
+  desktop:
+    plugin: dump
+    source: source
+    stage-packages:
+      - libwebkit2gtk-4.1-0
+      - libayatana-appindicator3-1
+    # prime 可能修改 ELF。最后重新放入已验收的两个文件，外层解包逐字节比较。
+    override-prime: |
+      craftctl default
+      cp "$CRAFT_PROJECT_DIR/source/usr/bin/cx" "$CRAFT_PROJECT_DIR/source/usr/bin/superconnectx" "$CRAFT_PRIME/usr/bin/"

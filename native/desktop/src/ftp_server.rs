@@ -149,6 +149,10 @@ pub fn active(host: &Host) -> bool {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Options {
+    #[serde(default)]
+    credential: crate::credentials::Policy,
+    #[serde(default = "crate::ftp_access::defaults")]
+    permissions: Vec<String>,
     bind: Ipv4Addr,
     port: u16,
     user: String,
@@ -159,6 +163,8 @@ pub struct Options {
 fn launch(root: PathBuf, options: Options) -> Result<Running> {
     let root = root.canonicalize().map_err(err)?;
     let Options {
+        credential: _,
+        permissions,
         bind,
         port,
         user,
@@ -166,6 +172,9 @@ fn launch(root: PathBuf, options: Options) -> Result<Running> {
         passive_host,
         anonymous,
     } = options;
+    if !crate::ftp_access::valid(&permissions) {
+        return Err("FTP 权限无效".into());
+    }
     if !anonymous && (user.trim().is_empty() || password.is_empty()) {
         return Err("请设置用户名和密码".into());
     }
@@ -213,7 +222,10 @@ fn launch(root: PathBuf, options: Options) -> Result<Running> {
                 if root.canonicalize().ok().as_ref() != Some(&root) {
                     return Err("共享目录已变化".into());
                 }
-                let storage = Mutex::new(Some(Filesystem::new(&root).map_err(err)?));
+                let storage = Mutex::new(Some(crate::ftp_access::Restricted(
+                    Filesystem::new(&root).map_err(err)?,
+                    permissions.clone(),
+                )));
                 let socket = socket.into_std().map_err(err)?;
                 number += 1;
                 let observer = Observer {
@@ -312,7 +324,29 @@ pub async fn ftp_server(
                 if root.canonicalize().map_err(err)? != root {
                     return Err("目录已变化，请重新选择".into());
                 }
-                service.running = Some(launch(root, options.ok_or("缺少 FTP 配置")?)?);
+                let mut config = options.ok_or("缺少 FTP 配置")?;
+                if config.anonymous {
+                    config.password.clear();
+                    service.running = Some(launch(root, config)?);
+                } else {
+                    let user = config.user.clone();
+                    let secret = std::mem::take(&mut config.password);
+                    service.running = Some(crate::credentials::authenticate(
+                        (
+                            "ftp-server",
+                            &config.bind.to_string(),
+                            config.port,
+                            &user,
+                            "",
+                        ),
+                        config.credential,
+                        secret,
+                        |password| {
+                            config.password = password;
+                            launch(root, config)
+                        },
+                    )?);
+                }
             }
             _ => return Err("请先停止 FTP 服务".into()),
         }
@@ -335,6 +369,8 @@ fn ftp_loopback_binary_and_shutdown() {
     use std::io::{Cursor, Read};
     let dir = tempfile::tempdir().unwrap();
     let options = Options {
+        credential: Default::default(),
+        permissions: crate::ftp_access::defaults(),
         bind: Ipv4Addr::LOCALHOST,
         port: 0,
         user: "test".into(),

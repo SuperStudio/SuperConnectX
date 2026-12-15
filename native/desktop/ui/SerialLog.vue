@@ -10,6 +10,7 @@ import {
   onMounted,
   onBeforeUnmount
 } from 'vue'
+import { editableLog, editRow } from './journalEdit'
 import { ansiColor } from './terminalTheme'
 import { parseAnsiToSegments } from '@renderer/utils/AnsiParser'
 import { ElMessage } from 'element-plus'
@@ -48,6 +49,7 @@ const store = {
 const prefix = (row) =>
   row.tx ? preferences.value.sendDisplayText : preferences.value.recvDisplayText
 function display(row) {
+  if (row.edited != null) return row.edited
   const label = prefix(row)
   return (
     (props.timestamp ? '[' + row.time + '] ' : '') +
@@ -125,20 +127,35 @@ function highlight(el, seq) {
   }
 }
 const decorate = rulePainter((message) => ElMessage.error(message))
+function commitEdit(event) {
+  const node = event.target.closest('[data-seq]')
+  if (!node || !editableLog.value) return
+  const row = lines.value[Number(node.dataset.seq) - first()]
+  if (!row) return
+  editRow(row, node.textContent)
+  triggerRef(lines)
+}
 function render(row) {
   const el = document.createElement('div')
   el.dataset.seq = String(row.seq)
   if (row.tx) el.classList.add('sent')
   if (row.seq === focused) el.classList.add('match')
-  if (props.timestamp) {
+  if (editableLog.value) {
+    // 只编辑内存中的可见副本，禁止粘贴 HTML。收包和分卷仍由 Rust 处理原始数据。
+    el.contentEditable = 'plaintext-only'
+    el.spellcheck = false
+    el.textContent = display(row)
+    return el
+  }
+  if (props.timestamp && row.edited == null) {
     const time = document.createElement('span')
     time.className = 'time'
     time.textContent = '[' + row.time + '] '
     el.append(time)
   }
   const label = prefix(row)
-  if (label) el.append(label + ' ')
-  const { cleanText, segments } = parseAnsiToSegments(row.text)
+  if (label && row.edited == null) el.append(label + ' ')
+  const { cleanText, segments } = parseAnsiToSegments(row.edited ?? row.text)
   let last = 0
   for (const part of segments) {
     if (part.start > last) el.append(cleanText.slice(last, part.start))
@@ -314,6 +331,7 @@ function redraw() {
 }
 watch(
   () => [
+    editableLog.value,
     props.rules,
     props.timestamp,
     preferences.value.sendDisplayText,
@@ -383,7 +401,9 @@ defineExpose({
       :style="{ fontSize: fontSize + 'px' }"
       @wheel="wheel"
       @scroll="scroll"
-      @keydown="selectAll"
+      @input="commitEdit"
+      @keydown="!editableLog && selectAll($event)"
+      @keydown.enter="editableLog && $event.preventDefault()"
       @pointerdown="selectedAll = false"
       @blur="selectedAll = false"
       @copy="copy"

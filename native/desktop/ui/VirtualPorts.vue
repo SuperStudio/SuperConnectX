@@ -17,6 +17,11 @@ async function request(action, params = {}) {
   busy.value = true
   error.value = ''
   try {
+    if (action === 'setup')
+      await ElMessageBox.confirm(
+        '启动随包的 com0com 安装程序？Windows 将请求管理员权限，安装后可能需要重启。',
+        '安装虚拟串口驱动'
+      )
     if (action === 'remove') {
       const names = rows.value
         .filter((r) => r.pair === params.pair)
@@ -44,12 +49,15 @@ onMounted(() => request('list'))
   <article>
     <h2>虚拟串口</h2>
     <p>需要安装 Windows com0com 驱动。修改前请断开相关连接，每次操作后会重新读取全部端口。</p>
+    <button type="button" class="scx-button" :disabled="busy" @click="request('setup')">
+      {{ $t('desktop.install') }}
+    </button>
     <form @submit.prevent="request('install', ports)">
       <input v-model.trim="ports.PortName" placeholder="COM7" required aria-label="端口 A" /> ↔
       <input v-model.trim="ports.other" placeholder="COM8" required aria-label="端口 B" />
-      <button class="scx-button primary" :disabled="busy">创建端口对</button>
+      <button class="scx-button primary" :disabled="busy">{{ $t('desktop.pair') }}</button>
       <button class="scx-button" type="button" :disabled="busy" @click="request('list')">
-        刷新
+        {{ $t('desktop.refresh') }}
       </button>
     </form>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -69,7 +77,7 @@ onMounted(() => request('list'))
           max="0.99999999"
           step="any"
       /></label>
-      <button class="scx-button" :disabled="busy">保存</button>
+      <button class="scx-button" :disabled="busy">{{ $t('desktop.saveProfile') }}</button>
       <button type="button" class="scx-button" :disabled="busy" @click="request('remove', row)">
         删除端口对
       </button>

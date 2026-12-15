@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 // 只检查活动工作区。历史导出格式和兼容测试中仍可出现旧产品名称。
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
@@ -82,4 +83,13 @@ assert.equal(
 )
 for (const key of ['dev', 'start', 'build'])
   assert.match(pkg.scripts[key], /^node scripts\/desktop\.mjs /)
+
+// 只允许与 master cbb23bf 同一份安装器，升级驱动时同步核对来源和摘要。
+assert.equal(
+  createHash('sha256')
+    .update(readFileSync('apps/superconnectx/resources/exe/setup.exe'))
+    .digest('hex'),
+  '64cf92e5b56f94c1ca14bbbbdcf0cb38b866241c6400e67b5e41c58daec39c12',
+  'com0com 驱动安装器发生变化'
+)
 console.log('桌面依赖、入口、版本及后台窗口策略检查通过')

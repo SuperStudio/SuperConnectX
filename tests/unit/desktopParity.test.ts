@@ -72,3 +72,23 @@ it('原生菜单按端口状态启用操作，取消或失败后释放资源', a
     vi.unstubAllGlobals()
   }
 })
+
+it('中英文菜单、FTP 与凭据选项保持一致', async () => {
+  const zh = (await import('../../apps/superconnectx/src/renderer/src/locales/lang/zh-CN.json'))
+    .default.desktop
+  const en = (await import('../../apps/superconnectx/src/renderer/src/locales/lang/en-US.json'))
+    .default.desktop
+  expect(Object.keys(zh).sort()).toEqual(Object.keys(en).sort())
+  for (const key of [
+    'ftp',
+    'ftpServer',
+    'supercom',
+    'legacyBackup',
+    'toggleEdit',
+    'credentials',
+    'forget'
+  ] as const) {
+    expect(en[key]).not.toEqual(zh[key])
+    expect(en[key]).toBeTruthy()
+  }
+})

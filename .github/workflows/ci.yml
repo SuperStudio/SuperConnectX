@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, ubuntu-24.04, windows-2022]
+        os: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     env:
@@ -82,6 +82,7 @@ jobs:
             /cx search ERROR -f /tmp/demo.log --json | grep -F "\"line\":2"
           '
       - uses: actions/upload-artifact@v4
+        if: matrix.os != 'ubuntu-24.04'
         with:
           name: cli-${{ matrix.os }}-${{ steps.signing.outputs.key }}
           path: native/cx/target/distribution/SuperConnectX-v*-cli.*
@@ -165,8 +166,55 @@ jobs:
             tests/report/desktop-modules.json
             tests/coverage/*/coverage-summary.json
           retention-days: 14
+      - name: 从同一 deb 生成并回读 AppImage 和 Snap
+        if: matrix.os == 'ubuntu-22.04'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          sudo apt-get install -y squashfs-tools
+          sudo snap install snapcraft --classic --channel=8.x/stable
+          bash scripts/linux-bundles.sh
       - uses: actions/upload-artifact@v4
+        if: matrix.os != 'ubuntu-24.04'
         with:
           name: desktop-${{ matrix.os }}-${{ steps.signing.outputs.key }}
           path: native/desktop/target/distribution/SuperConnectX-v*
           if-no-files-found: error
+
+  # 保留原 24.04 全套验证。此处再取实际发布包进行安装和 WebView 回放。
+  linux-compat:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SCX_UPDATE_REPO: ${{ github.repository }}
+      SCX_UPDATER_PUBLIC_KEY: ${{ vars.SCX_UPDATER_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-ubuntu-22.04-*
+          merge-multiple: true
+          path: native/desktop/target/distribution
+      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - name: 复测实际发行包的安装、覆盖与卸载
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-2 xvfb xauth dbus-daemon
+          python -B scripts/python/test_install.py
+          dpkg-deb -x native/desktop/target/distribution/*.deb native/desktop/target/compat
+      - name: 重新执行真实窗口、PTY 和 MCP 回归
+        run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- sh -c "SCX_LAB_DISPLAY=\$DISPLAY exec node scripts/desktop.mjs linux-compat"
+        env:
+          NO_AT_BRIDGE: '1'
+          GDK_BACKEND: x11
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'

@@ -66,10 +66,12 @@ it('无效标签和越界布局不能恢复为新的连接', () => {
     [{ endpoint: { kind: 'constructor' } }],
     [{ tool: 'unknown' }],
     [{ tool: 'doc' }, { tool: 'doc' }],
-    Array(9).fill(serial),
-    Array(11).fill(serial)
+    Array(33).fill(serial),
+    Array(35).fill(serial)
   ])
     expect(parse(tabs)).toBeNull()
+  for (const count of [8, 9, 11, 32])
+    expect(parse(Array(count).fill(serial))?.tabs).toHaveLength(count)
   expect(workspaceState(null, tools)).toBeNull()
   expect(parse([serial, { tool: 'commands' }])).toMatchObject({
     selected: 0,
@@ -94,4 +96,11 @@ it('只恢复受限的终端字体名称', () => {
     workspaceState({ tabs: [{ ...serial, fontFamily }] }, tools)?.tabs[0].fontFamily
   expect(keep("'Menlo', monospace")).toBe("'Menlo', monospace")
   expect(keep('url(bad)')).toBeUndefined()
+})
+
+it('日志行编辑保留原始字节、时间和行号，不允许插入伪造的新行', async () => {
+  const { editRow } = await import('../../native/desktop/ui/journalEdit')
+  const row = { seq: 2, text: 'RX', time: '10:11' }
+  editRow(row, 'note\r\n<b>')
+  expect(row).toEqual({ seq: 2, text: 'RX', time: '10:11', edited: 'note <b>' })
 })

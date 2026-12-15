@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { publicKey, repository } from './update-config.mjs'
 
-export const systems = ['macos-15', 'macos-15-intel', 'ubuntu-24.04', 'windows-2022']
+export const systems = ['macos-15', 'macos-15-intel', 'ubuntu-22.04', 'windows-2022']
 export function plan(version, ref, event, choice, key) {
   assert(
     /^2\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(version),

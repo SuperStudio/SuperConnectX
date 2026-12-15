@@ -154,6 +154,36 @@ fn executable() -> Result<std::path::PathBuf> {
 fn executable() -> Result<std::path::PathBuf> {
     Err("虚拟串口管理仅支持 Windows".into())
 }
+#[cfg(windows)]
+fn install_driver() -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    // 只运行主线随包的固定安装器，临时目录在安装器退出后释放。
+    let dir = tempfile::tempdir().map_err(crate::err)?;
+    let installer = dir.path().join("setup.exe");
+    std::fs::write(
+        &installer,
+        include_bytes!("../../../apps/superconnectx/resources/exe/setup.exe"),
+    )
+    .map_err(crate::err)?;
+    let shell = std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("缺少系统目录")?)
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let launch = concat!(
+        "$ErrorActionPreference='Stop'; ",
+        "$p=Start-Process -FilePath $env:SCX_DRIVER_INSTALLER -Verb RunAs -Wait -PassThru; ",
+        "exit $p.ExitCode"
+    );
+    let status = std::process::Command::new(shell)
+        .args(["-NoProfile", "-NonInteractive", "-Command", launch])
+        .env("SCX_DRIVER_INSTALLER", &installer)
+        .creation_flags(0x08000000)
+        .status()
+        .map_err(crate::err)?;
+    if !status.success() {
+        return Err("驱动安装取消或失败".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn virtual_ports(action: String, params: Value) -> Result<Vec<Value>> {
     #[cfg(windows)]
@@ -164,6 +194,10 @@ pub async fn virtual_ports(action: String, params: Value) -> Result<Vec<Value>> 
     tauri::async_runtime::spawn_blocking(move || {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = LOCK.try_lock().map_err(|_| "正在管理端口")?;
+        #[cfg(windows)]
+        if action == "setup" {
+            install_driver()?;
+        }
         let exe = executable()?;
         let run = |args: Vec<String>| -> Result<Vec<Value>> {
             let mut command = std::process::Command::new(&exe);
@@ -179,7 +213,7 @@ pub async fn virtual_ports(action: String, params: Value) -> Result<Vec<Value>> 
             Ok(parse(&String::from_utf8_lossy(&output.stdout)))
         };
         let before = run(vec!["list".into()])?;
-        if action == "list" {
+        if action == "list" || action == "setup" {
             return Ok(before);
         }
         run(arguments(&action, &params, &before)?)?;

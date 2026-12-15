@@ -68,6 +68,8 @@ pub enum Request {
         port: u16,
         user: String,
         password: String,
+        #[serde(default)]
+        credential: crate::credentials::Policy,
     },
     List,
     Cd {
@@ -230,12 +232,18 @@ pub async fn ftp_request(
             port,
             user,
             password,
+            credential,
         } = request
         {
             if guard.is_some() {
                 return Err("请先断开当前连接".into());
             }
-            let mut ftp = connect(&host, port, &user, &password)?;
+            let mut ftp = crate::credentials::authenticate(
+                ("ftp", &host, port, &user, ""),
+                credential,
+                password,
+                |secret| connect(&host, port, &user, &secret),
+            )?;
             let reply = list(&mut ftp)?;
             GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             *guard = Some(ftp);

@@ -1,4 +1,7 @@
 <script setup>
+import { editableLog } from './journalEdit'
+import CredentialChoice from './CredentialChoice.vue'
+const credential = ref('once')
 import { decorateTerminal } from './terminalSyntax'
 import { screenSelection } from './terminalSelection'
 import { i18n } from '@renderer/locales'
@@ -876,6 +879,7 @@ function endpoint() {
   return base
 }
 function load(e, limit) {
+  credential.value = 'once'
   history.value = limit ?? props.defaultHistory ?? 10000
   password.value = ''
   kind.value = e.kind
@@ -970,6 +974,8 @@ async function connect(manual = false) {
   const target = endpoint()
   // 密码只随本次握手传送，配置列表和终端日志不接收认证参数。
   if (target.kind === 'ssh') {
+    target.credential = manual ? credential.value : 'once'
+    credential.value = 'once'
     target.password = password.value
     password.value = ''
   }
@@ -1525,6 +1531,25 @@ async function smokeJournal(picker) {
     )
       throw Error('筛选复制未包含所选原文')
     filter.value = false
+    // 编辑后跨一次完整视口重绘，原始设备回显仍须从 Rust 中读到。
+    editableLog.value = true
+    await nextTick()
+    const received = log.querySelector('[data-seq]:not(.sent)')
+    if (!received?.isContentEditable) throw Error('日志未进入编辑状态')
+    received.textContent = '编辑副本 <b>'
+    received.dispatchEvent(new Event('input', { bubbles: true }))
+    editableLog.value = false
+    await nextTick()
+    if (!log.textContent.includes('编辑副本 <b>') || log.querySelector('b'))
+      throw Error('日志编辑重绘失败')
+    if (
+      ports.value.length &&
+      !decodeHistory(
+        Uint8Array.from(await invoke('session_recent', { id: id.value })),
+        'utf8'
+      ).includes(long)
+    )
+      throw Error('编辑改变了原始快照')
     followEnd(true)
     await view('rotate')
     picker.click()
@@ -2205,7 +2230,7 @@ defineExpose({
         />
         <select v-model="kind" aria-label="协议" :disabled="!!id || busy" @change="protocolChanged">
           <option value="loop">本机回环</option>
-          <option value="serial">串口</option>
+          <option value="serial">{{ $t('desktop.serial') }}</option>
           <option value="tcp">TCP</option>
           <option value="udp">UDP</option>
           <option value="ssh">SSH</option>
@@ -2214,7 +2239,7 @@ defineExpose({
         <template v-if="kind === 'serial'">
           <select
             v-model="name"
-            aria-label="串口"
+            :aria-label="$t('desktop.serial')"
             :title="name"
             class="port-picker"
             :disabled="!!id || busy"
@@ -2241,7 +2266,7 @@ defineExpose({
           <input
             v-model.trim="host"
             placeholder="主机名或 IP"
-            aria-label="主机"
+            :aria-label="$t('desktop.host')"
             :disabled="!!id || busy"
           />
           <input
@@ -2249,7 +2274,7 @@ defineExpose({
             type="number"
             min="1"
             max="65535"
-            aria-label="端口"
+            :aria-label="$t('desktop.port')"
             :disabled="!!id || busy"
           />
           <select
@@ -2267,7 +2292,7 @@ defineExpose({
           aria-label="终端回滚行数"
           title="终端可向上翻看的历史行数，设为 0 时只保留当前屏幕"
         >
-          <option :value="-1">按显示容量</option>
+          <option :value="-1">{{ $t('desktop.fontAuto') }}</option>
           <option :value="0">仅当前屏</option>
           <option v-for="n in [1000, 3000, 10000]" :key="n" :value="n">历史 {{ n }} 行</option>
         </select>
@@ -2286,19 +2311,25 @@ defineExpose({
           v-model.trim="user"
           autocomplete="off"
           aria-label="SSH 用户名"
-          placeholder="用户名"
+          :placeholder="$t('desktop.user')"
           :disabled="busy"
         />
         <select v-model="useKey" aria-label="SSH 认证" :disabled="busy" @change="password = ''">
-          <option :value="false">密码</option>
-          <option :value="true">连接时选择私钥</option>
+          <option :value="false">{{ $t('desktop.password') }}</option>
+          <option :value="true">{{ $t('desktop.key') }}</option>
         </select>
+        <CredentialChoice
+          v-model="credential"
+          :disabled="busy"
+          @update:model-value="password = ''"
+        />
         <input
+          v-if="credential === 'once' || credential === 'save'"
           v-model="password"
           type="password"
           autocomplete="off"
           :aria-label="useKey ? 'SSH 私钥口令' : 'SSH 密码'"
-          :placeholder="useKey ? '私钥口令（可选）' : '本次连接密码'"
+          :placeholder="useKey ? $t('desktop.private') : $t('desktop.login')"
           :disabled="busy"
         />
         <input
@@ -2431,7 +2462,7 @@ defineExpose({
       </div>
       <div class="preset-commands-row">
         <button type="button" class="scx-button" @click="emit('commands')">
-          <el-icon><Edit /></el-icon>编辑命令
+          <el-icon><Edit /></el-icon>{{ $t('desktop.editCommands') }}
         </button>
         <select
           :value="group || ''"
@@ -2440,7 +2471,7 @@ defineExpose({
           :disabled="!groupNames.length"
           @change="selectedGroup = $event.target.value"
         >
-          <option v-if="!groupNames.length" value="">暂无命令组</option>
+          <option v-if="!groupNames.length" value="">{{ $t('desktop.groups') }}</option>
           <option v-for="g in groupNames" :key="g" :value="g">{{ g }}</option>
         </select>
         <button
@@ -2507,7 +2538,7 @@ defineExpose({
               v-model="input"
               class="command-input"
               aria-label="发送内容"
-              :placeholder="hex ? '例如 48 69 0D 0A' : '输入命令，Enter 发送，Shift+Enter 换行'"
+              :placeholder="hex ? '例如 48 69 0D 0A' : $t('desktop.prompt')"
               spellcheck="false"
               @keydown="inputKey"
               @pointerdown="hideHistory"
