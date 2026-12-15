@@ -93,6 +93,8 @@ def linux(root):
         f"deb 包名应沿用 1.x 的 superconnectx，实际为 {package!r}"
     )
     assert run("dpkg-deb", "-f", archive, "Architecture").strip() == b"amd64"
+    rule = Path("/etc/udev/rules.d/70-superconnectx-serial.rules")
+    assert not rule.exists(), "系统已有同名串口规则，不能覆盖"
     binary = Path("/usr/bin/cx")
     assert not binary.exists() and not shutil.which("superconnectx")
     for _ in range(2):
@@ -101,9 +103,14 @@ def linux(root):
             run("dpkg-query", "-W", "-f=${Status}", package) == b"install ok installed"
         )
         assert os.access("/usr/bin/superconnectx", os.X_OK)
+        assert rule.read_text().splitlines() == [
+            f'SUBSYSTEM=="tty", KERNEL=="{name}[0-9]*", TAG+="uaccess"'
+            for name in ("ttyUSB", "ttyACM", "ttyAMA", "rfcomm", "ttyS")
+        ]
         check(binary, root)
     run("sudo", "-n", "dpkg", "-r", package)
     assert not binary.exists() and not Path("/usr/bin/superconnectx").exists()
+    assert not rule.exists(), "卸载后遗留串口授权规则"
 
 
 if __name__ == "__main__":

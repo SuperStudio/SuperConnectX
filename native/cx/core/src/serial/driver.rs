@@ -39,6 +39,39 @@ fn compatible(data: u8, stop: f64, parity: &str, windows: bool, linux: bool) -> 
     Ok(())
 }
 
+pub const LINUX_ACCESS_DENIED: &str =
+    "串口读写权限不足，请安装 Linux 桌面 deb 或检查设备所属组并重新登录";
+
+fn open_error(error: serialport::Error) -> String {
+    // 只识别驱动打开设备时的 EACCES，配置目录或锁文件不可写不能用串口规则修复。
+    if cfg!(target_os = "linux")
+        && error.kind() == serialport::ErrorKind::Io(io::ErrorKind::PermissionDenied)
+    {
+        return LINUX_ACCESS_DENIED.into();
+    }
+    err(error)
+}
+
+#[test]
+fn serial_open_permission_error() {
+    let denied = serialport::ErrorKind::Io(io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        open_error(serialport::Error::new(denied, "denied")),
+        if cfg!(target_os = "linux") {
+            LINUX_ACCESS_DENIED
+        } else {
+            "denied"
+        }
+    );
+    assert_eq!(
+        open_error(serialport::Error::new(
+            serialport::ErrorKind::NoDevice,
+            "busy"
+        )),
+        "busy"
+    );
+}
+
 impl Params {
     pub fn open(
         self,
@@ -74,7 +107,7 @@ impl Params {
         let builder = self.configure(serialport::new(name, baud))?.timeout(WAIT);
         // 有些驱动会阻塞在 open。等待超时后丢弃迟到的句柄，不能再给它写控制线或数据。
         let mut inner = if self.read_timeout == 0 {
-            builder.open_native().map_err(err)?
+            builder.open_native().map_err(open_error)?
         } else {
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             std::thread::Builder::new()
@@ -85,7 +118,7 @@ impl Params {
                 .map_err(err)?;
             rx.recv_timeout(Duration::from_millis(self.read_timeout.into()))
                 .map_err(|_| "打开串口超时")?
-                .map_err(err)?
+                .map_err(open_error)?
         };
         #[cfg(any(windows, target_os = "linux"))]
         platform::init(&mut inner, &self)?;

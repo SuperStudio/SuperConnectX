@@ -34,7 +34,10 @@ const project = {
       desktop: [
         'Tauri 2 应用',
         {
-          src: ['主进程和系统接口', rustFiles('native/desktop/src')],
+          src: [
+            '主进程和系统接口',
+            { ...rustFiles('native/desktop/src'), 'linux-serial.sh': 'deb 和桌面共用的串口授权脚本' }
+          ],
           ui: [
             '桌面工作区与交互',
             {
@@ -46,7 +49,7 @@ const project = {
             }
           ],
           'tauri.conf.json': '应用标识、窗口、权限与打包配置',
-          'tauri.linux.conf.json': '沿用 1.x Debian 包名'
+          'tauri.linux.conf.json': 'Debian 包名和串口授权钩子'
         }
       ],
       'terminal-core': 'VT 网格、回滚、查找和帧输出',

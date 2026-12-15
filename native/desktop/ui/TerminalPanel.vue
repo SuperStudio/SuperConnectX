@@ -958,7 +958,7 @@ const reconnect = createReconnect(
   }
 )
 watch([kind, name, host, port, reconnectEnabled, record], reconnect.cancel, { flush: 'sync' })
-async function connect() {
+async function connect(manual = false) {
   await fit(true)
   if (kind.value === 'serial') {
     if (!name.value) throw Error('请先选择串口')
@@ -983,6 +983,7 @@ async function connect() {
   configError.value = ''
   const size = [cols, rows]
   const opened = await invoke('session_open', {
+    manual,
     // Windows 的隐藏测试没有 PTY。仅替换测试传输层，日志和发送仍走正式路径。
     endpoint:
       testing && target.kind === 'serial' && !ports.value.length ? { kind: 'loop' } : target,
@@ -1061,7 +1062,7 @@ async function toggle(retrying = false) {
   error.value = ''
   try {
     if (id.value) await disconnect()
-    else await connect()
+    else await connect(retrying !== true)
   } catch (e) {
     failed.value = !id.value
     report(e)

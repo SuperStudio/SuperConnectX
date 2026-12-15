@@ -8,6 +8,8 @@ mod desktop_ui;
 mod ftp;
 mod ftp_server;
 mod journal;
+#[cfg(any(target_os = "linux", test))]
+mod linux_serial;
 mod maintenance;
 mod mcp;
 mod migration;

@@ -425,15 +425,19 @@ pub(crate) fn list() -> Result<Vec<Port>> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // IPC 的独立操作标志不能随连接配置持久化。
 pub async fn session_open(
     app: AppHandle,
     state: State<'_, Sessions>,
     endpoint: Endpoint,
+    manual: Option<bool>,
     history: Option<u32>,
     record: bool,
     journal: Option<journal::Options>,
     size: [u32; 2],
 ) -> Result<u32> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = manual;
     let [cols, rows] = size;
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -493,7 +497,11 @@ pub async fn session_open(
                 let target = ports.iter().find(|p| p.path == path).ok_or("串口不可用")?;
                 let dev = params
                     .open(target, baud, &crate::profiles::directory(&app)?, list)
-                    .map_err(|e| format!("打开串口 {name} 失败：{e}"))?;
+                    .map_err(|e| {
+                        #[cfg(target_os = "linux")]
+                        let e = crate::linux_serial::explain(&app, &path, e, manual == Some(true));
+                        format!("打开串口 {name} 失败：{e}")
+                    })?;
                 Some(Transport::Serial(Box::new(dev)))
             }
             other => other.open(|pass| crate::ssh::Auth::select(&app, pass), size)?,

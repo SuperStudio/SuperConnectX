@@ -1,3 +1,11 @@
 {
-  "productName": "superconnectx"
+  "productName": "superconnectx",
+  "bundle": {
+    "linux": {
+      "deb": {
+        "postInstallScript": "src/linux-serial.sh",
+        "postRemoveScript": "src/linux-serial.sh"
+      }
+    }
+  }
 }

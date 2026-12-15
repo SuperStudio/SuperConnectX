@@ -177,6 +177,17 @@ if (mode === 'package') {
     unpacked = mkdtempSync(join(tmpdir(), 'scx-deb-'))
     process.once('exit', () => rmSync(unpacked, { force: true, recursive: true }))
     execFileSync('dpkg-deb', ['-x', product, unpacked], options)
+    // 只解包检查维护脚本，不能在 CI 宿主写入系统规则。
+    const control = join(unpacked, 'DEBIAN')
+    execFileSync('dpkg-deb', ['-e', product, control], options)
+    for (const hook of ['postinst', 'postrm']) {
+      const file = join(control, hook)
+      if (
+        !(statSync(file).mode & 0o111) ||
+        !readFileSync(file).equals(readFileSync(join(bundleDir, 'src/linux-serial.sh')))
+      )
+        throw Error('deb 串口权限脚本缺失或不可执行 ' + hook)
+    }
     app = join(unpacked, 'usr/bin/superconnectx')
   }
   cli(
