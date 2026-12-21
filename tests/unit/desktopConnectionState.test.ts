@@ -104,7 +104,12 @@ it('连接中、异常、离线和占用分别呈现，枚举缺失不会误报�
 it('macOS 和 Linux 的显示编号与设备路径分离，离线页也沿用原编号', () => {
   const names = { '/dev/cu.usbserial-Test': 'COM1', '/dev/ttyUSB2': 'COM19' }
   for (const [path, displayName] of Object.entries(names)) {
-    expect(serialOption({ path, displayName, friendlyName: 'USB UART' })).toBe(displayName)
+    expect(serialOption({ path, displayName, friendlyName: 'USB UART' })).toBe(displayName + ' · USB UART')
+    expect(serialOption({ path, displayName, friendlyName: 'USB UART' }, false)).toBe(displayName)
+    expect(serialOption({ path, displayName, friendlyName: displayName })).toBe(displayName)
+    expect(serialOption({ path, displayName, friendlyName: `${displayName} (${displayName})` })).toBe(
+      displayName
+    )
     expect(serialLabel(path, names)).toBe(displayName)
     expect(canonical(displayName, [{ path }])).toBe(displayName)
   }

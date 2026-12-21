@@ -22,12 +22,11 @@ export function serialOption(
   port: { path: string; displayName?: string; friendlyName?: string },
   details = true
 ): string {
-  if (port.displayName) return port.displayName
-  const name = serialName(port.path)
+  const name = port.displayName || serialName(port.path)
   const product = details && port.friendlyName?.trim()
   if (!product || product === name) return name
   // 部分 Windows 驱动在友好名称末尾已经带了端口号。
   const suffix = '(' + name + ')'
   const description = product.endsWith(suffix) ? product.slice(0, -suffix.length).trim() : product
-  return description ? name + ' · ' + description : name
+  return description && description !== name ? name + ' · ' + description : name
 }

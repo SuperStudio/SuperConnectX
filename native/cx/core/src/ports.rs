@@ -44,14 +44,57 @@ fn port_info(info: serialport::SerialPortInfo) -> Port {
     port
 }
 
-// macOS 部分蓝牙设备只上报 Unknown。设备列表不变时复用分类，避免反复启动 ioreg。
+// 从 ioreg 输出中按 IOBluetoothDevice 块读取蓝牙串口名称和 callout/dialin 路径。
+// 名称只用于显示，连接仍然使用路径。
+#[cfg(any(target_os = "macos", test))]
+type BluetoothNames = std::collections::BTreeMap<String, String>;
+#[cfg(any(target_os = "macos", test))]
+fn parse_bluetooth_devices(output: &str) -> BluetoothNames {
+    let mut devices = BluetoothNames::new();
+    let mut current: Option<String> = None;
+    for line in output.lines() {
+        if line.contains("+-o IOBluetoothDevice") {
+            current = None;
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().trim_start_matches('|').trim();
+        let value = value.trim().trim_matches('"');
+        if key == "\"BTTTYName\"" {
+            current = (!value.is_empty()).then(|| value.to_owned());
+        } else if key == "\"IOCalloutDevice\"" || key == "\"IODialinDevice\"" {
+            devices.insert(value.to_owned(), current.clone().unwrap_or_default());
+        }
+    }
+    devices
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn apply_bluetooth_names(ports: &mut [Port], devices: &BluetoothNames) {
+    for port in ports {
+        let Some(name) = devices.get(&port.path) else {
+            continue;
+        };
+        if port.kind.is_none() {
+            port.kind = Some("bluetooth");
+        }
+        // 系统已返回的 USB 产品名优先；蓝牙名只补空值。
+        if port.friendly_name.as_deref().is_none_or(str::is_empty) && !name.is_empty() {
+            port.friendly_name = Some(name.clone());
+        }
+    }
+}
+
+// macOS 部分蓝牙设备只上报 Unknown。设备列表不变时复用分类和友好名称，避免反复启动 ioreg。
 #[cfg(target_os = "macos")]
 fn classify_bluetooth(ports: &mut [Port]) {
     use std::sync::LazyLock;
-    static CACHE: LazyLock<Mutex<(Vec<String>, Vec<String>)>> = LazyLock::new(Default::default);
+    static CACHE: LazyLock<Mutex<(Vec<String>, BluetoothNames)>> = LazyLock::new(Default::default);
     let names: Vec<_> = ports
         .iter()
-        .filter(|p| p.kind.is_none())
+        .filter(|p| matches!(p.kind, None | Some("bluetooth")))
         .map(|p| p.path.clone())
         .collect();
     let Ok(mut cache) = CACHE.lock() else { return };
@@ -65,25 +108,10 @@ fn classify_bluetooth(ports: &mut [Port]) {
         if !output.status.success() {
             return;
         }
-        let paths = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| {
-                let (key, path) = line.split_once('=')?;
-                if !key.trim_end().ends_with("\"IOCalloutDevice\"")
-                    && !key.trim_end().ends_with("\"IODialinDevice\"")
-                {
-                    return None;
-                }
-                Some(path.trim().trim_matches('"').to_string())
-            })
-            .collect();
-        *cache = (names, paths);
+        let devices = parse_bluetooth_devices(&String::from_utf8_lossy(&output.stdout));
+        *cache = (names, devices);
     }
-    for p in ports {
-        if p.kind.is_none() && cache.1.contains(&p.path) {
-            p.kind = Some("bluetooth")
-        }
-    }
+    apply_bluetooth_names(ports, &cache.1);
 }
 
 // macOS 的拨入和拨出节点共享同一串口。只合并后缀完全相同的路径，
@@ -239,6 +267,88 @@ impl Scan {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn macos_bluetooth_names_follow_callout_and_dialin_paths() {
+        let output = r#"
++-o IOBluetoothDevice  <class IOBluetoothDevice>
+  | {
+  |   "BTTTYName" = "Hearset & Console"
+  | }
+  +-o IOSerialBSDClient
+      | {
+      |   "IOCalloutDevice" = "/dev/cu.Hearset"
+      |   "IODialinDevice" = "/dev/tty.Hearset"
+      | }
++-o IOBluetoothDevice  <class IOBluetoothDevice>
+  | {
+  |   "BTTTYName" = "Sensor"
+  | }
+  +-o IOSerialBSDClient
+      | {
+      |   "IOCalloutDevice" = "/dev/cu.Sensor"
+      | }
++-o IOBluetoothDevice  <class IOBluetoothDevice>
+  | {
+  | }
+  +-o IOSerialBSDClient
+      | {
+      |   "IOCalloutDevice" = "/dev/cu.Unknown"
+      | }
+"#;
+        let names = super::parse_bluetooth_devices(output);
+        assert_eq!(
+            names.get("/dev/cu.Hearset").map(String::as_str),
+            Some("Hearset & Console")
+        );
+        assert_eq!(
+            names.get("/dev/tty.Hearset").map(String::as_str),
+            Some("Hearset & Console")
+        );
+        assert_eq!(
+            names.get("/dev/cu.Sensor").map(String::as_str),
+            Some("Sensor")
+        );
+        assert_eq!(names.get("/dev/cu.Unknown").map(String::as_str), Some(""));
+    }
+    #[test]
+    fn bluetooth_names_preserve_system_classification_and_existing_names() {
+        let devices = std::collections::BTreeMap::from([
+            ("/dev/cu.Headset".to_string(), "Hearset".to_string()),
+            ("/dev/cu.NoName".to_string(), String::new()),
+            ("/dev/cu.Empty".to_string(), "Empty".to_string()),
+        ]);
+        let mut ports = vec![
+            super::Port {
+                path: "/dev/cu.Headset".into(),
+                kind: Some("bluetooth"),
+                ..Default::default()
+            },
+            super::Port {
+                path: "/dev/cu.NoName".into(),
+                ..Default::default()
+            },
+            super::Port {
+                path: "/dev/cu.Usb".into(),
+                kind: Some("usb"),
+                friendly_name: Some("USB UART".into()),
+                ..Default::default()
+            },
+            super::Port {
+                path: "/dev/cu.Empty".into(),
+                kind: Some("bluetooth"),
+                friendly_name: Some(String::new()),
+                ..Default::default()
+            },
+        ];
+        super::apply_bluetooth_names(&mut ports, &devices);
+        assert_eq!(ports[0].kind, Some("bluetooth"));
+        assert_eq!(ports[0].friendly_name.as_deref(), Some("Hearset"));
+        assert_eq!(ports[1].kind, Some("bluetooth"));
+        assert_eq!(ports[1].friendly_name, None);
+        assert_eq!(ports[2].kind, Some("usb"));
+        assert_eq!(ports[2].friendly_name.as_deref(), Some("USB UART"));
+        assert_eq!(ports[3].friendly_name.as_deref(), Some("Empty"));
+    }
     #[test]
     fn bluetooth_keeps_system_classification() {
         let port = super::port_info(serialport::SerialPortInfo {
