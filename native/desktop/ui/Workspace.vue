@@ -32,6 +32,7 @@ import {
   splitRatio,
   splitPartner,
   splitEndpoint,
+  alignedSplitBottom,
   maxSessions
 } from './workspaceState'
 import TerminalPanel from './TerminalPanel.vue'
@@ -105,6 +106,37 @@ const selected = ref(0),
   panels = new Map()
 const pinned = ref(null),
   direction = ref('row')
+const bottomMetrics = ref({})
+function updateBottomMetrics(key, metrics) {
+  const previous = bottomMetrics.value[key]
+  if (previous && previous.desired === metrics.desired && previous.max === metrics.max) return
+  bottomMetrics.value = { ...bottomMetrics.value, [key]: metrics }
+}
+function visibleBottomMetrics() {
+  return terminals.value
+    .filter((tab) => visible(tab))
+    .map((tab) => bottomMetrics.value[tab.key])
+    .filter(Boolean)
+}
+// 分屏两侧的底栏共用最大需求高度；内容增加或缩小后随各面板重新量高而更新。
+const alignedSplitBottomHeight = computed(() => {
+  if (pinned.value === null || currentTool.value) return null
+  const metrics = visibleBottomMetrics()
+  return metrics.length === 2 ? alignedSplitBottom(metrics) : null
+})
+function resizeSplitBottom(height) {
+  if (pinned.value === null) return
+  const metrics = visibleBottomMetrics()
+  if (metrics.length !== 2) return
+  const limit = Math.floor(Math.min(...metrics.map((item) => item.max || 0)))
+  const value = Math.min(limit, Math.max(80, Math.round(height)))
+  for (const tab of terminals.value)
+    if (visible(tab)) panels.get(tab.key)?.setBottomHeight(value)
+}
+function resetSplitBottom() {
+  for (const tab of terminals.value)
+    if (visible(tab)) panels.get(tab.key)?.setBottomHeight(0)
+}
 // 点击标题栏会转移焦点，记住上一次操作的分屏。切换标签或合并分屏后回到当前标签。
 const lastPane = ref(null)
 watch([selected, pinned], () => (lastPane.value = null), { flush: 'sync' })
@@ -844,10 +876,66 @@ async function smoke() {
   )
     throw Error('分屏搜索串到另一面板')
   firstPanel.querySelector('[aria-label="关闭搜索"]').click()
+  // 分屏两侧连接状态不同时底栏仍共用同一高度；切换横竖分屏后按最矮面板的可用空间重新对齐。
+  const assertSplitBottomAligned = async (label, expected = null) => {
+    const deadline = performance.now() + 2000
+    for (;;) {
+      const panes = [...document.querySelectorAll('.panes.split .serial')].filter(
+        (el) => el.getClientRects().length
+      )
+      if (panes.length === 2) {
+        const rows = panes.map((el) => {
+          const root = el.getBoundingClientRect()
+          const bar = el.querySelector('.bottom-controls').getBoundingClientRect()
+          const info = el.querySelector('.session-info')
+          return {
+            state: info.dataset.state,
+            height: bar.height,
+            top: bar.top,
+            bottom: root.bottom - bar.bottom,
+            infoBottom: root.bottom - info.getBoundingClientRect().bottom
+          }
+        })
+        const equal = (key) => rows.every((row) => Math.abs(row[key] - rows[0][key]) < 1)
+        const expectedHeight = expected === null || Math.abs(rows[0].height - expected) < 1
+        if (
+          equal('height') &&
+          equal('bottom') &&
+          equal('infoBottom') &&
+          expectedHeight &&
+          rows.some((row) => row.state === 'connected') &&
+          rows.some((row) => row.state === 'disconnected')
+        )
+          return rows
+        if (performance.now() > deadline)
+          throw Error(label + '分屏底栏高度或底边不一致 ' + JSON.stringify(rows))
+      } else if (performance.now() > deadline) {
+        throw Error(label + '分屏面板数量异常 ' + panes.length)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+  const splitTabs = terminals.value.filter(visible)
+  await panels.get(splitTabs[0].key).toggle()
+  await nextTick()
+  if (!splitTabs[0].connected || splitTabs[1].connected)
+    throw Error('分屏对齐用例的连接状态准备失败')
+  await assertSplitBottomAligned('左右')
+  // 手动高度同样共享；双击分隔条后两侧一起回到自动高度。
+  panels.get(pinned.value).setBottomHeight(320)
+  await nextTick()
+  await assertSplitBottomAligned('左右共享手动高度', 320)
+  firstPanel
+    .querySelector('.vertical-splitter')
+    .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  await nextTick()
+  const resetBars = await assertSplitBottomAligned('左右双击重置')
+  if (Math.abs(resetBars[0].height - 320) < 1) throw Error('分屏底栏双击未重置高度')
   split('column')
   await nextTick()
   if (getComputedStyle(document.querySelector('.panes')).flexDirection !== 'column')
     throw Error('上下分屏失败')
+  await assertSplitBottomAligned('上下')
   split('column')
   await nextTick()
   if (pinned.value !== null || first !== panels.get(tabs.value[0].key))
@@ -1160,12 +1248,16 @@ defineExpose({
           :default-history="tab.history"
           :remarks="sidebar?.remarks"
           :occupied="!!portTab(tabs, tab.comName, portsMonitor.devices.value, tab.key)?.locked"
+          :aligned-bottom-height="alignedSplitBottomHeight"
           @pointerdown.capture="lastPane = tab.key"
           @focusin="lastPane = tab.key"
           @label="tab.label = $event"
           @commands="showTool('commands')"
           @sent="emit('sent', $event)"
           @status="Object.assign(tab, $event)"
+          @bottom-size="updateBottomMetrics(tab.key, $event)"
+          @bottom-resize="resizeSplitBottom"
+          @bottom-reset="resetSplitBottom"
         />
       </div>
     </div>

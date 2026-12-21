@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import {
+  alignedSplitBottom,
   splitEndpoint,
   splitPartner,
   splitRatio,
@@ -129,6 +130,28 @@ it('分屏占位按当前协议构造，串口和回环落到空端口串口占�
   for (const kind of ['com', 'loop', undefined]) {
     expect(splitEndpoint(kind)).toEqual({ kind: 'serial', name: '' })
   }
+})
+
+it('分屏底栏取最大需求高度并受最矮面板的可用高度限制', () => {
+  expect(alignedSplitBottom([{ desired: 187, max: 488 }, { desired: 252, max: 488 }])).toBe(
+    252
+  )
+  expect(alignedSplitBottom([{ desired: 187.2, max: 488 }, { desired: 252.1, max: 488 }])).toBe(
+    253
+  )
+  // 可用高度向下取整，需求高度向上取整，避免对齐后反而超出面板。
+  expect(alignedSplitBottom([{ desired: 187.2, max: 200.9 }, { desired: 252.1, max: 200.1 }]))
+    .toBe(200)
+  // 任一可见面板无底栏内容或可用空间时交回自动布局，不把某一侧压成 0 高。
+  for (const items of [
+    [],
+    null,
+    [{ desired: 0, max: 488 }, { desired: 252, max: 488 }],
+    [{ desired: 187, max: 0 }, { desired: 252, max: 488 }],
+    [{ desired: 187, max: 120 }, { desired: 252, max: 0 }],
+    [{ desired: null, max: 488 }]
+  ])
+    expect(alignedSplitBottom(items as never)).toBeNull()
 })
 
 it('底栏拖动高度随工作区保存，非法值回退自动高度', () => {

@@ -71,13 +71,23 @@ const profiles = ref(null),
   password = ref(''),
   pin = ref('')
 const { invoke } = window.__TAURI__.core
-const emit = defineEmits(['status', 'commands', 'sent', 'label'])
+const emit = defineEmits([
+  'status',
+  'commands',
+  'sent',
+  'label',
+  'bottom-size',
+  'bottom-resize',
+  'bottom-reset'
+])
 const props = defineProps({
   active: Boolean,
   showBottom: Boolean,
   defaultHistory: Number,
   occupied: Boolean,
-  remarks: Object
+  remarks: Object,
+  // 分屏时由工作区下发统一高度；未分屏时为 null，继续使用各标签自己的底栏高度。
+  alignedBottomHeight: { type: Number, default: null }
 })
 const canvas = ref(null),
   ports = computed(() => portsMonitor.devices.value.map((p) => p.path)),
@@ -346,16 +356,69 @@ const newline = ref(true),
   selectedGroup = ref(null)
 const endings = { CRLF: '\r\n', CR: '\r', LF: '\n' }
 const root = ref(null),
-  panelHeight = ref(0)
+  bottomEl = ref(null),
+  panelHeight = ref(0),
+  naturalHeight = ref(0),
+  bottomMax = ref(0)
+// 分屏时由工作区下发统一高度；未分屏时使用当前标签自己保存的手动高度。
+const bottomControlsStyle = computed(() => {
+  const height = props.alignedBottomHeight ?? panelHeight.value
+  return height > 0 ? { height: Math.round(height) + 'px' } : {}
+})
+function naturalBottomHeight() {
+  const el = bottomEl.value
+  if (!el || !el.getClientRects().length) return 0
+  // 对齐后的高度会被固定，量自然高度时临时移除高度限制，读取后立即还原，不产生中间绘制。
+  const height = el.style.height
+  const maxHeight = el.style.maxHeight
+  el.style.height = ''
+  el.style.maxHeight = 'none'
+  const measured = Math.ceil(el.getBoundingClientRect().height)
+  el.style.height = height
+  el.style.maxHeight = maxHeight
+  return measured
+}
+function bottomAvailable() {
+  const el = root.value
+  if (!el || !el.getClientRects().length || el.clientHeight <= 0) return 0
+  // 与 .bottom-controls 的 max-height: calc(100% - 104px) 保持一致，避免各面板分别截断。
+  return Math.max(0, el.clientHeight - 104)
+}
+function setBottomHeight(height) {
+  panelHeight.value =
+    Number.isFinite(height) && height > 0 ? Math.min(3000, Math.round(height)) : 0
+}
+function measureBottom() {
+  const desiredNatural = props.showBottom ? naturalBottomHeight() : 0
+  const max = props.showBottom ? bottomAvailable() : 0
+  if (desiredNatural !== naturalHeight.value) naturalHeight.value = desiredNatural
+  if (max !== bottomMax.value) bottomMax.value = max
+}
+// 分屏拖动时所有可见面板共用同一高度；未分屏仍只调整当前面板。
+function resizeBottom(e) {
+  const rect = root.value.getBoundingClientRect()
+  const height = Math.min(bottomAvailable(), Math.max(80, rect.bottom - e.clientY))
+  if (props.alignedBottomHeight !== null) emit('bottom-resize', height)
+  else setBottomHeight(height)
+}
+function resetBottom() {
+  if (props.alignedBottomHeight !== null) emit('bottom-reset')
+  else setBottomHeight(0)
+}
+watch(
+  [() => (panelHeight.value > 0 ? panelHeight.value : naturalHeight.value), bottomMax],
+  ([desired, max]) => emit('bottom-size', { desired, max }),
+  { immediate: true }
+)
+watch(
+  [() => props.showBottom, panelHeight],
+  () => nextTick(measureBottom)
+)
 const groupNames = computed(() => [...new Set(presets.value.map((c) => c.groupName))])
 const group = computed(() =>
   groupNames.value.includes(selectedGroup.value) ? selectedGroup.value : groupNames.value[0]
 )
 const groupCommands = computed(() => presets.value.filter((c) => c.groupName === group.value))
-function resizeBottom(e) {
-  const rect = root.value.getBoundingClientRect()
-  panelHeight.value = Math.min(rect.height - 80, Math.max(80, rect.bottom - e.clientY))
-}
 function setSerial(e) {
   fontSize.value = terminalFontSize(e.fontSize)
   timestamp.value = e.showTimestamp ?? true
@@ -1298,7 +1361,30 @@ function repeat(c) {
   loop.start(items, submit)
 }
 watch([group, hex, ending, newline, crcEnabled, crcMethod, groupCommands], loop.stop)
-let fitFrame = 0
+let fitFrame = 0,
+  bottomTimer = 0,
+  bottomObserver,
+  bottomMutation
+const observedBottomChildren = new Set()
+// 回调中同步改高度会触发 ResizeObserver loop 错误，合并到任务末尾再量高。
+function scheduleBottomMeasure() {
+  if (bottomTimer) return
+  bottomTimer = setTimeout(() => {
+    bottomTimer = 0
+    measureBottom()
+  }, 0)
+}
+// 底栏内容随连接状态、窄分屏换行和工具栏显隐变化。直接子项尺寸变化用 ResizeObserver，
+// 子项增删用 MutationObserver，二者都只触发重新量高，不订阅收发帧。
+function observeBottomChildren() {
+  const el = bottomEl.value
+  if (!bottomObserver || !el) return
+  for (const child of el.children) {
+    if (observedBottomChildren.has(child)) continue
+    observedBottomChildren.add(child)
+    bottomObserver.observe(child)
+  }
+}
 onMounted(() => {
   observer = new ResizeObserver(() => {
     if (!testing && !fitFrame)
@@ -1308,6 +1394,22 @@ onMounted(() => {
       })
   })
   observer.observe(canvas.value)
+  bottomObserver = new ResizeObserver(() => scheduleBottomMeasure())
+  bottomMutation = new MutationObserver(() => {
+    observeBottomChildren()
+    scheduleBottomMeasure()
+  })
+  if (root.value) bottomObserver.observe(root.value)
+  if (bottomEl.value) {
+    bottomObserver.observe(bottomEl.value)
+    observeBottomChildren()
+    bottomMutation.observe(bottomEl.value, {
+      childList: true,
+      subtree: true,
+      characterData: true
+    })
+  }
+  measureBottom()
 })
 watch(
   () => props.active,
@@ -1333,6 +1435,10 @@ onBeforeUnmount(() => {
   loop.stop()
   forget()
   observer.disconnect()
+  bottomObserver?.disconnect()
+  bottomMutation?.disconnect()
+  observedBottomChildren.clear()
+  clearTimeout(bottomTimer)
   cancelAnimationFrame(fitFrame)
   clearTimeout(timer)
 })
@@ -1904,6 +2010,8 @@ function restoreOffline(item) {
 defineExpose({
   snapshot,
   restoreOffline,
+  setBottomHeight,
+  measureBottom,
   smoke,
   openProfile,
   toggle,
@@ -2086,14 +2194,15 @@ defineExpose({
       @pointermove="
         $event.currentTarget.hasPointerCapture($event.pointerId) && resizeBottom($event)
       "
-      @dblclick="panelHeight = 0"
+      @dblclick="resetBottom"
     >
       <div class="splitter-handle" />
     </div>
     <div
       v-show="showBottom"
+      ref="bottomEl"
       class="bottom-controls"
-      :style="panelHeight ? { height: panelHeight + 'px' } : {}"
+      :style="bottomControlsStyle"
     >
       <div class="terminal-control">
         <div class="header-left">

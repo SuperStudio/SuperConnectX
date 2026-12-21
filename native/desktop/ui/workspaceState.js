@@ -108,3 +108,13 @@ export function splitEndpoint(firstKind) {
     ? { kind: 'serial', name: '' }
     : { kind: firstKind }
 }
+
+// 分屏时所有可见面板共用同一底栏高度：取最大需求高度，再受最矮面板的可用高度限制。
+// 任一可见面板没有底栏内容或可用空间时返回 null，维持隐藏/自动布局，避免把底栏压成 0 高。
+export function alignedSplitBottom(items) {
+  if (!Array.isArray(items) || !items.length) return null
+  if (items.some((item) => !item || !(item.desired > 0) || !(item.max > 0))) return null
+  const desired = Math.ceil(Math.max(...items.map((item) => item.desired)))
+  const max = Math.floor(Math.min(...items.map((item) => item.max)))
+  return Math.max(1, Math.min(desired, max))
+}
