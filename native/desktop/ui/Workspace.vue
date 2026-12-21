@@ -27,7 +27,13 @@ import logoImage from '@renderer/assets/icon.png'
 import TabBar from '@renderer/components/app/TabBar.vue'
 import ConnectionList from './ConnectionList.vue'
 import { changeProfiles, profiles } from './profileStore'
-import { workspaceState, splitRatio, maxSessions } from './workspaceState'
+import {
+  workspaceState,
+  splitRatio,
+  splitPartner,
+  splitEndpoint,
+  maxSessions
+} from './workspaceState'
 import TerminalPanel from './TerminalPanel.vue'
 const emit = defineEmits(['action', 'sent', 'ftpProfile'])
 const props = defineProps({ active: Boolean, ftpLocked: Boolean })
@@ -107,7 +113,7 @@ function activePanel() {
   return panels.get(lastPane.value ?? selected.value)
 }
 // 固定一个面板，另一侧跟随标签切换。保持原来的组件实例，避免重连或丢失回滚。
-function split(axis) {
+async function split(axis) {
   if (!terminals.value.length || currentTool.value) return
   if (pinned.value !== null) {
     if (direction.value === axis) pinned.value = null
@@ -116,10 +122,33 @@ function split(axis) {
   }
   direction.value = axis
   const first = selected.value
-  const other = terminals.value.find((t) => t.key !== first)
-  if (other) selected.value = other.key
-  else if (!add()) return
+  const firstKind = tabs.value.find((t) => t.key === first)?.connectionType
+  const other = splitPartner(terminals.value, first)
+  if (other) {
+    selected.value = other.key
+    pinned.value = first
+    return
+  }
+  if (!add()) return
   pinned.value = first
+  const fresh = tabs.value.at(-1)
+  await nextTick()
+  // 新分屏不默认回环：按当前协议给出待选择的设备占位并聚焦该面板，不自动连接。
+  // 串口只预置协议并留空端口，用户从底栏串口列表或侧栏选设备。
+  const panel = panels.get(fresh.key)
+  if (!panel) {
+    message.value = '分屏面板未就绪'
+    return
+  }
+  panel.restoreOffline({
+    endpoint: splitEndpoint(firstKind),
+    history: defaultHistory.value,
+    fontSize: 14,
+    interactive: false,
+    numbered: true,
+    wrap: true,
+    bottomHeight: 0
+  })
 }
 const previousTerminal = ref(null)
 watch(selected, (key) => {
@@ -271,6 +300,12 @@ function shortcut(e) {
       return add()
     case 'Tab:split':
       return split('row')
+    case 'Tab:splitDown':
+      return split('column')
+    case 'View:toggleBottom':
+      return sidebar.value.toggleBottom()
+    case 'Terminal:toggleMode':
+      return terminal?.toggleMode()
     case 'Tab:close':
       return remove(tab)
     case 'Tab:toggleConnection':
@@ -726,11 +761,22 @@ async function smoke() {
   if (!document.querySelector('.empty-tabs-placeholder')) throw Error('启动没有显示原版空工作区')
   add()
   await nextTick()
-  const press = (code) =>
-    window.dispatchEvent(
-      new KeyboardEvent('keydown', { code, ctrlKey: true, shiftKey: true, cancelable: true })
-    )
-  press('KeyT')
+  // 默认键按平台区分：macOS 应用操作使用 Command，Windows/Linux 使用 Ctrl。
+  const shortcutEvent = async (action) => {
+    const keys = (await shortcutStore.getDefaultShortcuts()).find((row) => row.action === action).keys
+    const last = keys.at(-1)
+    const code = /^[A-Z]$/.test(last) ? 'Key' + last : /^[0-9]$/.test(last) ? 'Digit' + last : last
+    return new KeyboardEvent('keydown', {
+      key: last,
+      code,
+      ctrlKey: keys.includes('Ctrl'),
+      metaKey: keys.includes('Meta'),
+      altKey: keys.includes('Alt'),
+      shiftKey: keys.includes('Shift'),
+      cancelable: true
+    })
+  }
+  window.dispatchEvent(await shortcutEvent('Tab:loop'))
   await nextTick()
   if (tabs.value.length !== 2) throw Error('快捷键新建标签失败')
   const first = panels.get(tabs.value[0].key)
@@ -740,11 +786,9 @@ async function smoke() {
   await nextTick()
   if (!fixed.value.has(tabs.value[0].id)) throw Error('标签固定失败')
   select(tabs.value[0].key)
-  window.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', ctrlKey: true, cancelable: true })
-  )
+  window.dispatchEvent(await shortcutEvent('Tab:close'))
   if (tabs.value.length !== 2 || !fixed.value.has(tabs.value[0].id))
-    throw Error('Ctrl+W 误关固定标签')
+    throw Error('关闭标签快捷键误关固定标签')
   action(tabs.value[0].id)
   if (fixed.value.size || tabs.value.length !== 2) throw Error('取消固定误关标签')
   const toggle = document.querySelector('.layout-toggle:nth-child(2)')
@@ -761,13 +805,12 @@ async function smoke() {
   showTool('ascii')
   await nextTick()
   if (document.querySelectorAll('[data-tab-id=ascii]').length !== 1) throw Error('工具标签重复')
-  window.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', ctrlKey: true, cancelable: true })
-  )
+  window.dispatchEvent(await shortcutEvent('Tab:close'))
   await nextTick()
   if (tabs.value.length !== 2 || first !== panels.get(tabs.value[0].key))
     throw Error('关闭工具标签重建了终端')
-  press('Backslash')
+  // 分屏默认键按平台区分：macOS Command+D，Linux Ctrl+Alt+R，Windows Alt+Shift++。
+  window.dispatchEvent(await shortcutEvent('Tab:split'))
   await nextTick()
   if (document.querySelectorAll('.panes .serial').length !== 2 || !tabs.value.every(visible))
     throw Error('双面板挂载失败')
@@ -789,9 +832,7 @@ async function smoke() {
   await nextTick()
   if (firstPanel.dataset.fontSize !== '18' || otherPanel.snapshot().fontSize !== otherSize)
     throw Error('分屏字号菜单修改了错误的终端')
-  window.dispatchEvent(
-    new KeyboardEvent('keydown', { key: '0', code: 'Digit0', metaKey: true, cancelable: true })
-  )
+  window.dispatchEvent(await shortcutEvent('Terminal:zoomReset'))
   await nextTick()
   if (firstPanel.dataset.fontSize !== '14' || otherPanel.snapshot().fontSize !== otherSize)
     throw Error('分屏字号重置失败')

@@ -8,12 +8,27 @@ import {
   scrollbackLines,
   sendOptions,
   createLoop,
+  nextFrameDelay,
+  defaultPort,
   createResizeQueue,
   historyMatches,
   updateHistory
 } from '../../native/desktop/ui/terminalActions.js'
 
 afterEach(() => vi.useRealTimers())
+
+it('有变化时按模式延后一帧，空帧立即再拉', () => {
+  expect(nextFrameDelay(true, false)).toBe(33)
+  expect(nextFrameDelay(true, true)).toBe(66)
+  expect(nextFrameDelay(false, false)).toBe(0)
+  expect(nextFrameDelay(false, true)).toBe(0)
+})
+
+it('无端口占位按协议补默认端口，SSH 使用 22 其他使用 23', () => {
+  expect(defaultPort('ssh')).toBe(22)
+  for (const kind of ['serial', 'telnet', 'tcp', 'udp', 'loop', undefined])
+    expect(defaultPort(kind)).toBe(23)
+})
 
 it('旧字号请求在途时合并后续调整，另一分屏无需等待', async () => {
   let finish!: () => void

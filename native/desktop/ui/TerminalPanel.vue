@@ -19,6 +19,8 @@ import {
   scrollbackLines,
   sendOptions,
   createLoop,
+  nextFrameDelay,
+  defaultPort,
   createResizeQueue,
   updateHistory,
   historyMatches
@@ -837,7 +839,7 @@ async function poll() {
   } finally {
     pending = false
     if (session === id.value && props.active)
-      timer = setTimeout(poll, changed ? (logMode.value ? 66 : 33) : 0)
+      timer = setTimeout(poll, nextFrameDelay(changed, logMode.value))
     else if (id.value && props.active) poll()
   }
 }
@@ -889,7 +891,7 @@ function load(e, limit) {
   else hex.value = false
   if (kind.value === 'telnet') telnetEncoding.value = e.encoding ?? 'utf8'
   host.value = e.host ?? '127.0.0.1'
-  port.value = e.port ?? 23
+  port.value = e.port ?? defaultPort(kind.value)
   user.value = e.user ?? ''
   useKey.value = !!e.useKey
   pin.value = e.pin ?? ''
@@ -1882,7 +1884,8 @@ function snapshot() {
     fontFamily: fontFamily.value,
     interactive: interactive.value,
     numbered: numbered.value,
-    wrap: wrap.value
+    wrap: wrap.value,
+    bottomHeight: panelHeight.value
   }
 }
 function restoreOffline(item) {
@@ -1893,6 +1896,10 @@ function restoreOffline(item) {
   interactive.value = item.interactive
   numbered.value = item.numbered ?? numbered.value
   wrap.value = item.wrap
+  panelHeight.value =
+    Number.isFinite(item.bottomHeight) && item.bottomHeight > 0
+      ? Math.min(3000, Math.round(item.bottomHeight))
+      : 0
 }
 defineExpose({
   snapshot,

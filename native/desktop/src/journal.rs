@@ -398,6 +398,7 @@ impl Journal {
         if changed {
             self.commit_pending()?
         }
+        // flush_ms 为 0 时，每次读返回都落盘。读超时是 25 ms，持续有数据大约 40 次/秒。
         if self.dirty
             && self.last_flush.elapsed() >= Duration::from_millis(self.options.flush_ms.into())
         {
@@ -570,6 +571,22 @@ mod tests {
                 .len()
                 > 1024 * 1024
         );
+    }
+    #[test]
+    fn immediate_flush_writes_each_dirty_tick() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = SharedFiles::default();
+        let mut opts = options();
+        opts.flush_ms = 0;
+        opts.packet_ms = 0;
+        let mut j = Journal::new(opts, files.clone(), dir.path(), "COM7").unwrap();
+        j.receive(b"line\n").unwrap();
+        let path = files.lock().unwrap().parts[0].clone();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+        assert!(!j.tick().unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "RX line\n");
+        assert!(!j.tick().unwrap());
+        assert_eq!(fs::metadata(&path).unwrap().len(), "RX line\n".len() as u64);
     }
     #[test]
     fn timeout_change_preserves_pending_text() {

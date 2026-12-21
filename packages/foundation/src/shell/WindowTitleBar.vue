@@ -1,5 +1,7 @@
 <template>
-  <header class="window-titlebar">
+  <!-- Tauri 只认 data-tauri-drag-region；-webkit-app-region 是旧 Electron 属性，WKWebView 不生效。
+       deep 让标题文字和空白也能拖动，按钮等可点击元素默认拦截。 -->
+  <header class="window-titlebar" data-tauri-drag-region="deep">
     <div class="window-titlebar-left"><slot name="left" /></div>
     <div class="window-titlebar-right">
       <slot name="right" />

@@ -1,5 +1,10 @@
 import { expect, it } from 'vitest'
-import { splitRatio, workspaceState } from '../../native/desktop/ui/workspaceState.js'
+import {
+  splitEndpoint,
+  splitPartner,
+  splitRatio,
+  workspaceState
+} from '../../native/desktop/ui/workspaceState.js'
 
 const tools = { doc: '帮助', commands: '命令' }
 const serial = {
@@ -103,4 +108,35 @@ it('日志行编辑保留原始字节、时间和行号，不允许插入伪造�
   const row = { seq: 2, text: 'RX', time: '10:11' }
   editRow(row, 'note\r\n<b>')
   expect(row).toEqual({ seq: 2, text: 'RX', time: '10:11', edited: 'note <b>' })
+})
+
+it('分屏优先复用已连接标签，其次离线标签，没有其他标签时交给工作区新建占位', () => {
+  const first = { key: 1, connected: true, locked: true }
+  const offline = { key: 2, connected: false, locked: false }
+  const busy = { key: 3, connected: false, locked: true }
+  const connected = { key: 4, connected: true, locked: true }
+  expect(splitPartner([first, offline, busy, connected], 1)).toBe(connected)
+  expect(splitPartner([first, offline, busy], 1)).toBe(busy)
+  expect(splitPartner([first, offline], 1)).toBe(offline)
+  expect(splitPartner([first], 1)).toBeNull()
+})
+
+it('分屏占位按当前协议构造，串口和回环落到空端口串口占位', () => {
+  expect(splitEndpoint('ssh')).toEqual({ kind: 'ssh' })
+  expect(splitEndpoint('telnet')).toEqual({ kind: 'telnet' })
+  expect(splitEndpoint('tcp')).toEqual({ kind: 'tcp' })
+  expect(splitEndpoint('udp')).toEqual({ kind: 'udp' })
+  for (const kind of ['com', 'loop', undefined]) {
+    expect(splitEndpoint(kind)).toEqual({ kind: 'serial', name: '' })
+  }
+})
+
+it('底栏拖动高度随工作区保存，非法值回退自动高度', () => {
+  const make = (bottomHeight: unknown) =>
+    workspaceState({ tabs: [{ ...serial, bottomHeight }] }, tools)?.tabs[0]
+  expect(make(184)).toMatchObject({ bottomHeight: 184 })
+  expect(make(184.6)).toMatchObject({ bottomHeight: 185 })
+  expect(make(9000)).toMatchObject({ bottomHeight: 3000 })
+  for (const value of [0, -1, NaN, Infinity, '184', null])
+    expect(make(value)).not.toHaveProperty('bottomHeight')
 })

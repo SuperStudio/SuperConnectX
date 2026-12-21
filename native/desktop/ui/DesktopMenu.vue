@@ -4,6 +4,8 @@ import { editableLog } from './journalEdit'
 import { blackTerminal } from './terminalTheme'
 import logoImage from '@renderer/assets/icon.png'
 defineProps({ hasTabs: Boolean })
+// macOS 红绿灯叠在内容上。留出按钮宽度，菜单才不会被挡住。
+const mac = /Mac/.test(navigator.platform)
 const emit = defineEmits(['action'])
 const heading = { 文件: 'file', 编辑: 'edit', 工具: 'tools', 视图: 'view', 帮助: 'help' }
 const menus = {
@@ -159,7 +161,7 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <div class="titlebar-left">
+  <div class="titlebar-left" :class="{ 'is-mac': mac }">
     <div class="app-logo"><img class="logo-img" :src="logoImage" alt="" /></div>
     <div class="app-title">SuperConnectX</div>
     <div v-for="name in Object.keys(menus)" :key="name" class="menu-button">

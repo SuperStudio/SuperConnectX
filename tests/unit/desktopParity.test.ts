@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { SETTINGS_INDEX } from '../../apps/superconnectx/src/renderer/src/features/settings/settingsIndex'
 import { enabled } from '../../native/desktop/ui/settingsSupport.js'
@@ -73,6 +75,19 @@ it('原生菜单按端口状态启用操作，取消或失败后释放资源', a
   }
 })
 
+it('立即写入按 25 ms 读超时说明写盘频率，中英文一致', async () => {
+  const zh = (await import('../../apps/superconnectx/src/renderer/src/locales/lang/zh-CN.json'))
+    .default.logSettings.logWriteIntervalImmediateIntro
+  const en = (await import('../../apps/superconnectx/src/renderer/src/locales/lang/en-US.json'))
+    .default.logSettings.logWriteIntervalImmediateIntro
+  expect(zh).toContain('25 ms')
+  expect(zh).toContain('40 次')
+  expect(zh).not.toContain('100 次')
+  expect(en).toContain('25 ms')
+  expect(en).toContain('40 writes')
+  expect(en).not.toContain('100 times')
+})
+
 it('中英文菜单、FTP 与凭据选项保持一致', async () => {
   const zh = (await import('../../apps/superconnectx/src/renderer/src/locales/lang/zh-CN.json'))
     .default.desktop
@@ -91,4 +106,56 @@ it('中英文菜单、FTP 与凭据选项保持一致', async () => {
     expect(en[key]).not.toEqual(zh[key])
     expect(en[key]).toBeTruthy()
   }
+})
+
+// 复刻 Tauri 的 JSON Merge Patch（RFC 7396）：数组整体替换，不按元素合并。
+function mergePatch(target: unknown, patch: unknown): unknown {
+  const object = (value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null
+  const source = object(target)
+  const changes = object(patch)
+  if (!source || !changes) return structuredClone(patch)
+  const next: Record<string, unknown> = { ...source }
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null) delete next[key]
+    else next[key] = mergePatch(next[key], value)
+  }
+  return next
+}
+
+it('有效窗口配置保留标题、尺寸、隐藏启动和 macOS 红绿灯位置', () => {
+  const path = resolve('native/desktop/tauri.conf.json')
+  const base = JSON.parse(readFileSync(path, 'utf8'))
+  const platformPath = resolve('native/desktop/tauri.macos.conf.json')
+  let effective = structuredClone(base)
+  if (existsSync(platformPath))
+    effective = mergePatch(effective, JSON.parse(readFileSync(platformPath, 'utf8')))
+  // 平台配置若再拆成窗口片段，会整段换掉 windows 数组，标题和尺寸回落默认值。
+  expect(effective.app.windows[0]).toMatchObject({
+    title: 'SuperConnectX · 连接终端与日志检索',
+    width: 1040,
+    height: 680,
+    minWidth: 640,
+    minHeight: 440,
+    visible: false,
+    focus: false,
+    titleBarStyle: 'Overlay',
+    hiddenTitle: true,
+    trafficLightPosition: { x: 12, y: 17 }
+  })
+})
+
+it('隐藏原生标题栏后由 Tauri 拖动区域移动窗口，菜单和右侧控件仍可点击', () => {
+  const config = JSON.parse(readFileSync(resolve('native/desktop/tauri.conf.json'), 'utf8'))
+  const permissions = new Set<string>(
+    config.app.security.capabilities.flatMap((c: { permissions: string[] }) => c.permissions)
+  )
+  // Tauri 的拖动脚本调用 plugin:window|start_dragging / internal_toggle_maximize，需要显式授权。
+  expect(permissions.has('core:window:allow-start-dragging')).toBe(true)
+  expect(permissions.has('core:window:allow-internal-toggle-maximize')).toBe(true)
+  const titlebar = readFileSync(resolve('packages/foundation/src/shell/WindowTitleBar.vue'), 'utf8')
+  // -webkit-app-region 只在 Electron 生效；WKWebView 使用 data-tauri-drag-region。
+  expect(titlebar).toContain('data-tauri-drag-region="deep"')
 })

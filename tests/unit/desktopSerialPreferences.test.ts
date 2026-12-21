@@ -47,7 +47,7 @@ it('旧版快捷键补缺且不覆盖新版自定义键，兼容 Option+Z', asyn
     { action: 'Tab:newConnection', keys: ['Ctrl', 'R'] }
   ])
   const bindings = await shortcutStore.getShortcuts()
-  expect(bindings).toHaveLength(22)
+  expect(bindings).toHaveLength(25)
   expect(bindings).toEqual(
     expect.arrayContaining([
       { action: 'Tab:close', keys: ['Alt', 'Q'] },

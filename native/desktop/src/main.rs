@@ -23,6 +23,7 @@ mod startup;
 mod system;
 mod terminal_log;
 mod virtual_ports;
+mod window_state;
 use scx_core::serial;
 mod sessions;
 mod settings;
@@ -447,6 +448,18 @@ fn main() {
             finish_smoke
         ])
         .on_window_event(|window, event| {
+            // 移动和缩放连续触发，只更新待写状态并由后台线程限频落盘；关闭和销毁同步写最后状态。
+            if window.label() == "main" {
+                match event {
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                        window_state::remember(window.app_handle());
+                    }
+                    tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
+                        window_state::flush(window.app_handle());
+                    }
+                    _ => {}
+                }
+            }
             if matches!(
                 event,
                 tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(false)
@@ -482,7 +495,9 @@ fn main() {
                     app.get_webview_window("main").unwrap().show()?;
                 }
             } else {
-                app.get_webview_window("main").unwrap().show()?;
+                let window = app.get_webview_window("main").unwrap();
+                window_state::restore(app.handle());
+                window.show()?;
                 #[cfg(target_os = "macos")]
                 if let Ok(home) = app.path().home_dir() {
                     tauri::async_runtime::spawn_blocking(move || cli_path::register_mac(&home));
@@ -490,8 +505,16 @@ fn main() {
             }
             Ok(())
         })
-        .run(context)
-        .expect("SuperConnectX 无法启动");
+        .build(context)
+        .expect("SuperConnectX 无法启动")
+        .run(|app, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                window_state::flush(app);
+            }
+        });
 }
 
 #[cfg(test)]

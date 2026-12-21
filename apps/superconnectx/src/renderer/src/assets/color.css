@@ -290,9 +290,9 @@
   --backup-scrollbar-track: #252526;
 
   /* ---- 状态栏 ---- */
-  --statusbar-bg: #007acc;
-  --statusbar-text: white;
-  --statusbar-command-text: #e0e0e0;
+  --statusbar-bg: #252526;
+  --statusbar-text: #b5b5b5;
+  --statusbar-command-text: #d4d4d4;
 
   /* ---- 空状态 ---- */
   --empty-placeholder-bg: #1e1e1e;
@@ -317,8 +317,12 @@
   --shortcut-invalid-bg: rgba(244, 67, 54, 0.1);
 
   /* ---- 资源监控 ---- */
-  --monitor-bar-bg: #e0e0e055;
-  --monitor-text: #fff;
+  --monitor-bar-bg: #1e1e1e;
+  --monitor-text: #d4d4d4;
+  --monitor-text-bg: rgba(30, 30, 30, 0.82);
+  --monitor-low: #4caf50;
+  --monitor-mid: #ffc107;
+  --monitor-high: #f44336;
 
   /* ---- Message Box 关闭按钮 ---- */
   --msgbox-close-color: #94a3b8;
@@ -480,7 +484,7 @@
   --shadow-color-thumb: 0 0 2px rgba(0, 0, 0, 0.6);
 
   /* ---- Status Bar ---- */
-  --statusbar-bg-hover: #007acc;
+  --statusbar-bg-hover: #2a2d2e;
 
   /* ---- Sidebar Resizer ---- */
   --sidebar-resizer-hover: #409eff;
@@ -933,8 +937,8 @@
   --backup-scrollbar-track: #ffffff;
 
   /* ---- 状态栏 ---- */
-  --statusbar-bg: #007acc;
-  --statusbar-text: white;
+  --statusbar-bg: #f3f3f3;
+  --statusbar-text: #555555;
   --statusbar-command-text: #333333;
 
   /* ---- 空状态 ---- */
@@ -960,8 +964,12 @@
   --shortcut-invalid-bg: rgba(224, 64, 64, 0.08);
 
   /* ---- 资源监控 ---- */
-  --monitor-bar-bg: #33333322;
+  --monitor-bar-bg: #e4e4e4;
   --monitor-text: #333333;
+  --monitor-text-bg: rgba(228, 228, 228, 0.86);
+  --monitor-low: #4caf50;
+  --monitor-mid: #ffc107;
+  --monitor-high: #f44336;
 
   /* ---- Message Box 关闭按钮 ---- */
   --msgbox-close-color: #888888;
@@ -1122,7 +1130,7 @@
   --shadow-color-thumb: 0 0 2px rgba(0, 0, 0, 0.3);
 
   /* ---- Status Bar ---- */
-  --statusbar-bg-hover: #007acc;
+  --statusbar-bg-hover: #e8e8e8;
 
   /* ---- Sidebar Resizer ---- */
   --sidebar-resizer-hover: #2672d9;

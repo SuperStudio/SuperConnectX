@@ -73,6 +73,10 @@ export function workspaceState(input, tools) {
         ...(endpoint.kind === 'serial' && typeof item.numbered === 'boolean'
           ? { numbered: item.numbered }
           : {}),
+        // 底栏拖动后的高度属于布局状态；只接受整数像素，异常值回退为自动高度。
+        ...(Number.isFinite(item.bottomHeight) && item.bottomHeight > 0
+          ? { bottomHeight: Math.min(3000, Math.round(item.bottomHeight)) }
+          : {}),
         wrap: item.wrap !== false
       })
     }
@@ -89,4 +93,18 @@ export function workspaceState(input, tools) {
     direction: input.direction === 'column' ? 'column' : 'row',
     ratio: splitRatio(input.ratio)
   }
+}
+
+// 分屏的另一半优先复用已经连接的标签，其次才是离线标签；没有其他标签时由工作区新建占位。
+export function splitPartner(tabs, first) {
+  const others = tabs.filter((tab) => tab.key !== first)
+  return others.find((tab) => tab.connected) ?? others.find((tab) => tab.locked) ?? others[0] ?? null
+}
+
+// 新建分屏不默认回环：按当前标签协议生成待选择占位，不自动连接。
+// 串口和回环只预置串口协议并留空端口；SSH 占位由终端面板按协议补 22 端口。
+export function splitEndpoint(firstKind) {
+  return !firstKind || firstKind === 'com' || firstKind === 'loop'
+    ? { kind: 'serial', name: '' }
+    : { kind: firstKind }
 }

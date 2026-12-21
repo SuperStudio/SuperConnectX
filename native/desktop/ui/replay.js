@@ -1,4 +1,5 @@
 import { observeMenus } from './nativeMenu'
+import { shortcutPlatform } from './shortcuts'
 
 let menu
 export function replayMenus() {
@@ -185,13 +186,15 @@ export async function replayJournal(view, log, invoke) {
 
 // 用隐藏窗口中的真实 DOM 事件覆盖捕获阶段。按键冒泡到发送逻辑会造成回显计数不一致。
 export async function checkTerminalKeys(root, target, tick) {
+  // 默认缩放键跟随平台主修饰键：macOS 是 Command，Windows/Linux 是 Ctrl。
+  const primary = shortcutPlatform() === 'mac' ? { metaKey: true } : { ctrlKey: true }
   const modified = (key, code, extra = {}) => {
     if (
       target.dispatchEvent(
         new KeyboardEvent('keydown', {
           bubbles: true,
           cancelable: true,
-          ctrlKey: true,
+          ...primary,
           key,
           code,
           ...extra
@@ -213,7 +216,7 @@ export async function checkTerminalKeys(root, target, tick) {
   if (root.dataset.fontSize !== '14') throw Error('滚轮改变了终端字号')
   for (const [key, code, size, extra] of [
     ['+', 'Equal', '15', { shiftKey: true }],
-    ['-', 'Minus', '14', { ctrlKey: false, metaKey: true }],
+    ['-', 'Minus', '14', {}],
     ['=', 'Equal', '15'],
     ['0', 'Digit0', '14']
   ]) {

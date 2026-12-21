@@ -549,9 +549,29 @@ onMounted(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
     const usage = await fetchResources()
+    const monitor = document.querySelector('.resource-detail')
+    const fills = [...document.querySelectorAll('.resource-detail .monitor-fill')]
+    const widths = fills.map((bar) => Number.parseFloat(bar.style.width))
+    // 进度条的 span 必须是块级，否则宽度按内联元素计算为 0；文本也按固定条宽摆放。
+    const bars = [...document.querySelectorAll('.resource-detail .monitor-bar')]
+    const texts = [...document.querySelectorAll('.resource-detail .monitor-text')]
+    const barWidths = bars.map((bar) => bar.getBoundingClientRect().width)
+    const fillWidths = fills.map((fill) => fill.getBoundingClientRect().width)
     if (
       document.querySelectorAll('.resource-monitor .monitor-item').length !== 2 ||
-      ![usage.cpu, usage.memRate].every((n) => Number(n) >= 0 && Number(n) <= 100)
+      fills.length !== 2 ||
+      bars.length !== 2 ||
+      texts.length !== 2 ||
+      !monitor?.textContent.includes('/') ||
+      !widths.every((n) => n >= 0 && n <= 100) ||
+      ![usage.cpu, usage.memRate].every((n) => Number(n) >= 0 && Number(n) <= 100) ||
+      !barWidths.every((width) => width >= 100) ||
+      getComputedStyle(bars[0]).display === 'inline' ||
+      !fillWidths.every((width, index) => width >= 0 && width <= barWidths[index] + 0.5) ||
+      !texts.every((text, index) => {
+        const rect = text.getBoundingClientRect()
+        return rect.width > 0 && rect.width <= barWidths[index]
+      })
     )
       throw Error('资源监视异常')
     ok = true

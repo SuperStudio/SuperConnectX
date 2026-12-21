@@ -6,14 +6,27 @@
       type="button"
       :title="description"
       :aria-label="description"
-      @click="scope = (scope + 1) % 3"
+      @click="scope = nextScope(scope)"
     >
       <span class="scope">{{ scopes[scope] }}</span>
-      <span class="monitor-item">CPU {{ pct(selected.cpu) }}</span>
-      <span class="monitor-item">{{ memLabel }} {{ bytes(selected.memory) }}</span>
-      <span v-if="scope !== 2" class="system-total"
-        >全机 {{ pct(cpuPercent) }} / {{ pct(memPercent) }}</span
-      >
+      <span class="monitor-item cpu">
+        <span class="monitor-bar">
+          <span
+            class="monitor-fill"
+            :style="{ width: `${cpuMeter}%`, backgroundColor: progressColor(cpuShare) }"
+          />
+          <span class="monitor-text">{{ cpuCaption }}</span>
+        </span>
+      </span>
+      <span class="monitor-item mem">
+        <span class="monitor-bar">
+          <span
+            class="monitor-fill"
+            :style="{ width: `${memMeter}%`, backgroundColor: progressColor(selected.mem) }"
+          />
+          <span class="monitor-text">{{ memCaption }}</span>
+        </span>
+      </span>
     </button>
     <div v-else class="monitor-row">
       <div class="monitor-item">
@@ -42,16 +55,19 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-
-interface Sample {
-  cpu: number | string
-  memRate: number | string
-  appCpu?: number
-  appBytes?: number
-  usedBytes?: number
-  totalBytes?: number
-  processes?: number
-}
+import {
+  RESOURCE_SCOPES,
+  cpuCaption as formatCpuCaption,
+  cpuShare as formatCpuShare,
+  formatBytes,
+  memCaption as formatMemCaption,
+  meterWidth,
+  nextScope,
+  progressColor,
+  resourceMetrics,
+  toPercent,
+  type ResourceSample
+} from './resourceMonitor'
 /**
  * ResourceMonitor — 状态栏 CPU / 内存占用率监视条。
  *
@@ -62,7 +78,7 @@ interface Sample {
 const props = withDefaults(
   defineProps<{
     /** 数据源：返回 { cpu, memRate }（字符串或数字），由宿主桥接到主进程 */
-    fetcher: () => Promise<Sample> | Sample
+    fetcher: () => Promise<ResourceSample> | ResourceSample
     showBreakdown?: boolean
     /** 轮询间隔（毫秒） */
     interval?: number
@@ -81,55 +97,50 @@ const props = withDefaults(
 const cpuUsage = ref<number | string>('0.00')
 const memRate = ref<number | string>('0.00')
 
-const toPercent = (value: number | string): number => {
-  const num = Number(value)
-  if (Number.isNaN(num) || num < 0) return 0
-  return Math.min(num, 100)
-}
-
 const cpuPercent = computed(() => toPercent(cpuUsage.value))
 const memPercent = computed(() => toPercent(memRate.value))
 
 // 点击切换统计范围。窄窗口只显示所选范围，悬停仍可看到所有读数。
-const sample = ref<Sample>()
-const scopes = ['应用', '其他', '全机']
+const sample = ref<ResourceSample>()
+const scopes = RESOURCE_SCOPES
 const scope = ref(0)
 const pct = (v: number) => (sample.value ? v.toFixed(1) + '%' : '—')
-const bytes = (v: number) =>
-  !sample.value
-    ? '—'
-    : v >= 1073741824
-      ? (v / 1073741824).toFixed(2) + ' GB'
-      : (v / 1048576).toFixed(1) + ' MB'
-const metrics = computed(() => {
-  const cpu = Number(sample.value?.appCpu ?? 0)
-  const memory = Number(sample.value?.appBytes ?? 0)
-  const used = Number(sample.value?.usedBytes ?? 0)
-  return [
-    { cpu, memory },
-    { cpu: Math.max(0, cpuPercent.value - cpu), memory: Math.max(0, used - memory) },
-    { cpu: cpuPercent.value, memory: used }
-  ]
-})
+const bytes = (v: number | undefined) => (sample.value ? formatBytes(v) : '—')
+const metrics = computed(() => resourceMetrics(sample.value, memPercent.value))
 const selected = computed(() => metrics.value[scope.value])
+const cpuShare = computed(() =>
+  formatCpuShare(selected.value.cpu, cpuPercent.value, scope.value === 2)
+)
+const cpuMeter = computed(() => meterWidth(cpuShare.value))
+const memMeter = computed(() => meterWidth(selected.value.mem))
+const cpuCaption = computed(() =>
+  formatCpuCaption(
+    props.cpuLabel,
+    selected.value.cpu,
+    cpuPercent.value,
+    scope.value === 2,
+    sample.value !== undefined
+  )
+)
+const memCaption = computed(() =>
+  formatMemCaption(
+    props.memLabel,
+    selected.value.memory,
+    sample.value?.totalBytes,
+    sample.value !== undefined
+  )
+)
 const description = computed(
   () =>
     metrics.value
       .map((m, i) => scopes[i] + '  CPU ' + pct(m.cpu) + '  内存 ' + bytes(m.memory))
       .join('\n') +
     '\n总内存 ' +
-    bytes(sample.value?.totalBytes ?? 0) +
+    bytes(sample.value?.totalBytes) +
     '，应用统计 ' +
     (sample.value?.processes ?? 0) +
     ' 个进程的常驻内存，共享页可能重复计算。其他为估算值。\n点击切换统计范围'
 )
-
-// 根据使用率返回不同颜色（<60 绿 / <80 黄 / 其余红）
-const progressColor = (value: number): string => {
-  if (value < 60) return '#4caf50'
-  if (value < 80) return '#ffc107'
-  return '#f44336'
-}
 
 let timer: ReturnType<typeof setInterval> | null = null
 
@@ -170,6 +181,7 @@ onUnmounted(() => {
 }
 
 .monitor-bar {
+  display: block;
   height: 18px;
   width: 100%;
   background-color: var(--monitor-bar-bg, var(--statusbar-bg, #2d2d30));
@@ -180,10 +192,10 @@ onUnmounted(() => {
 
 .monitor-fill {
   height: 100%;
-  transition: width 0.3s ease;
+  background: var(--monitor-low, #4caf50);
+  transition: width 0.8s cubic-bezier(0.16, 1, 0.3, 1);
   display: flex;
   align-items: center;
-  min-width: 2px;
 }
 
 .monitor-text {
@@ -194,13 +206,28 @@ onUnmounted(() => {
   margin-left: 5px;
   margin-right: 5px;
 }
+.resource-detail .monitor-text {
+  position: absolute;
+  inset: 0 auto 0 5px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0 3px;
+  border-radius: 3px;
+  /* 文字固定叠在填充层上方，加同色衬底避免黄/红填充上对比度不足。 */
+  background: var(--monitor-text-bg, var(--monitor-bar-bg, #2d2d30));
+  line-height: 16px;
+  pointer-events: none;
+  -webkit-font-smoothing: antialiased;
+}
 
 .resource-detail {
   display: flex;
   align-items: center;
   white-space: nowrap;
   height: 25px;
-  gap: 10px;
+  gap: 6px;
   color: inherit;
   padding: 0 5px;
   border: 0;
@@ -209,18 +236,26 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
+.resource-detail .monitor-item {
+  width: auto;
+  flex: none;
+}
+.resource-detail .monitor-item.cpu .monitor-bar {
+  width: 148px;
+}
+.resource-detail .monitor-item.mem .monitor-bar {
+  width: 196px;
+}
+.resource-detail .monitor-bar {
+  height: 16px;
+  background: var(--monitor-bar-bg, var(--statusbar-bg, #2d2d30));
+  box-shadow: inset 0 0 0 1px var(--border-secondary);
+}
 .resource-detail:hover {
-  background: var(--overlay-hover);
+  background: var(--statusbar-bg-hover, var(--overlay-hover));
 }
 .scope {
+  min-width: 2em;
   font-weight: 600;
-}
-.system-total {
-  opacity: 0.78;
-}
-@media (max-width: 960px) {
-  .system-total {
-    display: none;
-  }
 }
 </style>

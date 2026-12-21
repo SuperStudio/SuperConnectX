@@ -11,7 +11,9 @@
   height: 25px;
   display: flex;
   align-items: stretch;
-  background-color: var(--statusbar-bg-hover);
+  color: var(--statusbar-text);
+  background: var(--statusbar-bg, var(--bg-secondary));
+  border-top: 1px solid var(--border-primary);
 }
 
 .status-bar-left,

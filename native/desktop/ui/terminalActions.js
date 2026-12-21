@@ -1,3 +1,18 @@
+// 画面、读超时和文本日志落盘是三条独立间隔。
+// 读超时 25 ms（Rust 侧 WAIT）决定新数据何时进入状态；有变化时交互终端 33 ms、串口日志 66 ms 再绘一帧。
+// 文本日志默认 10 秒落盘（settings.js 的 logWriteInterval），0 表示每次读返回都写盘，持续有数据大约 40 次/秒。
+export const FRAME_MS = { interactive: 33, log: 66 }
+
+export function nextFrameDelay(changed, logMode) {
+  if (!changed) return 0
+  return logMode ? FRAME_MS.log : FRAME_MS.interactive
+}
+
+// 不带端口的离线布局按协议给默认端口。只有 SSH 用 22，避免分屏占位出现 127.0.0.1:23 的 SSH。
+export function defaultPort(kind) {
+  return kind === 'ssh' ? 22 : 23
+}
+
 // 串口和底部发送栏共享同一套封包规则。空白输入不发送，直接按键由 VT 单独处理。
 export function sendOptions(preset, hex, newline, crc) {
   if (!preset) return { hex, newline, crc }

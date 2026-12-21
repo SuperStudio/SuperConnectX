@@ -28,10 +28,15 @@
   --btn-secondary-hover: #4a4a4a;
   --btn-danger: #d32f2f;
   --btn-danger-hover: #e53935;
-  --statusbar-bg-hover: #007acc;
-  --statusbar-text: #ffffff;
-  --monitor-bar-bg: #e0e0e055;
-  --monitor-text: #fff;
+  --statusbar-bg: #252526;
+  --statusbar-bg-hover: #2a2d2e;
+  --statusbar-text: #b5b5b5;
+  --monitor-bar-bg: #1e1e1e;
+  --monitor-text: #d4d4d4;
+  --monitor-text-bg: rgba(30, 30, 30, 0.82);
+  --monitor-low: #4caf50;
+  --monitor-mid: #ffc107;
+  --monitor-high: #f44336;
 
   --text-sidebar-brand: #ffc107;
   --menu-bg-color: #2d2d2d;
@@ -126,10 +131,15 @@
   --btn-secondary-hover: #d4d4d4;
   --btn-danger: #d32f2f;
   --btn-danger-hover: #e53935;
-  --statusbar-bg-hover: #005fb8;
-  --statusbar-text: #ffffff;
-  --monitor-bar-bg: #33333322;
+  --statusbar-bg: #f3f3f3;
+  --statusbar-bg-hover: #e8e8e8;
+  --statusbar-text: #555555;
+  --monitor-bar-bg: #e4e4e4;
   --monitor-text: #333333;
+  --monitor-text-bg: rgba(228, 228, 228, 0.86);
+  --monitor-low: #4caf50;
+  --monitor-mid: #ffc107;
+  --monitor-high: #f44336;
 
   --text-sidebar-brand: #e6a817;
   --menu-bg-color: #ffffff;

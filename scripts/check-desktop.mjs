@@ -71,6 +71,24 @@ assert.equal(config.build.frontendDist, 'dist')
 assert.equal(config.version, '../../package.json')
 assert.equal(config.app.windows[0].visible, false)
 assert.equal(config.app.windows[0].focus, false)
+// 只有 macOS 使用系统红绿灯叠进菜单行。平台配置文件会整段替换 windows 数组，
+// 因此这些字段必须写在公共窗口对象，不能拆到 tauri.macos.conf.json。
+const mainWindow = config.app.windows[0]
+assert.equal(mainWindow.titleBarStyle, 'Overlay')
+assert.equal(mainWindow.hiddenTitle, true)
+assert.deepEqual(mainWindow.trafficLightPosition, { x: 12, y: 17 })
+assert.equal(mainWindow.visible, false)
+assert.equal(mainWindow.focus, false)
+assert.equal(mainWindow.decorations ?? true, true)
+assert.equal(mainWindow.width, 1040)
+assert.equal(mainWindow.height, 680)
+assert(!existsSync('native/desktop/tauri.macos.conf.json'), 'macOS 只覆盖窗口属性的配置应写在公共窗口对象')
+assert.equal(linuxConfig.app?.windows, undefined, 'Linux 不覆盖窗口装饰')
+// Overlay 隐藏原生标题栏后，拖动靠 Tauri 的 data-tauri-drag-region 和窗口授权；WKWebView 不认 -webkit-app-region。
+assert.match(read('packages/foundation/src/shell/WindowTitleBar.vue'), /data-tauri-drag-region="deep"/)
+const permissions = new Set(config.app.security.capabilities[0].permissions)
+assert(permissions.has('core:window:allow-start-dragging'), '缺少窗口拖动授权')
+assert(permissions.has('core:window:allow-internal-toggle-maximize'), '缺少标题栏双击缩放授权')
 assert.equal(
   pkg.version,
   read('native/desktop/Cargo.toml').match(/^version = "([^"]+)"/m)?.[1],
