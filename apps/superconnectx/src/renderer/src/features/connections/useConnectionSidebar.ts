@@ -7,6 +7,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 
 import { parseSerialPortType, serialPortTypes, type SerialPortType } from '../../../../shared/SerialPortType'
+import { canonical } from '../../../../shared/SerialPortName'
 export type { SerialPortType } from '../../../../shared/SerialPortType'
 
 export function getSerialPortDisplayName(path: string): string {
@@ -16,6 +17,42 @@ export function getSerialPortDisplayName(path: string): string {
 /** 系统调试口仍归入“其他”筛选，避免改变已保存的类型偏好。 */
 export function isSystemDebugPort(path: string): boolean {
   return /^\/dev\/(?:tty|cu)\.debug-console$/.test(path)
+}
+
+const serialConnectionTypes = new Set(['serial', 'com'])
+
+// 桌面端保存为 serial/host，旧版导出保存为 com/comName；优先采用明确的设备路径字段。
+function serialConnectionPath(connection: any): string {
+  for (const value of [connection.comName, connection.profile?.endpoint?.name, connection.host]) {
+    if (typeof value === 'string' && value) return value
+  }
+  return ''
+}
+
+// 枚举项和保存路径使用同一套规范化键：Windows 统一 COM 号大小写和命名空间，
+// macOS 成对 tty/cu 只归并到当前实际枚举到的 cu，保留独立 tty 节点。
+function serialPathKey(path: string, ports: SerialPortInfo[]): string {
+  if (/^(?:\\\\\.\\)?COM\d+$/i.test(path)) return path.replace(/^\\\\\.\\/, '').toUpperCase()
+  return canonical(path, ports)
+}
+
+function findSerialPort(path: string, ports: SerialPortInfo[]): SerialPortInfo | undefined {
+  const key = serialPathKey(path, ports)
+  return key ? ports.find(port => serialPathKey(port.path, ports) === key) : undefined
+}
+
+/** 已枚举且类型未勾选的串口连接从侧栏隐藏；离线或未知设备保留，已打开会话不受影响。 */
+export function isHiddenSerialConnection(
+  connection: any,
+  ports: SerialPortInfo[],
+  visibleTypes: SerialPortType[]
+): boolean {
+  if (!serialConnectionTypes.has(connection.connectionType)) return false
+  const path = serialConnectionPath(connection)
+  if (!path) return false
+  const port = findSerialPort(path, ports)
+  // 与 filteredSerialPorts 使用同一兜底类型，避免枚举项可见但对应连接被误藏或相反。
+  return !!port && !visibleTypes.includes(port.type ?? 'none')
 }
 
 // 显式注入桌面存储与设备枚举。无宿主时只提供内存中的过滤和排序。
@@ -28,7 +65,6 @@ export function useConnectionSidebar(host?: SidebarHost) {
   const { t } = useI18n()
   const connections = ref<any[]>([])
   const searchKeyword = ref('')
-  const filterConnection = ref<any[]>([])
   const serialPorts = ref<SerialPortInfo[]>([])
   const showConnectionList = ref(true)
   const showBottomPanel = ref(true)
@@ -44,16 +80,21 @@ export function useConnectionSidebar(host?: SidebarHost) {
 
   const visiblePortTypes = ref<SerialPortType[]>([...serialPortTypes])
 
-  const filterList = (): void => {
-    if (!searchKeyword.value) {
-      filterConnection.value = connections.value
-      return
-    }
+  const visibleConnections = computed(() =>
+    connections.value.filter(
+      connection => !isHiddenSerialConnection(connection, serialPorts.value, visiblePortTypes.value)
+    )
+  )
+  const hiddenConnectionCount = computed(
+    () => connections.value.length - visibleConnections.value.length
+  )
+  const filterConnection = computed(() => {
+    if (!searchKeyword.value) return visibleConnections.value
     const keyword = searchKeyword.value.toLowerCase()
-    filterConnection.value = connections.value.filter(item =>
+    return visibleConnections.value.filter(item =>
       item.name?.toLowerCase().includes(keyword) || item.connectionType?.toLowerCase().includes(keyword) || item.host?.toLowerCase().includes(keyword) || String(item.port).includes(keyword)
     )
-  }
+  })
   const filteredSerialPorts = computed(() => {
     const keyword = searchKeyword.value.toLowerCase()
     let ports = serialPorts.value.filter(port => visiblePortTypes.value.includes(port.type ?? 'none'))
@@ -161,7 +202,6 @@ export function useConnectionSidebar(host?: SidebarHost) {
   const toggleBottomPanel = (): void => { showBottomPanel.value = !showBottomPanel.value }
 
   watch([showConnectionList, showBottomPanel, serialPortExpanded, connectionGroupExpanded, sidebarWidth, connectionSortBy, connectionSortDir], saveSidebarState, { deep: true })
-  watch([connections, searchKeyword], filterList, { immediate: true, deep: true })
 
   /** 应用设置更新（settings-updated 事件 detail）中与侧栏展示相关的偏好 */
   const applySettings = (settings: {
@@ -177,5 +217,5 @@ export function useConnectionSidebar(host?: SidebarHost) {
     if ('showSerialPortDetails' in settings) showSerialPortDetails.value = !!settings.showSerialPortDetails
   }
 
-  return { connections, searchKeyword, filterConnection, serialPorts, showConnectionList, showBottomPanel, sidebarWidth, serialPortExpanded, showPortType, showSerialPortFriendlyName, showSerialPortDetails, connectionGroupExpanded, filteredSerialPorts, connectionGroups, connectionSortBy, connectionSortDir, handleSearch, loadConnections, loadSerialPorts, handleSerialPortsChanged, loadSidebarState, saveSidebarState, toggleConnectionList, toggleBottomPanel, parseSerialPortType, applySettings }
+  return { connections, searchKeyword, filterConnection, hiddenConnectionCount, serialPorts, showConnectionList, showBottomPanel, sidebarWidth, serialPortExpanded, showPortType, showSerialPortFriendlyName, showSerialPortDetails, connectionGroupExpanded, filteredSerialPorts, connectionGroups, connectionSortBy, connectionSortDir, handleSearch, loadConnections, loadSerialPorts, handleSerialPortsChanged, loadSidebarState, saveSidebarState, toggleConnectionList, toggleBottomPanel, parseSerialPortType, applySettings }
 }

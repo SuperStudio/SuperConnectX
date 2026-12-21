@@ -202,7 +202,7 @@
               </el-card>
             </div>
           </div>
-          <div v-if="Object.keys(connectionGroups).length === 0 && connections.length > 0" class="no-ports-tip">
+          <div v-if="Object.keys(connectionGroups).length === 0 && connections.length > (hiddenConnectionCount ?? 0)" class="no-ports-tip">
             {{ t('sidebar.noConnections') }}
           </div>
         </div>
@@ -250,6 +250,7 @@ const props = defineProps<{
   showSerialPortFriendlyName: boolean
   showSerialPortDetails: boolean
   connectionGroups: Record<string, any[]>
+  hiddenConnectionCount?: number
   connectionGroupExpanded: Record<string, boolean>
   serialRemarks: Record<string, string>
   connections: any[]

@@ -88,6 +88,7 @@ const {
   serialPorts,
   filteredSerialPorts,
   connectionGroups,
+  hiddenConnectionCount,
   connectionGroupExpanded,
   connectionSortBy,
   connectionSortDir,
@@ -219,6 +220,7 @@ defineExpose({
     :show-serial-port-friendly-name="preferences.showSerialPortFriendlyName"
     :show-serial-port-details="preferences.showSerialPortDetails"
     :connection-groups="connectionGroups"
+    :hidden-connection-count="hiddenConnectionCount"
     :connection-group-expanded="connectionGroupExpanded"
     :serial-remarks="remarks"
     :connections="connections"

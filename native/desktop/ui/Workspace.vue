@@ -1043,6 +1043,39 @@ async function smoke() {
       panels.get(port.key).snapshot().endpoint.baud !== 230400
     )
       throw Error('断开后重连未复用原标签或未应用新配置')
+    // 隐藏串口类型时，已保存的同设备连接从侧栏消失；离线配置保留，已打开会话不断开。
+    const savedSerial = { label: '串口配置', endpoint: { kind: 'serial', name: device, baud: 230400 } }
+    await changeProfiles('add', { profile: savedSerial })
+    await nextTick()
+    const previousPreferences = preferences.value
+    const connectionNames = () =>
+      [...document.querySelectorAll('.connection-card:not(.serial-port-card) .conn-name')].map(
+        (node) => node.textContent
+      )
+    try {
+      if (
+        !connectionNames().includes('串口配置') ||
+        !connectionNames().includes('测试端口')
+      )
+        throw Error('串口配置未出现在侧栏')
+      preferences.value = { ...previousPreferences, visiblePortTypes: [] }
+      await nextTick()
+      if (
+        connectionNames().includes('串口配置') ||
+        !connectionNames().includes('测试端口') ||
+        document.querySelector('.serial-port-card') ||
+        !port.connected
+      )
+        throw Error('隐藏串口类型后连接列表未同步或误断开')
+      preferences.value = previousPreferences
+      await nextTick()
+      if (!connectionNames().includes('串口配置') || !document.querySelector('.serial-port-card'))
+        throw Error('重新显示串口类型后连接未恢复')
+    } finally {
+      preferences.value = previousPreferences
+      await changeProfiles('delete', { label: '串口配置' })
+      await nextTick()
+    }
     await remove(port)
   }
   // 验证共享侧栏真实 DOM 与 Rust 配置同步，搜索结果和编辑动作跨标签可见。

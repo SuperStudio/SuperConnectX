@@ -25,6 +25,108 @@ it('filters hotplug results using the selected types without dropping enumerated
   expect(sidebar.serialPorts.value).toHaveLength(4)
 })
 
+describe('已保存串口连接跟随类型筛选隐藏', () => {
+  const names = (groups: Record<string, any[]>) =>
+    Object.values(groups).flat().map((item) => item.name)
+
+  it('隐藏枚举到的串口类型时移除对应连接，离线配置和其他协议保留', () => {
+    const sidebar = useConnectionSidebar()
+    sidebar.handleSerialPortsChanged([
+      { path: 'COM1', type: 'usb' },
+      { path: 'COM2', type: 'bluetooth' },
+      { path: 'COM3', type: 'virtual' }
+    ])
+    sidebar.connections.value = [
+      { id: 1, name: 'USB 连接', connectionType: 'serial', host: 'COM1' },
+      { id: 2, name: '蓝牙连接', connectionType: 'serial', host: 'COM2' },
+      { id: 3, name: '旧版蓝牙', connectionType: 'com', comName: 'COM2' },
+      { id: 4, name: '离线蓝牙', connectionType: 'serial', host: 'COM9' },
+      { id: 5, name: '网络连接', connectionType: 'tcp', host: 'COM2', port: 23 }
+    ]
+    expect(names(sidebar.connectionGroups.value)).toHaveLength(5)
+    expect(sidebar.hiddenConnectionCount.value).toBe(0)
+
+    sidebar.applySettings({ visiblePortTypes: ['usb'] })
+    expect(names(sidebar.connectionGroups.value)).toEqual(['USB 连接', '离线蓝牙', '网络连接'])
+    expect(sidebar.connectionGroups.value.serial).toHaveLength(2)
+    expect(sidebar.connectionGroups.value.com).toBeUndefined()
+    expect(sidebar.hiddenConnectionCount.value).toBe(2)
+
+    sidebar.handleSearch('蓝牙')
+    expect(names(sidebar.connectionGroups.value)).toEqual(['离线蓝牙'])
+    sidebar.handleSearch('COM2')
+    expect(names(sidebar.connectionGroups.value)).toEqual(['网络连接'])
+    sidebar.handleSearch('')
+
+    sidebar.applySettings({ visiblePortTypes: ['usb', 'bluetooth'] })
+    expect(names(sidebar.connectionGroups.value)).toHaveLength(5)
+    expect(sidebar.hiddenConnectionCount.value).toBe(0)
+
+    sidebar.applySettings({ visiblePortTypes: [] })
+    expect(names(sidebar.connectionGroups.value)).toEqual(['离线蓝牙', '网络连接'])
+    expect(sidebar.hiddenConnectionCount.value).toBe(3)
+  })
+
+  it('离线连接在重新枚举到隐藏类型时隐藏，漏扫后恢复显示', () => {
+    const sidebar = useConnectionSidebar()
+    sidebar.connections.value = [{ name: '蓝牙连接', connectionType: 'serial', host: 'COM2' }]
+    sidebar.applySettings({ visiblePortTypes: ['usb'] })
+    expect(names(sidebar.connectionGroups.value)).toEqual(['蓝牙连接'])
+    sidebar.handleSerialPortsChanged([{ path: 'COM2', type: 'bluetooth' }])
+    expect(names(sidebar.connectionGroups.value)).toEqual([])
+    expect(sidebar.hiddenConnectionCount.value).toBe(1)
+    sidebar.handleSerialPortsChanged([])
+    expect(names(sidebar.connectionGroups.value)).toEqual(['蓝牙连接'])
+  })
+
+  it.each([
+    [
+      'Windows 命名空间 COM 号',
+      [{ path: 'COM10', type: 'bluetooth' }],
+      { connectionType: 'serial', host: String.raw`\\.\COM10` },
+      true
+    ],
+    [
+      '小写保存 COM 号',
+      [{ path: String.raw`\\.\COM10`, type: 'bluetooth' }],
+      { connectionType: 'serial', host: 'com10' },
+      true
+    ],
+    [
+      'macOS 成对 tty 归并到 cu',
+      [{ path: '/dev/cu.usb-pair', type: 'bluetooth' }],
+      { connectionType: 'serial', host: '/dev/tty.usb-pair' },
+      true
+    ],
+    [
+      'macOS 独立 tty 不匹配未枚举 cu',
+      [{ path: '/dev/tty.standalone', type: 'bluetooth' }],
+      { connectionType: 'serial', host: '/dev/cu.standalone' },
+      false
+    ],
+    [
+      '桌面配置 profile 字段',
+      [{ path: 'COM2', type: 'bluetooth' }],
+      { connectionType: 'serial', profile: { endpoint: { kind: 'serial', name: 'COM2' } } },
+      true
+    ],
+    [
+      '旧版 comName 字段',
+      [{ path: 'COM2', type: 'bluetooth' }],
+      { connectionType: 'com', comName: 'COM2' },
+      true
+    ]
+  ])('%s 按规范化路径匹配', (_, ports, connection, hidden) => {
+    const sidebar = useConnectionSidebar()
+    sidebar.handleSerialPortsChanged(ports as SerialPortInfo[])
+    sidebar.connections.value = [{ id: 1, name: '连接', ...connection }]
+    sidebar.applySettings({ visiblePortTypes: ['usb'] })
+    expect(
+      sidebar.connectionGroups.value.serial ?? sidebar.connectionGroups.value.com ?? []
+    ).toHaveLength(hidden ? 0 : 1)
+  })
+})
+
 function filterConnections(connections: any[], keyword: string): any[] {
   if (!keyword) return connections
   const lower = keyword.toLowerCase()
