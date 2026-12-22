@@ -30,6 +30,10 @@ fn flush_interval() -> u32 {
 fn tx_prefix() -> String {
     "SEND>>>>>>>>>>>>>".into()
 }
+// 仅用于旧配置缺失字段或导入缺项；已有设置中的 -1/0/1000/3000/10000 始终按用户值保留。
+fn default_history_tier() -> i32 {
+    3_000
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -53,6 +57,7 @@ pub struct Settings {
     backup_interval: u32,
     #[serde(default = "default_true")]
     auto_check_update: bool,
+    #[serde(default = "default_history_tier")]
     terminal_history_lines: i32,
     #[serde(default = "crate::journal::default_display")]
     max_display_text: u32,
@@ -399,4 +404,49 @@ fn custom_rates_survive_upgrade_but_not_explicit_deletion() {
     next.supported_baud_rates = vec![250000, 115200, 115200];
     update(&path, Some(next), None).unwrap();
     assert_eq!(load().supported_baud_rates, [115200, 250000]);
+}
+
+#[test]
+fn missing_history_uses_default_tier_and_explicit_tiers_survive_upgrade() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let base = json!({
+        "language": "zh-CN",
+        "autoScrollOnFocus": true,
+        "autoScrollAfterSend": false,
+        "clearInputAfterSend": false,
+        "supportedBaudRates": [9600],
+        "visiblePortTypes": ["usb"],
+        "showPortType": true,
+        "showSerialPortFriendlyName": true,
+        "showSerialPortDetails": false
+    });
+    // 缺失字段（旧配置或裁剪后的导入包）使用新安装默认的 3,000 行档位。
+    let defaults: Settings = serde_json::from_value(base.clone()).unwrap();
+    assert_eq!(defaults.terminal_history_lines, 3_000);
+    assert!(defaults.validate().is_ok());
+    // 已保存的自动档和固定档位都是用户选择，升级时不能因为新默认值被改写。
+    for tier in [-1, 0, 1000, 3000, 10000] {
+        let mut saved = base.clone();
+        saved["terminalHistoryLines"] = json!(tier);
+        fs::write(&path, saved.to_string()).unwrap();
+        let previous: Settings = serde_json::from_value(saved).unwrap();
+        assert_eq!(previous.terminal_history_lines, tier);
+        let loaded = update(
+            &path,
+            None,
+            Some((serde_json::from_value(base.clone()).unwrap(), json!({}))),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(loaded.terminal_history_lines, tier);
+    }
+    // 自定义仍受档位白名单保护，防止设置页输入异常值。
+    let mut invalid = base.clone();
+    invalid["terminalHistoryLines"] = json!(500);
+    assert!(serde_json::from_value::<Settings>(invalid)
+        .unwrap()
+        .validate()
+        .is_err());
 }

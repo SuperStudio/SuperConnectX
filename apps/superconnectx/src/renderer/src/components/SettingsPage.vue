@@ -69,9 +69,13 @@
                 <span class="label-text">{{ t('basicSettings.terminalHistoryLines') }}</span>
                 <span class="label-desc">{{ t('basicSettings.terminalHistoryLinesDesc') }}</span>
               </div>
-              <select v-model="settings.terminalHistoryLines" style="width: 120px">
+              <select
+                v-model="settings.terminalHistoryLines"
+                style="width: 120px"
+                aria-label="终端回滚行数"
+              >
                 <option v-if="props.store" :value="-1">{{ t('basicSettings.autoHistory') }}</option>
-                <option v-for="n in [0, 1000, 3000, 10000]" :key="n" :value="n">{{ String(n) }}</option>
+                <option v-for="n in TERMINAL_HISTORY_FIXED_TIERS" :key="n" :value="n">{{ String(n) }}</option>
               </select>
             </SettingItem>
             <SettingItem v-if="!props.enabled || props.enabled('basic.maxDisplayText')" id="basic.maxDisplayText">
@@ -700,6 +704,7 @@ const { t } = useI18n()
 // 设置搜索：提供过滤上下文，由 SettingGroup / SettingItem 消费
 // 不同宿主共享表单、搜索和序列化保存逻辑。仅展示当前宿主可执行的选项。
 import {parseBaud} from '../features/connections/serialForm'
+import { TERMINAL_HISTORY_FIXED_TIERS } from '../../../shared/TerminalHistory'
 const props = defineProps<{
   mcp?: Pick<Window['mcpApi'],'getSkillInstallInfo'|'rotateToken'|'saveSettings'> & {
     status: () => Promise<{ settings: Awaited<ReturnType<Window['mcpApi']['getSettings']>>; enabled: boolean; endpoint: string|null; token:string|null }>

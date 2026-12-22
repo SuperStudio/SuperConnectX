@@ -93,13 +93,6 @@ export function historyMatches(list, draft) {
   return list.filter((item) => item.toLowerCase().includes(query))
 }
 
-// -1 表示按主线的显示容量换算。显式 0 关闭回滚，不能被默认值覆盖。
-export function scrollbackLines(limit, mb) {
-  if (limit !== -1) return limit
-  const size = Number.isFinite(mb) && mb > 0 ? mb : 30
-  return Math.max(10000, Math.min(200000, Math.round(size * 4000)))
-}
-
 // 断线 → 有限退避 → 核对原连接 → 尝试重连。关页、手动操作和改目标均使旧任务失效。
 export function createReconnect(eligible, attempt) {
   let generation = 0,

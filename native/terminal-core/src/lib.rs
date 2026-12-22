@@ -1,11 +1,15 @@
 //! 每个标签独占一个 VT 状态机。滚动历史留在 Rust，前端按绘制节奏只取可见行。
 use alacritty_terminal::{
     event::{Event, EventListener},
-    grid::{Dimensions, Scroll},
+    grid::{Dimensions, Row, Scroll},
     index::{Column, Direction, Line, Point, Side},
     selection::{Selection, SelectionType},
     term::search::{RegexIter, RegexSearch},
-    term::{cell::Flags, test::TermSize, Config, Term, TermMode},
+    term::{
+        cell::{Cell, Flags},
+        test::TermSize,
+        Config, Term, TermMode,
+    },
     vte::ansi::{Color, CursorShape, NamedColor, Processor},
 };
 use std::sync::{Arc, Mutex};
@@ -29,12 +33,35 @@ pub struct InputState {
     pub alternate: bool,
 }
 
+const MIN_AUTO_HISTORY: u32 = 1_000;
+const MAX_AUTO_HISTORY: u32 = 10_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HistoryBudget {
+    // 显式档位和旧调用方固定行数，resize 不改变上限。
+    Fixed,
+    // 按显示容量（MiB）和当前列宽计算，resize 时重新套用。
+    Display(u32),
+}
+
 pub struct EmbeddedTerminal {
     term: Term<Replies>,
     parser: Processor,
     whole_word: bool,
     search: std::cell::RefCell<Option<RegexSearch>>,
     replies: Replies,
+    budget: HistoryBudget,
+    history_limit: u32,
+}
+
+// 自动回滚的唯一换算规则。显示容量（MiB）按实际列宽和网格行开销折算行数，
+// 限制在固定档位 1,000 至 10,000 之间；不要在前端另写一份估算公式。
+pub fn auto_history_lines(max_display_text: u32, cols: u32) -> u32 {
+    let cols = u64::from(cols.clamp(2, 512));
+    let row_bytes =
+        cols * std::mem::size_of::<Cell>() as u64 + std::mem::size_of::<Row<Cell>>() as u64;
+    let bytes = u64::from(max_display_text) * 1024 * 1024;
+    (bytes / row_bytes).clamp(MIN_AUTO_HISTORY as u64, MAX_AUTO_HISTORY as u64) as u32
 }
 
 // 0..255 表示调色板，256/257 跟随主题，真彩色使用第 25 位标记。
@@ -64,9 +91,10 @@ impl EmbeddedTerminal {
 
     // 限制的是可回看的网格行，不截断录制的原始字节。
     pub fn with_history(lines: u32) -> Self {
+        let limit = lines.min(200_000);
         let replies = Replies::default();
         let config = Config {
-            scrolling_history: lines.min(200_000) as usize,
+            scrolling_history: limit as usize,
             ..Default::default()
         };
         Self {
@@ -75,15 +103,64 @@ impl EmbeddedTerminal {
             whole_word: false,
             search: Default::default(),
             replies,
+            budget: HistoryBudget::Fixed,
+            history_limit: limit,
+        }
+    }
+
+    // 初始网格为 80 列，打开会话后的首次 resize 会按实际列宽重算预算。
+    pub fn with_auto_history(max_display_text: u32) -> Self {
+        let mut terminal = Self::with_history(auto_history_lines(max_display_text, 80));
+        terminal.budget = HistoryBudget::Display(max_display_text);
+        terminal
+    }
+
+    // 桌面会话只传原始偏好，行数校验与换算统一由内核完成。
+    pub fn with_scrollback(history: i32, max_display_text: u32) -> Result<Self, String> {
+        match history {
+            -1 => Ok(Self::with_auto_history(max_display_text)),
+            0 | 1_000 | 3_000 | 10_000 => Ok(Self::with_history(history as u32)),
+            _ => Err("无效回滚行数".into()),
         }
     }
 
     // Electron 的设置异步到达，更新滚动区时保留首包、光标和已经解析的模式。
     pub fn set_history(&mut self, lines: u32) {
+        self.budget = HistoryBudget::Fixed;
+        self.apply_history(lines);
+    }
+
+    pub fn set_auto_history(&mut self, max_display_text: u32) {
+        self.budget = HistoryBudget::Display(max_display_text);
+        let (cols, _) = self.size();
+        self.apply_history(auto_history_lines(max_display_text, cols));
+    }
+
+    pub fn set_scrollback(&mut self, history: i32, max_display_text: u32) -> Result<(), String> {
+        match history {
+            -1 => {
+                self.set_auto_history(max_display_text);
+                Ok(())
+            }
+            0 | 1_000 | 3_000 | 10_000 => {
+                self.set_history(history as u32);
+                Ok(())
+            }
+            _ => Err("无效回滚行数".into()),
+        }
+    }
+
+    fn apply_history(&mut self, lines: u32) {
+        let limit = lines.min(200_000);
         self.term.set_options(Config {
-            scrolling_history: lines.min(200_000) as usize,
+            scrolling_history: limit as usize,
             ..Default::default()
         });
+        self.history_limit = limit;
+    }
+
+    pub fn history_limit(&self) -> u32 {
+        self.history_limit
     }
 
     // 绘制、选区和远端 PTY 共用实际网格尺寸，避免单独保存的列数与搜索坐标不一致。
@@ -93,10 +170,18 @@ impl EmbeddedTerminal {
     }
 
     pub fn resize(&mut self, cols: u32, rows: u32) {
-        self.term.resize(TermSize::new(
-            cols.clamp(2, 512) as usize,
-            rows.clamp(1, 256) as usize,
-        ));
+        let cols = cols.clamp(2, 512);
+        let rows = rows.clamp(1, 256);
+        // 变宽时 alacritty 会先把历史行逐行扩到新列数，再裁剪会短时间超预算。
+        // 自动预算须先按目标列宽收紧行数，再调整网格尺寸。
+        if let HistoryBudget::Display(max_display_text) = self.budget {
+            let lines = auto_history_lines(max_display_text, cols);
+            if lines != self.history_limit {
+                self.apply_history(lines);
+            }
+        }
+        self.term
+            .resize(TermSize::new(cols as usize, rows as usize));
     }
 
     pub fn write(&mut self, input: &[u8]) -> InputState {
@@ -541,6 +626,68 @@ mod tests {
         assert!(flags.app_cursor && flags.bracketed && flags.alternate);
         vt.write(b"\x1b[?1049l");
         assert!(vt.text(-1, -1).contains("中🚀"));
+    }
+
+    #[test]
+    fn automatic_history_formula_uses_grid_width_and_clamps() {
+        assert_eq!(auto_history_lines(30, 100), 10_000);
+        assert_eq!(auto_history_lines(30, 20), 10_000);
+        let wide = auto_history_lines(30, 512);
+        assert!((1_000..10_000).contains(&wide));
+        assert!(auto_history_lines(30, 100) > wide);
+        assert_eq!(auto_history_lines(0, 100), 1_000);
+        assert_eq!(auto_history_lines(1, 100), 1_000);
+        assert!(auto_history_lines(100, 512) > wide);
+        assert!(auto_history_lines(100, 512) <= 10_000);
+        assert_eq!(auto_history_lines(u32::MAX, 512), 10_000);
+        // 与 resize 相同的列数约束，避免异常列宽放大或除零。
+        assert_eq!(auto_history_lines(30, 0), auto_history_lines(30, 2));
+        assert_eq!(auto_history_lines(30, 4096), auto_history_lines(30, 512));
+    }
+
+    #[test]
+    fn automatic_history_budget_resizes_and_trims_history() {
+        let mut vt = EmbeddedTerminal::with_scrollback(-1, 30).unwrap();
+        assert_eq!(vt.history_limit(), 10_000);
+        vt.resize(40, 4);
+        vt.write(&b"x\r\n".repeat(12_000));
+        vt.scroll(200_000);
+        assert_eq!(vt.render_frame().offset, 10_000);
+        let wide = auto_history_lines(30, 512);
+        vt.resize(512, 4);
+        assert_eq!(vt.history_limit(), wide);
+        vt.scroll(200_000);
+        assert_eq!(vt.render_frame().offset, wide);
+        // 变宽后继续写入不能重新突破预算。
+        vt.write(&b"y\r\n".repeat(5_000));
+        vt.scroll(200_000);
+        assert_eq!(vt.render_frame().offset, wide);
+        vt.resize(40, 4);
+        assert_eq!(vt.history_limit(), 10_000);
+    }
+
+    #[test]
+    fn explicit_history_tiers_ignore_resize_and_auto_mode_can_be_restored() {
+        for limit in [0i32, 1_000, 3_000, 10_000] {
+            let mut vt = EmbeddedTerminal::with_scrollback(limit, 30).unwrap();
+            assert_eq!(vt.history_limit(), limit as u32);
+            vt.resize(512, 24);
+            assert_eq!(vt.history_limit(), limit as u32);
+        }
+        for history in [-2, -100, 1, 500, 50_000] {
+            assert!(EmbeddedTerminal::with_scrollback(history, 30).is_err());
+        }
+        let mut vt = EmbeddedTerminal::with_history(3_000);
+        vt.set_scrollback(-1, 30).unwrap();
+        assert_eq!(vt.history_limit(), 10_000);
+        vt.resize(512, 24);
+        assert_eq!(vt.history_limit(), auto_history_lines(30, 512));
+        vt.set_scrollback(1_000, 30).unwrap();
+        assert_eq!(vt.history_limit(), 1_000);
+        vt.resize(40, 24);
+        assert_eq!(vt.history_limit(), 1_000);
+        assert!(vt.set_scrollback(500, 30).is_err());
+        assert_eq!(vt.history_limit(), 1_000);
     }
 
     #[test]

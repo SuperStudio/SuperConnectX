@@ -9,6 +9,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import SerialLog from './SerialLog.vue'
 import { serialOption } from '../../../apps/superconnectx/src/shared/SerialPortName'
 import { serialPickerPorts, serialPortTypes } from '../../../apps/superconnectx/src/shared/SerialPortType'
+import {
+  DEFAULT_TERMINAL_HISTORY,
+  TERMINAL_HISTORY_POSITIVE_TIERS
+} from '../../../apps/superconnectx/src/shared/TerminalHistory'
 import { terminalTheme } from './terminalTheme'
 import { connectionState, stateText } from './connectionState'
 import { getDefaultTerminalFont, normalizeFontFamily } from '@renderer/utils/FontDetector'
@@ -17,7 +21,6 @@ import {
   createReconnect,
   decodeHistory,
   buildHex,
-  scrollbackLines,
   sendOptions,
   createLoop,
   nextFrameDelay,
@@ -62,7 +65,7 @@ import {
   terminalPaste
 } from '../../../apps/superconnectx/src/renderer/src/features/terminal/TerminalInput'
 const keyboard = ref(null),
-  history = ref(10000)
+  history = ref(DEFAULT_TERMINAL_HISTORY)
 let appCursor = false,
   bracketed = false
 import Profiles from './Profiles.vue'
@@ -949,7 +952,8 @@ function endpoint() {
 }
 function load(e, limit) {
   credential.value = 'once'
-  history.value = limit ?? props.defaultHistory ?? 10000
+  // 与设置页新安装默认一致，保留单个连接或工作区恢复的显式档位。
+  history.value = limit ?? props.defaultHistory ?? DEFAULT_TERMINAL_HISTORY
   password.value = ''
   kind.value = e.kind
   resetProtocol()
@@ -1062,7 +1066,9 @@ async function connect(manual = false) {
     // Windows 的隐藏测试没有 PTY。仅替换测试传输层，日志和发送仍走正式路径。
     endpoint:
       testing && target.kind === 'serial' && !ports.value.length ? { kind: 'loop' } : target,
-    history: scrollbackLines(history.value, preferences.value.maxDisplayText),
+    // 行数换算和 resize 重算由终端内核统一处理，界面只传偏好。
+    history: history.value,
+    maxDisplayText: preferences.value.maxDisplayText,
     record: record.value,
     size,
     journal
@@ -1720,6 +1726,7 @@ async function smoke() {
   testing = true
   await profiles.value.smoke()
   if (kind.value !== 'serial' || name.value !== 'fixture') throw Error('应用串口配置失败')
+  if (snapshot().history !== 3000) throw Error('新终端默认回滚行数不是 3,000')
   await refresh()
   await nextTick()
   if (
@@ -1800,7 +1807,9 @@ async function smoke() {
     ...Object.entries(local).map(([kind, port]) => ({ kind, port })),
     { kind: 'ssh', port: local.ssh, useKey: true }
   ]) {
-    history.value = 1000
+    // 这段录制流程沿用 16 批回显验证固定 1,000 行档位，避免改变录制样本。
+    const fixedHistory = 1000
+    history.value = fixedHistory
     interactive.value = true
     kind.value = device.kind
     name.value = device.name ?? ''
@@ -1946,7 +1955,7 @@ async function smoke() {
       }
       await view('scroll', 10000)
       const historyFrame = await draw()
-      if (historyFrame?.offset !== 1000)
+      if (historyFrame?.offset !== fixedHistory)
         throw Error('历史行数不一致 ' + device.kind + ' ' + historyFrame?.offset)
       await view('resize')
       await view('clear')
@@ -1956,6 +1965,55 @@ async function smoke() {
       await disconnect()
     }
   }
+  // 回滚档位和自动预算都由终端内核换算。界面只透传 history 与 maxDisplayText；
+  // 写入超过档位的行数，核对固定 3,000 行、自动小容量和大容量下的真实回看行数。
+  const restoreDisplay = preferences.value.maxDisplayText
+  const historyOffset = async ({ limit, maxDisplayText, batches }) => {
+    preferences.value.maxDisplayText = maxDisplayText
+    history.value = limit
+    kind.value = 'loop'
+    name.value = port.value = ''
+    record.value = false
+    interactive.value = true
+    hex.value = false
+    await connect()
+    try {
+      let expected = 0
+      for (let batch = 0; batch < batches; batch++) {
+        const text = `自动回滚${batch}\r\n`.repeat(128)
+        expected += new TextEncoder().encode(text).length
+        await send(text)
+        const deadline = performance.now() + 4000
+        for (;;) {
+          const f = await draw()
+          if (f?.error) throw Error(f.error)
+          if (f?.rx === expected) break
+          if (performance.now() >= deadline)
+            throw Error(`自动回滚批次 ${batch} 超时，期望 ${expected} B，实收 ${rx.value} B`)
+        }
+      }
+      await view('scroll', 100000)
+      const frame = await draw()
+      return frame?.offset ?? -1
+    } finally {
+      await disconnect()
+    }
+  }
+  try {
+    const fixed = await historyOffset({
+      limit: 3000,
+      maxDisplayText: restoreDisplay,
+      batches: 32
+    })
+    if (fixed !== 3000) throw Error('新终端默认 3,000 行档位未生效 ' + fixed)
+    const small = await historyOffset({ limit: -1, maxDisplayText: 1, batches: 32 })
+    const large = await historyOffset({ limit: -1, maxDisplayText: 100, batches: 32 })
+    if (small < 1000 || large > 10000 || large <= small)
+      throw Error('自动回滚未透传显示容量或内核预算未生效 ' + small + '/' + large)
+  } finally {
+    preferences.value.maxDisplayText = restoreDisplay
+  }
+  history.value = 3000
   // 在隔离的回环里通过 DOM 事件验证中文输入、方向键和 Ctrl+C。
   kind.value = 'loop'
   record.value = false
@@ -2422,7 +2480,7 @@ defineExpose({
         >
           <option :value="-1">{{ $t('desktop.fontAuto') }}</option>
           <option :value="0">仅当前屏</option>
-          <option v-for="n in [1000, 3000, 10000]" :key="n" :value="n">历史 {{ n }} 行</option>
+          <option v-for="n in TERMINAL_HISTORY_POSITIVE_TIERS" :key="n" :value="n">历史 {{ n }} 行</option>
         </select>
         <label
           v-if="kind !== 'serial' && kind !== 'loop' && preferences.enableLogStorage"

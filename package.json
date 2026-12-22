@@ -60,7 +60,7 @@
     "test:cx": "cargo test --locked --manifest-path native/cx/Cargo.toml --workspace",
     "verify:cx": "python3 -B scripts/python/cx_release.py verify",
     "verify:release": "npm run verify:cx && npm run test:parity && npm run verify:desktop && npm run verify:core && npm run verify:packaged",
-    "lint:desktop": "eslint native/desktop/ui vitest.desktop.config.ts scripts/desktop.mjs scripts/desktop-mcp.mjs scripts/tauri-fixtures.mjs \"tests/unit/desktop*.test.ts\" --max-warnings 0",
+    "lint:desktop": "eslint native/desktop/ui vitest.desktop.config.ts scripts/desktop.mjs scripts/desktop-ui-smoke.mjs scripts/desktop-mcp.mjs scripts/tauri-fixtures.mjs \"tests/unit/desktop*.test.ts\" --max-warnings 0",
     "lint:desktop:rust": "cargo clippy --release --locked --manifest-path native/desktop/Cargo.toml --all-targets -- -D warnings",
     "docs:tree": "node scripts/docs-tree.mjs",
     "docs:check": "node scripts/docs-tree.mjs --check",
@@ -93,6 +93,7 @@
     "test:e2e": "node scripts/desktop.mjs test",
     "test:parity": "vitest run --config vitest.parity.config.ts",
     "test:desktop:ui": "vitest run --config vitest.desktop.config.ts",
+    "test:desktop:window": "node scripts/desktop-ui-smoke.mjs",
     "test:desktop:suite": "npm run verify:desktop && npm run test:terminal-core && npm run test:e2e && npm run test:desktop && npm run lint:desktop:rust",
     "test:desktop": "cargo test --release --locked --manifest-path native/desktop/Cargo.toml",
     "check:desktop": "node scripts/check-desktop.mjs"

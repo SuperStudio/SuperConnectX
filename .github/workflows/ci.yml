@@ -109,10 +109,11 @@ jobs:
       - name: 伪串口长时间空闲、回显和退出回收
         if: runner.os != 'Windows'
         run: python -B scripts/python/test_serial_echo.py
-      - name: 桌面打包、隐藏窗口 MCP 回环及 Rust 会话回归
+      # verify:packaged → desktop.mjs package → scripts/desktop-ui-smoke.mjs 运行真实 WebView UI 回归。
+      - name: 桌面打包、隐藏窗口 UI 与 MCP 验收及 Rust 会话回归
         if: runner.os != 'Linux'
         run: npm run verify:packaged
-      - name: 桌面打包、Xvfb 窗口验收及 Rust 会话回归
+      - name: 桌面打包、Xvfb 隐藏窗口 UI 与 MCP 验收及 Rust 会话回归
         if: runner.os == 'Linux'
         # 只在本轮 Xvfb 内映射 GTK 窗口，让 WebKit 获得可进行真实命中测试的视口。
         run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- sh -c "SCX_LAB_DISPLAY=\$DISPLAY exec npm run verify:packaged"

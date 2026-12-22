@@ -35,6 +35,17 @@ impl EmbeddedTerminal {
     pub fn set_history(&mut self, lines: u32) {
         self.inner.set_history(lines)
     }
+    // 与桌面共用原始回滚偏好和自动预算规则，不使用前端换算的行数。
+    #[napi]
+    pub fn set_scrollback(&mut self, history: i32, max_display_text: u32) -> napi::Result<()> {
+        self.inner
+            .set_scrollback(history, max_display_text)
+            .map_err(napi::Error::from_reason)
+    }
+    #[napi]
+    pub fn history_limit(&self) -> u32 {
+        self.inner.history_limit()
+    }
     #[napi]
     pub fn resize(&mut self, cols: u32, rows: u32) {
         self.inner.resize(cols, rows)

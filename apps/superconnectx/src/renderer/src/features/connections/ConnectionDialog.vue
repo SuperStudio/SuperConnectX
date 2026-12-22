@@ -171,8 +171,9 @@
         </template>
       </template>
       <el-form-item v-if="kind !== 'ftp'" label="终端回滚">
-        <select v-model="history" :disabled="busy">
-          <option v-for="n in [0, 1000, 3000, 10000]" :key="n" :value="n">{{ n }} 行</option>
+        <select v-model="history" :disabled="busy" aria-label="终端回滚">
+          <option :value="-1">{{ t('basicSettings.autoHistory') }}</option>
+          <option v-for="n in TERMINAL_HISTORY_FIXED_TIERS" :key="n" :value="n">{{ n }} 行</option>
         </select>
       </el-form-item>
       <el-form-item v-if="connectionId && kind !== 'ssh' && kind !== 'ftp'" label="MCP 连接 ID"
@@ -193,6 +194,10 @@ import { ref, watch, computed } from 'vue'
 import BaudRatePicker from './BaudRatePicker.vue'
 import { canonical, serialName, serialOption } from '../../../../shared/SerialPortName'
 import { serialPortTypes, serialPickerPorts, type SerialPortType } from '../../../../shared/SerialPortType'
+import {
+  DEFAULT_TERMINAL_HISTORY,
+  TERMINAL_HISTORY_FIXED_TIERS
+} from '../../../../shared/TerminalHistory'
 import {
   flowOptions,
   portFields,
@@ -234,7 +239,7 @@ const props = withDefaults(
     portLabel: serialName,
     showFriendlyName: true,
     visiblePortTypes: () => [...serialPortTypes],
-    defaultHistory: 10000
+    defaultHistory: DEFAULT_TERMINAL_HISTORY
   }
 )
 const emit = defineEmits(['submit', 'refresh'])
@@ -254,7 +259,7 @@ const kind = ref<Kind>('serial'),
   useKey = ref(false)
 const port = ref<number | string>(23),
   baud = ref<number | string>(9600),
-  history = ref(10000)
+  history = ref(DEFAULT_TERMINAL_HISTORY)
 const visiblePorts = computed(() =>
   serialPickerPorts(props.ports, props.visiblePortTypes, name.value)
 )

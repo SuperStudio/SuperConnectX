@@ -1,5 +1,9 @@
 import { ref } from 'vue'
 import { i18n } from '@renderer/locales'
+import {
+  DEFAULT_TERMINAL_HISTORY,
+  TERMINAL_HISTORY_FIXED_TIERS
+} from '../../../apps/superconnectx/src/shared/TerminalHistory'
 const defaults = {
   language: 'zh-CN',
   minimizeToTray: false,
@@ -16,7 +20,8 @@ const defaults = {
   notificationDuration: 3000,
   logFileName: '%C-%Y%MM%DD-%hh%mm%ss',
   syntaxRuleGroups: [],
-  terminalHistoryLines: -1,
+  // 新安装默认固定 3,000 行，显著低于自动档位常见的 10,000 行；仍保留自动档和全部固定档位供用户覆盖。
+  terminalHistoryLines: DEFAULT_TERMINAL_HISTORY,
   autoScrollOnFocus: true,
   autoScrollAfterSend: false,
   clearInputAfterSend: false,
@@ -68,7 +73,7 @@ export async function loadSettings(persist) {
   setInterval(maintain, 3600000)
   // 仅在第一次升级时接收预览版的回滚设置，已保存的设置优先。
   const history = localStorage.getItem('scx.history')
-  if (!saved && history !== null && [0, 1000, 3000, 10000].includes(Number(history)))
+  if (!saved && history !== null && TERMINAL_HISTORY_FIXED_TIERS.includes(Number(history)))
     preferences.value.terminalHistoryLines = Number(history)
   const last = localStorage.getItem('scx.settingsCategory')
   category = ['serial', 'history', 'log', 'mcp', 'syntax', 'backup'].includes(last) ? last : 'basic'

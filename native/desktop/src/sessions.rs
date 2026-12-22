@@ -21,6 +21,17 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
 const MAX_SESSIONS: usize = 32;
+// 与设置页新安装默认档位一致；偏好正常路径由界面显式传入，缺失时保留可控内存回退。
+const DEFAULT_HISTORY: i32 = 3_000;
+const DEFAULT_MAX_DISPLAY_TEXT: u32 = 30;
+
+fn scrollback_preferences(history: Option<i32>, max_display_text: Option<u32>) -> (i32, u32) {
+    (
+        history.unwrap_or(DEFAULT_HISTORY),
+        max_display_text.unwrap_or(DEFAULT_MAX_DISPLAY_TEXT),
+    )
+}
+
 static NEXT: AtomicU32 = AtomicU32::new(1);
 type Result<T> = std::result::Result<T, String>;
 #[derive(Default)]
@@ -432,7 +443,8 @@ pub async fn session_open(
     state: State<'_, Sessions>,
     endpoint: Endpoint,
     manual: Option<bool>,
-    history: Option<u32>,
+    history: Option<i32>,
+    max_display_text: Option<u32>,
     record: bool,
     journal: Option<journal::Options>,
     size: [u32; 2],
@@ -451,6 +463,8 @@ pub async fn session_open(
         if state.lock().map_err(err)?.active.len() >= MAX_SESSIONS {
             return Err(format!("最多同时连接 {MAX_SESSIONS} 路"));
         }
+        let (history, max_display_text) = scrollback_preferences(history, max_display_text);
+        let grid = EmbeddedTerminal::with_scrollback(history, max_display_text).map_err(err)?;
         let sample = if record && is_smoke() {
             Some(tempfile::tempdir().map_err(err)?)
         } else {
@@ -535,7 +549,7 @@ pub async fn session_open(
             recent: keep_recent.then(Default::default),
             journal,
             codec,
-            grid: EmbeddedTerminal::with_history(history.unwrap_or(10000)),
+            grid,
             revision: 1,
             ..Default::default()
         };
@@ -911,6 +925,14 @@ pub async fn session_close(state: State<'_, Sessions>, id: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_defaults_match_new_terminal_tier_and_allow_overrides() {
+        assert_eq!(scrollback_preferences(None, None), (DEFAULT_HISTORY, 30));
+        for tier in [-1, 0, 1000, 3000, 10000] {
+            assert_eq!(scrollback_preferences(Some(tier), Some(50)), (tier, 50));
+        }
+    }
 
     #[test]
     fn existing_log_is_untouched() {

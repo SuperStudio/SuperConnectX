@@ -163,3 +163,10 @@ it('底栏拖动高度随工作区保存，非法值回退自动高度', () => {
   for (const value of [0, -1, NaN, Infinity, '184', null])
     expect(make(value)).not.toHaveProperty('bottomHeight')
 })
+
+it('工作区保留每个连接的回滚档位，含自动档和 3,000 行默认档', () => {
+  const make = (history: unknown) =>
+    workspaceState({ tabs: [{ ...serial, history }] }, tools)?.tabs[0].history
+  for (const tier of [-1, 0, 1000, 3000, 10000]) expect(make(tier)).toBe(tier)
+  for (const value of [500, 20000, '3000', null, undefined]) expect(make(value)).toBeUndefined()
+})

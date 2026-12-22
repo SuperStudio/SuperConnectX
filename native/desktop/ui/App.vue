@@ -274,6 +274,7 @@ onMounted(async () => {
       const book = await changeBook({ action: 'list' })
       ok =
         preferences.value.visiblePortTypes.at(-1) === 'usb' &&
+        preferences.value.terminalHistoryLines === 3000 &&
         preferences.value.supportedBaudRates.at(-1) === 3000000 &&
         !preferences.value.supportedBaudRates.includes(9600) &&
         book.groups.length === 1 &&
@@ -378,6 +379,45 @@ onMounted(async () => {
       if (performance.now() > limit) return
       await new Promise((resolve) => setTimeout(resolve, 25))
     }
+    detail = '终端回滚选项或默认 3,000 行异常'
+    // 第二项是串口分类；切回第一项基本设置，等待终端回滚下拉挂载后再核对。
+    document.querySelector('.settings-nav .nav-item:nth-child(1)').click()
+    const historyDeadline = () => performance.now() + 6000
+    const historyWait = historyDeadline()
+    while (!document.querySelector('[data-setting-id="basic.terminalHistoryLines"] select')) {
+      if (performance.now() > historyWait) throw Error('基本设置页或终端回滚下拉未挂载')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    const historySelect = document.querySelector(
+      '[data-setting-id="basic.terminalHistoryLines"] select'
+    )
+    const historyValues = [...(historySelect?.options ?? [])].map((option) => option.value)
+    if (
+      !historySelect ||
+      historyValues.join(',') !== '-1,0,1000,3000,10000' ||
+      historySelect.value !== '3000' ||
+      !historySelect.options[0].textContent.trim()
+    )
+      throw Error(detail + ' ' + historySelect?.value + ' ' + historyValues.join(','))
+    // 实际修改一次并恢复，确认设置页选择会落盘且重新读取一致。
+    historySelect.value = '1000'
+    historySelect.dispatchEvent(new Event('change', { bubbles: true }))
+    const savedSmall = historyDeadline()
+    while (preferences.value.terminalHistoryLines !== 1000) {
+      if (performance.now() > savedSmall) throw Error('设置页回滚档位未同步')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    if ((await invoke('desktop_settings', { value: null })).terminalHistoryLines !== 1000)
+      throw Error('设置页回滚档位未保存')
+    historySelect.value = '3000'
+    historySelect.dispatchEvent(new Event('change', { bubbles: true }))
+    const savedDefault = historyDeadline()
+    while (preferences.value.terminalHistoryLines !== 3000) {
+      if (performance.now() > savedDefault) throw Error('设置页回滚档位未恢复')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    if ((await invoke('desktop_settings', { value: null })).terminalHistoryLines !== 3000)
+      throw Error('设置页恢复默认档位未保存')
     // 用打包后的资源实际打开 JSON 编辑器，防止裁剪其他语言服务时一并删掉 JSON。
     detail = '设置 JSON 编辑器无法加载'
     document.querySelector('.json-mode-toggle').click()

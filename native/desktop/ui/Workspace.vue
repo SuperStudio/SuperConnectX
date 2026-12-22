@@ -1089,6 +1089,19 @@ async function smoke() {
         !dialogOptions[0].includes('没有可显示的串口')
       )
         throw Error('新建连接串口下拉未跟随类型筛选 ' + JSON.stringify(dialogOptions))
+      const newHistory = document.querySelector('.connection-dialog select[aria-label="终端回滚"]')
+      const newHistoryValues = [...(newHistory?.options ?? [])].map((option) => option.value)
+      if (
+        !newHistory ||
+        newHistoryValues.join(',') !== '-1,0,1000,3000,10000' ||
+        newHistory.value !== '3000'
+      )
+        throw Error(
+          '新建连接终端回滚选项或默认 3,000 行异常 ' +
+            newHistory?.value +
+            ' ' +
+            newHistoryValues.join(',')
+        )
       document.querySelector('.connection-dialog .el-dialog__footer button:first-of-type').click()
       await nextTick()
       preferences.value = previousPreferences
@@ -1133,8 +1146,13 @@ async function smoke() {
     '.connection-dialog .el-dialog__footer button:first-of-type'
   )
   const field = document.querySelector('.connection-dialog .profile-name input')
+  const historySelect = document.querySelector('.connection-dialog select[aria-label="终端回滚"]')
+  if (!historySelect || historySelect.value !== '1000')
+    throw Error('编辑连接未保留单连接回滚档位 ' + historySelect?.value)
   field.value = '新名称'
   field.dispatchEvent(new Event('input', { bubbles: true }))
+  historySelect.value = '10000'
+  historySelect.dispatchEvent(new Event('change', { bubbles: true }))
   await nextTick()
   document.querySelector('.connection-dialog .submit-btn').click()
   while (document.querySelectorAll('.connection-card').length) {
@@ -1143,6 +1161,8 @@ async function smoke() {
   }
   await nextTick()
   if (document.querySelectorAll('.connection-card').length) throw Error('配置改名未同步')
+  if (profiles.value.find((p) => p.label === '新名称')?.history !== 10000)
+    throw Error('连接弹窗回滚档位未写入配置')
   await changeProfiles('delete', { label: '新名称' })
   // 从旧版导入的离线端口可以直接编辑。走实际表单，防止数字字段被浏览器转成字符串。
   await sidebar.value.edit(profiles.value.find((p) => p.label === '测试端口'))

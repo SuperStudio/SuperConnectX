@@ -5,7 +5,6 @@ import {
   createReconnect,
   decodeHistory,
   buildHex,
-  scrollbackLines,
   sendOptions,
   createLoop,
   nextFrameDelay,
@@ -173,18 +172,6 @@ it('循环发送快照保留每条命令的独立选项', async () => {
   const send = vi.fn().mockResolvedValue(false)
   await createLoop(vi.fn()).start([item], send)
   expect(send).toHaveBeenCalledWith(item)
-})
-
-it('自动回滚按显示容量换算且兼容旧行数及零回滚', () => {
-  for (const n of [0, 1000, 3000, 10000]) expect(scrollbackLines(n, 30)).toBe(n)
-  for (const [mb, expected] of [
-    [1, 10000],
-    [30, 120000],
-    [100, 200000],
-    [0, 120000],
-    [NaN, 120000]
-  ])
-    expect(scrollbackLines(-1, mb)).toBe(expected)
 })
 
 it('只重试未被取消的原连接，达到上限或连接成功即停止', async () => {
