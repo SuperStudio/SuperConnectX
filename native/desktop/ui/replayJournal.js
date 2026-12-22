@@ -32,46 +32,52 @@ export function journalHistoryRangeValid(hasFirstKept, hasPreviousEvicted) {
 export async function runJournalReplay(view, log, report) {
   const batchSize = JOURNAL_REPLAY_BATCH_SIZE
   const rows = createJournalRows(JOURNAL_REPLAY_ROWS)
+  const editor = view.getEditor()
+  const model = editor.getModel()
   const start = performance.now()
   for (let i = 0; i < rows.length; i += batchSize) {
     view.append(rows.slice(i, i + batchSize))
+    editor.render(true)
     if (!log.scrollHeight) throw Error('日志视图无有效布局')
   }
   const millis = Math.round(performance.now() - start)
-  const mounted = log.querySelectorAll('[data-seq]').length
-  if (!journalLastRowTextValid(log.querySelector('[data-seq="12000"]')?.textContent))
+  const mounted = log.querySelectorAll('.view-line').length
+  if (
+    !journalLastRowTextValid(model.getLineContent(model.getLineCount())) ||
+    !editor.getVisibleRanges().some((r) => r.endLineNumber === 10000)
+  )
     throw Error('回放末行丢失')
   await report({ rows: rows.length, batchSize, mounted, millis })
-  // 用内存接收复制结果，验证全选包含屏外历史，同时不触碰系统剪贴板。
-  log.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })
-  )
-  let text = ''
-  const copy = new Event('copy', { bubbles: true, cancelable: true })
-  Object.defineProperty(copy, 'clipboardData', {
-    value: {
-      setData: (_, value) => {
-        text = value
-      }
-    }
-  })
-  log.dispatchEvent(copy)
-  window.getSelection()?.removeAllRanges()
-  if (!copy.defaultPrevented || !journalCopyComplete(text)) throw Error('全选复制遗漏日志历史')
-  const [, count] = view.find('seq=4000', true, 0)
-  if (count !== 1 || log.querySelector('[data-seq="4000"] mark')?.textContent !== 'seq=4000')
-    throw Error('未能搜索和挂载屏外的历史行')
-  view.find('', false, 0)
-  view.top()
-  // 先查保留的首行；首行缺失时不再访问旧末行，保持与原短路断言顺序一致。
-  const hasFirstKept = log.querySelector('[data-seq="2001"]')
+  // 使用真实模型的全选范围，避免写入系统剪贴板。
+  editor.focus()
+  editor.trigger('keyboard', 'editor.action.selectAll', null)
+  if (!journalCopyComplete(model.getValueInRange(editor.getSelection())))
+    throw Error('全选遗漏日志历史')
+  const matches = model.findMatches('seq=4000', false, false, true, null, false)
+  if (matches.length !== 1) throw Error('未能搜索屏外历史')
+  editor.revealRangeInCenter(matches[0].range)
+  editor.render(true)
+  if (!editor.getVisibleRanges().some((r) => r.containsRange(matches[0].range)))
+    throw Error('未能挂载屏外历史')
+  const screen = log.closest('.screen')
+  const scroll = screen.querySelector('.scroll-wrapper')
+  const bounds = log.getBoundingClientRect()
+  const arrows = scroll.getBoundingClientRect()
+  if (arrows.right > bounds.right || arrows.bottom > bounds.bottom || !arrows.width)
+    throw Error('浮动滚动按钮超出日志输出区')
+  scroll.querySelector('.up-btn').click()
+  editor.render(true)
   if (
+    editor.getScrollTop() !== 0 ||
     !journalHistoryRangeValid(
-      hasFirstKept,
-      hasFirstKept ? log.querySelector('[data-seq="2000"]') : null
+      model.getLineContent(1).includes('seq=2001'),
+      model.getValue().includes('seq=2000\n')
     )
   )
-    throw Error('回放历史淘汰错误')
-  view.bottom()
+    throw Error('回放历史淘汰或浮动置顶错误')
+  scroll.querySelector('.down-btn').click()
+  editor.render(true)
+  if (!editor.getVisibleRanges().some((r) => r.endLineNumber === 10000))
+    throw Error('浮动按钮未返回日志末行')
   view.reset()
 }

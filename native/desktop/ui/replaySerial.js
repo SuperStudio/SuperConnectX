@@ -190,15 +190,17 @@ export function checkSerialLayout(root) {
     if (field.disabled) throw Error('连接后参数无法选择 ' + field.getAttribute('aria-label'))
     if (field.getBoundingClientRect().height !== 28) throw Error('底栏输入框高度不一致')
   }
-  const info = root.querySelector('.session-info')
+  const info = root.querySelector('.bottom-controls')
   if (
     sessionInfoOverlapsScreen(
       info.getBoundingClientRect().top,
       root.querySelector('.screen').getBoundingClientRect().bottom
     ) ||
-    !info.querySelector('.session-name').textContent.trim()
+    root.querySelector('.session-info') ||
+    !document.querySelector('.session-counters .rx') ||
+    !document.querySelector('.session-counters .tx')
   )
-    throw Error('端口名称缺失或状态遮挡终端')
+    throw Error('收发计数缺失或底栏遮挡终端')
 }
 
 // 用实际弹窗和配置文件覆盖非法输入、删除及新增，保持正在回显的串口参数不变。
@@ -267,7 +269,7 @@ export async function checkLiveSerial(root, tick, read) {
     if (
       baud.value !== String(before.baud) ||
       read().baud !== before.baud ||
-      !root.querySelector('.serial-error')
+      !document.querySelector('.notification-item.error')
     )
       throw Error('驱动拒绝后没有恢复波特率')
     if (navigator.userAgent.includes('Linux'))

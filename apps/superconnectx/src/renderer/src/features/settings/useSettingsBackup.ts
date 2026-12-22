@@ -1,5 +1,6 @@
+import { notify } from '../../notifications'
 import { ref, type Ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import type { SettingsTranslator } from './useSettingsPersistence'
 
 export interface SettingsBackupStorage {
@@ -81,14 +82,14 @@ export function useSettingsBackup(options: UseSettingsBackupOptions) {
       )
       const result = await storage.restoreBackup(selectedBackup.value)
       if (result.success) {
-        ElMessage.success(t('basicSettings.restoreSuccess', { date: selectedBackup.value }))
+        notify.success(t('basicSettings.restoreSuccess', { date: selectedBackup.value }))
         selectedBackup.value = null
       } else {
-        ElMessage.error(result.message || t('basicSettings.restoreFailed'))
+        notify.error(result.message || t('basicSettings.restoreFailed'))
       }
     } catch (error: unknown) {
       if (error !== 'cancel') {
-        ElMessage.error(t('basicSettings.restoreFailed'))
+        notify.error(t('basicSettings.restoreFailed'))
       }
     }
   }
@@ -109,14 +110,14 @@ export function useSettingsBackup(options: UseSettingsBackupOptions) {
       )
       const result = await storage.performBackup()
       if (result.success) {
-        ElMessage.success(t('basicSettings.manualBackupSuccess'))
+        notify.success(t('basicSettings.manualBackupSuccess'))
         await refreshBackupList()
       } else {
-        ElMessage.error(result.message || t('basicSettings.manualBackupFailed'))
+        notify.error(result.message || t('basicSettings.manualBackupFailed'))
       }
     } catch (error: unknown) {
       if (error !== 'cancel') {
-        ElMessage.error(t('basicSettings.manualBackupFailed'))
+        notify.error(t('basicSettings.manualBackupFailed'))
       }
     }
   }

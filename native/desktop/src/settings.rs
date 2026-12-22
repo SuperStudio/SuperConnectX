@@ -15,6 +15,12 @@ fn month() -> u32 {
 pub fn check_file(path: &Path) -> Result<(), String> {
     update(path, None, None).map(|_| ())
 }
+fn notice_position() -> String {
+    "corner".into()
+}
+fn system_notices() -> String {
+    "off".into()
+}
 fn notice_duration() -> u32 {
     3000
 }
@@ -33,6 +39,13 @@ fn tx_prefix() -> String {
 // 仅用于旧配置缺失字段或导入缺项；已有设置中的 -1/0/1000/3000/10000 始终按用户值保留。
 fn default_history_tier() -> i32 {
     3_000
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Channels {
+    app: bool,
+    system: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -65,6 +78,19 @@ pub struct Settings {
     auto_scroll_toast: bool,
     #[serde(default = "notice_duration")]
     notification_duration: u32,
+    #[serde(default = "notice_position")]
+    notification_position: String,
+    // 升级只继承原有应用内时长，旧配置不能自动开启系统横幅。
+    #[serde(default = "system_notices")]
+    system_notifications: String,
+    #[serde(default)]
+    notice_channels: std::collections::BTreeMap<String, Channels>,
+    #[serde(default = "default_true")]
+    notify_clear: bool,
+    #[serde(default = "default_true")]
+    notify_disconnect: bool,
+    #[serde(default = "default_true")]
+    notify_reconnect: bool,
     #[serde(default)]
     syntax_rule_groups: Vec<crate::syntax::Group>,
     #[serde(default = "crate::journal::default_template")]
@@ -112,7 +138,37 @@ impl Settings {
             || !(1..=365).contains(&self.backup_interval)
             || (!self.log_path.is_empty() && !Path::new(&self.log_path).is_absolute())
             || !(1..=100).contains(&self.max_display_text)
-            || !matches!(self.notification_duration, 0 | 1000 | 3000 | 5000)
+            || self.notice_channels.keys().any(|key| {
+                !matches!(
+                    key.as_str(),
+                    "connected"
+                        | "manualDisconnect"
+                        | "connectFailed"
+                        | "disconnect"
+                        | "reconnect"
+                        | "retryFailed"
+                        | "sendFailed"
+                        | "cleared"
+                        | "scroll"
+                        | "rotated"
+                        | "saved"
+                        | "logFailed"
+                        | "transfer"
+                        | "transferFailed"
+                        | "config"
+                        | "configFailed"
+                )
+            })
+            || self.notification_duration > 60_000
+            || !self.notification_duration.is_multiple_of(1000)
+            || !matches!(
+                self.notification_position.as_str(),
+                "corner" | "island" | "off"
+            )
+            || !matches!(
+                self.system_notifications.as_str(),
+                "off" | "background" | "always"
+            )
             || !crate::syntax::valid(&self.syntax_rule_groups)
             || self.log_file_name.len() > 256
             || !(1..=1000).contains(&self.command_history_max_count)
@@ -128,7 +184,7 @@ impl Settings {
                 .iter()
                 .any(|t| !matches!(t.as_str(), "usb" | "bluetooth" | "virtual" | "none"))
         {
-            return Err("设置中的语言、显示范围、日志模板、高亮规则或串口参数无效".into());
+            return Err("设置中的语言、通知、显示范围、日志模板、高亮规则或串口参数无效".into());
         }
         Ok(())
     }
@@ -449,4 +505,66 @@ fn missing_history_uses_default_tier_and_explicit_tiers_survive_upgrade() {
         .unwrap()
         .validate()
         .is_err());
+}
+
+#[test]
+fn notification_settings_preserve_legacy_and_reject_invalid_values() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let legacy = json!({"language":"zh-CN","notificationDuration":0,
+        "autoScrollOnFocus":true,"autoScrollAfterSend":false,"clearInputAfterSend":false,
+        "supportedBaudRates":[9600],"visiblePortTypes":["usb"],"showPortType":true,
+        "showSerialPortFriendlyName":true,"showSerialPortDetails":false});
+    fs::write(&path, legacy.to_string()).unwrap();
+    let mut value = update(&path, None, None).unwrap().unwrap();
+    assert_eq!(value.notification_position, "corner");
+    assert_eq!(value.notification_duration, 0);
+    assert_eq!(value.system_notifications, "off");
+    assert!(value.notify_clear && value.notify_disconnect && value.notify_reconnect);
+    value.notification_duration = 60_000;
+    value.notification_position = "island".into();
+    value.system_notifications = "background".into();
+    assert!(value.notice_channels.is_empty());
+    value.notice_channels.insert(
+        "cleared".into(),
+        Channels {
+            app: false,
+            system: true,
+        },
+    );
+    value.notify_clear = false;
+    value.notify_disconnect = false;
+    update(&path, Some(value), None).unwrap();
+    let saved = fs::read(&path).unwrap();
+    let mut loaded = update(&path, None, None).unwrap().unwrap();
+    assert_eq!(loaded.notification_duration, 60_000);
+    assert_eq!(loaded.notification_position, "island");
+    assert_eq!(loaded.system_notifications, "background");
+    assert!(!loaded.notify_clear && !loaded.notify_disconnect && loaded.notify_reconnect);
+    let channel = &loaded.notice_channels["cleared"];
+    assert!(!channel.app && channel.system);
+    loaded.notice_channels.insert(
+        "unknown".into(),
+        Channels {
+            app: true,
+            system: false,
+        },
+    );
+    assert!(loaded.validate().is_err());
+    loaded.notice_channels.remove("unknown");
+    for ms in [1, 1_500, 61_000] {
+        loaded.notification_duration = ms;
+        assert!(loaded.validate().is_err());
+    }
+    loaded.notification_duration = 7_000;
+    loaded.notification_position = "off".into();
+    loaded.system_notifications = "always".into();
+    loaded.validate().unwrap();
+    loaded.notification_position = "invalid".into();
+    assert!(loaded.validate().is_err());
+    loaded.notification_position = "corner".into();
+    loaded.system_notifications = "invalid".into();
+    assert!(update(&path, Some(loaded), None).is_err());
+    assert_eq!(fs::read(&path).unwrap(), saved);
 }

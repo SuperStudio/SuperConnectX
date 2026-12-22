@@ -1,3 +1,4 @@
+import { notify } from '../../../apps/superconnectx/src/renderer/src/notifications'
 import { computed, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { i18n } from '@renderer/locales'
@@ -32,6 +33,7 @@ export function createTerminalConnection({
   const recentEncoding = ref('hex')
   const recentText = computed(() => decodeHistory(recentBytes.value, recentEncoding.value))
   const reconnectEnabled = ref(false)
+  const address = () => session.address?.value ?? session.kind.value
   let boundSerial
   let reconnect
 
@@ -165,8 +167,10 @@ export function createTerminalConnection({
       )
         return false
       await toggle(true)
+      if (session.id.value) void notify.connection('reconnect', session.address?.value ?? session.kind.value)
       return !!session.id.value
-    }
+    },
+    () => void notify.event('retryFailed', address() + ' · ' + session.error.value)
   )
   const stopReconnectWatch = watch(
     [
@@ -269,38 +273,53 @@ export function createTerminalConnection({
     session.busy.value = true
     try {
       await disconnect()
+      void notify.event('manualDisconnect', address())
       return true
     } catch (e) {
       report(e)
+      void notify.event('logFailed', String(e))
       return false
     } finally {
       session.busy.value = false
     }
   }
-  async function handleFailure(sessionId, reason) {
+  async function handleFailure(sessionId, reason, logFailed = false) {
     if (sessionId !== session.id.value || session.busy.value) return
     session.failed.value = session.busy.value = true
     report(reason)
+    const detail = address() + ' · ' + reason
+    if (logFailed) void notify.event('logFailed', detail)
+    else void notify.connection('disconnect', detail)
     try {
       await disconnect()
-      if (reconnectEnabled.value) reconnect.start()
     } catch (e) {
-      report(e)
+      // worker 退出后，帧和 join 都会返回同一错误。只有额外的关闭错误才阻止重试。
+      if (String(e) !== String(reason)) {
+        report(e)
+        void notify.event('logFailed', String(e))
+        return
+      }
     } finally {
       session.busy.value = false
     }
+    if (!logFailed && reconnectEnabled.value) reconnect.start()
   }
   async function toggle(retrying = false) {
     if (retrying !== true) reconnect.cancel()
     if (session.busy.value) return
     session.busy.value = true
     session.error.value = ''
+    const closing = !!session.id.value
     try {
-      if (session.id.value) await disconnect()
+      if (closing) await disconnect()
       else await connect(retrying !== true)
+      if (retrying !== true)
+        void notify.event(closing ? 'manualDisconnect' : 'connected', address())
     } catch (e) {
       session.failed.value = !session.id.value
       report(e)
+      if (retrying !== true && !String(e).startsWith('已取消'))
+        void notify.event(closing ? 'logFailed' : 'connectFailed', address() + ' · ' + e)
     } finally {
       session.busy.value = false
       viewport.poll()

@@ -14,6 +14,7 @@ pub struct Files {
     // 不依赖可见时间戳。每秒只记一处起始偏移，分卷仍沿用累计字节数。
     pub(super) cuts: VecDeque<(i64, u64)>,
     pub parts: Vec<PathBuf>,
+    pub(super) rotation_pending: bool,
 }
 
 pub type SharedFiles = Arc<Mutex<Files>>;
@@ -23,8 +24,13 @@ impl Files {
         if let Some(dir) = &self.catalog {
             crate::maintenance::register(dir, &path).map_err(io::Error::other)?;
         }
+        // 首卷不提醒；同一轮检查前的多次切卷合并，避免高吞吐串口刷屏。
+        self.rotation_pending = !self.parts.is_empty();
         self.parts.push(path);
         Ok(())
+    }
+    pub fn take_rotation(&mut self) -> bool {
+        std::mem::take(&mut self.rotation_pending)
     }
     pub(super) fn mark(&mut self, second: i64, offset: u64) {
         if self.cuts.back().is_none_or(|(s, _)| *s != second) {

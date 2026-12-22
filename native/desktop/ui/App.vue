@@ -1,4 +1,7 @@
 <script setup>
+import { installNotifications, notify } from '../../../apps/superconnectx/src/renderer/src/notifications'
+import NotificationCenter from '@superx/foundation/shell/NotificationCenter.vue'
+import { useI18n } from 'vue-i18n'
 import { observeTheme, restoreTerminalTheme, toggleBlack } from './terminalTheme'
 import { preferences, loadSettings, maintenance } from './settings'
 import { defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
@@ -9,7 +12,7 @@ import LayoutToggle from '@superx/foundation/shell/LayoutToggle.vue'
 import StatusBar from '@superx/foundation/shell/StatusBar.vue'
 import AboutDialog from '@renderer/components/AboutDialog.vue'
 import UpdateDialog from './UpdateDialog.vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import ResourceMonitor from '@superx/foundation/shell/ResourceMonitor.vue'
 import DesktopMenu from './DesktopMenu.vue'
 import { portsMonitor } from './serialPorts'
@@ -65,10 +68,11 @@ const updateChecker = createAppUpdater({
 const updates = updateChecker.updates
 
 const { openLink, menuAction } = createAppActions({
+  importFailed: (message) => void notify.event('configFailed', message),
   invoke,
   maintenance,
   confirm: (message, title) => ElMessageBox.confirm(message, title),
-  reportError: (message) => ElMessage.error(message),
+  reportError: (message) => notify.error(message),
   storage: localStorage,
   reload: () => window.location.reload(),
   toggleBlack,
@@ -94,7 +98,7 @@ const bootstrap = createAppBootstrap({
   smokeMode,
   help,
   error,
-  reportError: (message) => ElMessage.error(message),
+  reportError: (message) => notify.error(message),
   scheduleUpdate: updateChecker.scheduleUpdate,
   runSmoke: () =>
     runAppSmoke({
@@ -116,11 +120,34 @@ const bootstrap = createAppBootstrap({
     })
 })
 
+const { t } = useI18n()
+const noticeCenter = ref(null)
+let disposeNotifications
 onMounted(() => {
+  disposeNotifications = installNotifications({
+    center: noticeCenter.value,
+    preferences: () => preferences.value,
+    translate: t,
+    background: () => document.hidden || !document.hasFocus(),
+    permission: async (request) => {
+      // 隐藏窗口和恢复测试都不能弹出系统授权或向真实桌面发送提醒。
+      if (!desktop.value) return false
+      if (await invoke('plugin:notification|is_permission_granted')) return true
+      return request && (await invoke('plugin:notification|request_permission')) === 'granted'
+    },
+    send: (body) => invoke('plugin:notification|notify', { options: { title: 'SuperConnectX', body } })
+  })
   startVisibility()
-  bootstrap.boot()
+  bootstrap.boot().then(() => {
+    // 导入会重载页面。只保存一次性标记，在新配置和宿主都已就绪后提示。
+    if (desktop.value && sessionStorage.getItem('scx.imported')) {
+      sessionStorage.removeItem('scx.imported')
+      void notify.event('config', '已导入配置')
+    }
+  })
 })
 onBeforeUnmount(() => {
+  disposeNotifications?.()
   stopVisibility()
   stopTheme()
   bootstrap.dispose()
@@ -129,6 +156,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <NotificationCenter
+    ref="noticeCenter"
+    :position="preferences.notificationPosition"
+    :clear-all-label="t('terminal.clearAll')"
+    :close-label="t('common.close')"
+  />
   <AppShell>
     <template #titlebar>
       <WindowTitleBar :is-maximized="false" :show-window-controls="false">
@@ -179,6 +212,10 @@ onBeforeUnmount(() => {
             }}<template v-if="panel?.visiblePorts !== devices.length"
               >/{{ devices.length }}</template
             >　已连接 {{ panel?.connectedCount || 0 }}
+          </span>
+          <span v-if="panel?.counters" class="session-counters" :title="panel.counters.summary">
+            <span class="rx">RX {{ panel.counters.rx }}</span>
+            <span class="tx">TX {{ panel.counters.tx }}</span>
           </span></template
         >
         <template #right
@@ -343,6 +380,19 @@ body {
   .status-bar .status-bar-center {
     justify-content: flex-end;
   }
+}
+.session-counters {
+  display: inline-flex;
+  gap: 10px;
+  margin-inline: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.session-counters .rx { color: var(--session-online); }
+.session-counters .tx { color: var(--session-tx); }
+@media (max-width: 900px) {
+  .status-bar .port-count:has(+ .session-counters) { display: none; }
 }
 .resource-info {
   padding: 0 10px 0 5px;

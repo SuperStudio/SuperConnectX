@@ -1,10 +1,12 @@
+import { notify } from '../../notifications'
 import { nextTick, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import { useSerializedSettingsSave } from '../../../../../../../packages/foundation/src/settings/useSerializedSettingsSave'
 import { cloneJson } from '../../../../shared/json'
 import type { SyntaxRuleGroup } from './syntaxHighlightModel'
 
-export interface SettingsDocument {
+import type { NoticeOptions } from './noticeEvents'
+export interface SettingsDocument extends NoticeOptions {
   [key: string]: unknown
   /** 语法高亮页通过 v-model 事件写回分组，模板按具体数组类型检查。 */
   syntaxRuleGroups?: SyntaxRuleGroup[]
@@ -117,7 +119,7 @@ export function useSettingsPersistence(options: UseSettingsPersistenceOptions) {
     () => {
       if (!isLoading.value) {
         void saveSettings().then((ok) => {
-          if (!ok) ElMessage.error(t('common.saveFailed'))
+          if (!ok) notify.error(t('common.saveFailed'))
         })
       }
     },
@@ -143,7 +145,7 @@ export function useSettingsPersistence(options: UseSettingsPersistenceOptions) {
         cancelButtonClass: 'el-button--danger'
       })
       settings.value = cloneJson(defaultSettings.value)
-      ElMessage.success(t('settings.resetSuccess'))
+      notify.success(t('settings.resetSuccess'))
     } catch (error: unknown) {
       if (error !== 'cancel') {
         console.error(t('common.operationFailed'), error)

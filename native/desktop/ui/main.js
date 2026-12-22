@@ -1,9 +1,9 @@
+import { notify } from '../../../apps/superconnectx/src/renderer/src/notifications'
 import { installChoicePopup } from './choicePopup'
 import { createApp } from 'vue'
 import { popupKey } from '@superx/foundation/shell/popup'
 import { nativeMenu } from './nativeMenu'
 import {
-  ElMessage,
   ElSlider,
   ElCheckbox,
   ElCheckboxGroup,
@@ -48,7 +48,7 @@ import './buttons.css'
 // 仅注册共享组件实际使用的控件，不加载 Electron preload 或整套编辑器。
 const app = createApp(App)
 app.provide(popupKey, (items, select, anchor) => {
-  nativeMenu(items, select, anchor).catch((e) => ElMessage.error(String(e)))
+  nativeMenu(items, select, anchor).catch((e) => notify.error(String(e)))
 })
 for (const [name, icon] of Object.entries({
   Monitor,

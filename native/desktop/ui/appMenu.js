@@ -6,6 +6,7 @@ export function createAppActions({
   maintenance,
   confirm,
   reportError,
+  importFailed = reportError,
   storage = globalThis.localStorage,
   reload,
   toggleBlack,
@@ -44,10 +45,11 @@ export function createAppActions({
         if (result?.success) {
           for (const [key, value] of Object.entries(result.ui || {}))
             storage.setItem(key, JSON.stringify(value))
+          globalThis.sessionStorage?.setItem('scx.imported', '1')
           reload()
         }
       } catch (e) {
-        if (e !== 'cancel' && e !== 'close') reportError(String(e))
+        if (e !== 'cancel' && e !== 'close') importFailed(String(e))
       }
       return
     }

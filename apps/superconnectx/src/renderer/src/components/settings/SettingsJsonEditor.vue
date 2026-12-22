@@ -8,7 +8,7 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getMonacoTheme } from '../../utils/MonacoTheme'
+import { getMonacoTheme, prepareMonaco } from '../../utils/MonacoTheme'
 
 const props = withDefaults(defineProps<{
   /** Current settings document, rendered as formatted JSON. */
@@ -23,7 +23,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ change: [text: string] }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const containerRef = ref<HTMLElement | null>(null)
 const loading = ref(true)
@@ -45,6 +45,7 @@ const emitChange = (text: string) => {
 
 const initEditor = async () => {
   if (!containerRef.value) return
+  await prepareMonaco(locale.value)
   const monaco = await import('../../utils/MonacoJson')
   // 加载编辑器期间用户可能已退出 JSON 模式。
   if (!containerRef.value) return

@@ -386,6 +386,7 @@ fn main() {
     let builder = builder.activate_ignoring_other_apps(false);
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(upgrade::Upgrade::default())
         .manage(ftp::Client::default())
@@ -404,7 +405,7 @@ fn main() {
             mcp::mcp_config,
             mcp::mcp_reply,
             sessions::save_terminal,
-            sessions::session_failures,
+            sessions::session_events,
             sessions::forget_session,
             sessions::open_journal,
             desktop_ui::legacy_preferences,

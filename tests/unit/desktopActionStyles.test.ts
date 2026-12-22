@@ -42,6 +42,44 @@ function value(block, name) {
   return block.match(new RegExp(name + ':\\s*([^;]+);'))?.[1].trim()
 }
 
+it('终端查找和滚动操作只在输出区浮动，底栏收起后仍可用', () => {
+  const screen = terminal.slice(
+    terminal.indexOf('class="screen"'),
+    terminal.indexOf('class="bottom-controls"')
+  )
+  const bottom = terminal.slice(
+    terminal.indexOf('class="bottom-controls"'),
+    terminal.indexOf('v-model="recentOpen"')
+  )
+  expect(screen).toContain('class="scroll-wrapper"')
+  expect(screen).toContain('class="scroll-btn up-btn"')
+  expect(screen).toContain('class="scroll-btn down-btn"')
+  expect(screen).toContain('v-if="findOpen"')
+  expect(screen).toContain('role="search"')
+  expect(bottom).not.toMatch(/find-btn|showFind|回到顶部|回到底部|title="(顶部|底部)"/)
+})
+
+it('底栏图标默认透明，悬停复用原版颜色，主要操作复用原版按钮', () => {
+  expect(css).toContain('.scx-button:not(:where(.bottom-controls *))')
+  expect(value(declarations('.bottom-controls .scx-button {'), 'background')).toBe('transparent')
+  const hover = declarations('.bottom-controls .scx-button:enabled:hover')
+  expect(hover).toContain('var(--overlay-btn-hover)')
+  expect(hover).not.toContain('backdrop-filter')
+  expect(css).toContain('var(--preset-btn-hover-bg)')
+  expect(css).toContain('var(--preset-run-bg)')
+  expect(css).toContain('var(--preset-stop-bg)')
+  for (const role of [
+    'btn-primary log-btn',
+    'btn-primary more-btn',
+    'btn-primary edit-commands-btn',
+    'btn-primary send-btn',
+    'btn-cancel clear-btn',
+    'btn-cancel close-btn',
+    'btn-primary reconnect-btn'
+  ])
+    expect(terminal).toContain(role)
+})
+
 it('操作按钮在深色和浅色主题都使用半透明底色与背景模糊', () => {
   for (const selector of [':root {', ":root[data-theme='light'] {"]) {
     const block = declarations(selector)
@@ -60,20 +98,20 @@ it('操作按钮在深色和浅色主题都使用半透明底色与背景模糊'
   expect(css).toContain('backdrop-filter: var(--action-glass) !important')
 })
 
-it('底栏原生下拉框、输入框和文本域复用按钮的毛玻璃表面与状态', () => {
-  const fields = css.slice(css.indexOf('.bottom-controls'))
-  expect(fields).toContain(
-    'background-color: rgb(var(--action-face) / var(--action-face-alpha)) !important'
+it('底栏收起态和输入框沿用原版主题，毛玻璃留给展开的菜单', () => {
+  const fields = css.slice(
+    css.indexOf(':root body .bottom-controls :is(select,'),
+    css.indexOf(':root body .bottom-controls select option')
   )
-  expect(fields).toContain(
-    'border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important'
-  )
-  expect(fields).toContain('box-shadow: var(--action-shadow) !important')
-  expect(fields).toContain('backdrop-filter: var(--action-glass) !important')
+  expect(fields).toContain('background-color: var(--bottom-field-bg, var(--bg-input))')
+  expect(fields).toContain('--bottom-field-bg: var(--divider-dark)')
+  expect(fields).toContain('border: 1px solid var(--border-input)')
+  expect(fields).toContain('box-shadow: none')
+  expect(fields).not.toContain('backdrop-filter')
   expect(fields).toContain('appearance: none !important')
   expect(fields).toContain('-webkit-appearance: none !important')
-  expect(fields).toContain('linear-gradient(45deg, transparent 50%, var(--action-text) 50%)')
-  expect(fields).toContain('background-color: rgb(var(--action-hover) / var(--action-hover-alpha))')
+  expect(fields).toContain('linear-gradient(45deg, transparent 50%, var(--text-primary) 50%)')
+  expect(fields).toContain('border-color: var(--focus-border-color)')
   expect(fields).toContain('outline: 2px solid var(--action-focus) !important')
   expect(fields).toContain('opacity: 0.55 !important')
 })

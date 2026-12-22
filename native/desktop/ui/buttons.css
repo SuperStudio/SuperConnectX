@@ -1,4 +1,4 @@
-/* 三端统一采用桌面毛玻璃操作按钮：半透明底色加背景模糊。菜单、标签、开关和文本链接保留各自的交互语义。 */
+/* 通用按钮使用毛玻璃，终端底栏另按操作类型区分实色、透明和悬停。 */
 :root {
   /* 让原生 select 菜单、搜索取消按钮、滚动条和复选框跟随应用主题，而不是系统外观。 */
   color-scheme: dark;
@@ -49,9 +49,8 @@
 /* Element Plus 的弹窗会挂载到 body。用相同规则覆盖旧主题里的独立按钮配色。 */
 :root
   body
-  button[class]:is(
-    .scx-button,
-    .serial-port-btn,
+  button[class]:not(:where(.connection-list *)):is(
+    .scx-button:not(:where(.bottom-controls *)),
     .el-button:not(.el-button--text, .is-text, .is-link, .is-circle)
   ) {
   appearance: none;
@@ -115,18 +114,16 @@
 }
 :root
   body
-  button[class]:is(
-    .scx-button,
-    .serial-port-btn,
+  button[class]:not(:where(.connection-list *)):is(
+    .scx-button:not(:where(.bottom-controls *)),
     .el-button:not(.el-button--text, .is-text, .is-link, .is-circle)
   ):enabled:hover {
   background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
 }
 :root
   body
-  button[class]:is(
-    .scx-button,
-    .serial-port-btn,
+  button[class]:not(:where(.connection-list *)):is(
+    .scx-button:not(:where(.bottom-controls *)),
     .el-button:not(.el-button--text, .is-text, .is-link, .is-circle)
   ):enabled:active {
   background: rgb(var(--action-down) / var(--action-down-alpha)) !important;
@@ -153,22 +150,79 @@
   box-shadow: none !important;
   cursor: default !important;
 }
-/*
- * 底栏的原生下拉框、输入框和文本域与操作按钮共用同一组毛玻璃表面。
- * 系统原生 select 会忽略背景并画成纯黑控件，必须关闭原生外观并自绘箭头，才能和按钮连成同一视觉语言。
- * 选择器统一带 :root body 与 !important，用于压过 Element Plus、旧主题和媒体查询的表单默认样式。
- * 28px 高度、6px 圆角、blur(14px) 是按钮与底栏控件共用的回归契约；
- * 修改时同步 replay.js 和 desktopActionStyles.test.ts。
- */
+/* 底栏沿用 TerminalControl 的按钮尺寸和主题色。普通图标仅在悬停时加底色，
+ * 不能让通用按钮的深色玻璃底和阴影盖住透明态，也不能影响弹出到 body 的菜单。 */
+.bottom-controls .scx-button {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-white);
+  font: 500 12px/1.2 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bottom-controls .scx-button.edit-commands-btn {
+  width: 90px !important;
+  padding: 5px 11px;
+}
+.bottom-controls .scx-button:is(.edit-commands-btn, .more-btn, .log-btn, .preset-command) {
+  height: 24px;
+}
+.bottom-controls .scx-button:enabled:hover:not(.btn-primary, .btn-cancel, .preset-command, .group-loop, [aria-pressed='true']) {
+  background-color: var(--overlay-btn-hover) !important;
+}
+.bottom-controls .scx-button[aria-pressed='true']:not(.preset-command) {
+  background-color: var(--terminal-control-auto-scroll-active) !important;
+  color: var(--btn-primary-text) !important;
+}
+.bottom-controls .group-loop {
+  color: var(--preset-run-color);
+}
+.bottom-controls .group-loop:enabled:hover {
+  background-color: var(--preset-run-bg);
+}
+.bottom-controls .group-loop.stop-btn {
+  color: var(--preset-stop-color);
+}
+.bottom-controls .group-loop.stop-btn:enabled:hover {
+  background-color: var(--preset-stop-bg);
+}
+.bottom-controls .group-loop:disabled {
+  color: var(--border-light);
+}
+.bottom-controls .preset-command {
+  background-color: var(--preset-btn-bg);
+  border-color: var(--preset-btn-border);
+  color: var(--preset-btn-text);
+}
+.bottom-controls .preset-command:hover {
+  background-color: var(--preset-btn-hover-bg);
+  border-color: var(--preset-btn-hover-border);
+}
+.bottom-controls .preset-command[aria-pressed='true'] {
+  border-color: var(--preset-looping-border);
+}
+/* 切换深浅色时立即同步底色，避免上一个主题的颜色残留。 */
+.bottom-controls button.scx-button:is(.auto-scroll-btn, .clear-btn, .close-btn, .log-btn, .more-btn) {
+  transition: transform 0.2s ease !important;
+}
+/* 收起时复用原版主题色。展开列表由 choicePopup 独立渲染，保留毛玻璃。 */
 :root body .bottom-controls :is(select, input:not([type='checkbox'], [type='radio']), textarea) {
   box-sizing: border-box;
   border-radius: 6px !important;
-  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
-  box-shadow: var(--action-shadow) !important;
-  color: var(--action-text) !important;
-  background-color: rgb(var(--action-face) / var(--action-face-alpha)) !important;
-  -webkit-backdrop-filter: var(--action-glass) !important;
-  backdrop-filter: var(--action-glass) !important;
+  border: 1px solid var(--border-input) !important;
+  box-shadow: none !important;
+  color: var(--text-primary) !important;
+  background-color: var(--bottom-field-bg, var(--bg-input)) !important;
   font:
     500 12px/1.2 -apple-system,
     BlinkMacSystemFont,
@@ -182,12 +236,13 @@
   padding: 0 8px !important;
 }
 :root body .bottom-controls select {
+  --bottom-field-bg: var(--divider-dark);
   appearance: none !important;
   -webkit-appearance: none !important;
   padding: 0 26px 0 8px !important;
   background-image:
-    linear-gradient(45deg, transparent 50%, var(--action-text) 50%),
-    linear-gradient(135deg, var(--action-text) 50%, transparent 50%) !important;
+    linear-gradient(45deg, transparent 50%, var(--text-primary) 50%),
+    linear-gradient(135deg, var(--text-primary) 50%, transparent 50%) !important;
   background-position:
     calc(100% - 15px) 11px,
     calc(100% - 10px) 11px !important;
@@ -204,7 +259,7 @@
   body
   .bottom-controls
   :is(select, input:not([type='checkbox'], [type='radio']), textarea):enabled:hover {
-  background-color: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+  border-color: var(--focus-border-color) !important;
 }
 :root
   body
@@ -458,12 +513,12 @@
   width: calc(100% - 8px);
   margin: 4px 4px 8px;
 }
-.scx-choice [role='listbox'] {
+.scx-choice :is([role='listbox'], [role='menu']) {
   overflow: auto;
   min-height: 0;
   overscroll-behavior: contain;
 }
-.scx-choice [role='option'] {
+.scx-choice[data-side] :is([role='option'], [role^='menuitem']) {
   padding: 0 6px;
   border-radius: 5px;
   white-space: nowrap;
@@ -471,12 +526,15 @@
   overflow: hidden;
   cursor: default;
 }
-.scx-choice [role='option']::before {
+.scx-choice[data-side] :is([role='option'], [role^='menuitem'])::before {
   content: ' ';
   display: inline-block;
   width: 18px;
 }
-.scx-choice [aria-selected='true']::before {
+.scx-choice .menu-divider {
+  box-shadow: 0 -1px var(--popup-rim);
+}
+.scx-choice :is([aria-selected='true'], [aria-checked='true'])::before {
   content: '✓';
 }
 .scx-choice [aria-disabled='true'] {

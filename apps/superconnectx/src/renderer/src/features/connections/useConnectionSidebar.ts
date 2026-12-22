@@ -2,10 +2,10 @@
  * 连接导航状态：已保存连接、串口枚举、搜索、分组、排序偏好与持久化。
  * 纯数据转换在 connectionSidebarModel / connectionSidebarSettings，本文件负责 Vue 状态与异步竞态。
  */
+import { notify } from '../../notifications'
 import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue'
 import { createSerialQueue } from '../../../../shared/async'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
 
 import {
   parseSerialPortType,
@@ -109,7 +109,7 @@ export function useConnectionSidebar(host?: SidebarHost) {
         : []
     } catch (error) {
       if (requestId !== connectionLoadSeq) return
-      ElMessage.error(t('dialog.loadFailed'))
+      notify.error(t('dialog.loadFailed'))
       console.error(t('dialog.loadFailed'), error)
       connections.value = []
     }

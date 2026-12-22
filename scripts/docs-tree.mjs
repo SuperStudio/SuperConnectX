@@ -183,7 +183,8 @@ const project = {
               'App.vue': '桌面入口',
               'Workspace.vue': '标签和分屏',
               'TerminalPanel.vue': '连接、输入和画布',
-              'SerialLog.vue': '日志视口',
+              'SerialLog.vue': '日志视口与逐行编辑',
+              'logEditor.js': 'Monaco 日志模型、查找和视口高亮',
               'UpdateDialog.vue': '更新确认'
             }
           ],

@@ -35,6 +35,7 @@ pub(super) struct Screen {
     pub(super) revision: u64,
     pub(super) rx: u64,
     pub(super) tx: u64,
+    pub(super) log_failed: bool,
     pub(super) error: Option<String>,
 }
 
@@ -98,6 +99,7 @@ impl Screen {
                 revision: self.revision,
                 rx: self.rx,
                 tx: self.tx,
+                log_failed: self.log_failed,
                 error: self.error.clone(),
                 x: -1,
                 y: -1,
@@ -120,6 +122,7 @@ impl Screen {
             revision: self.revision,
             rx: self.rx,
             tx: self.tx,
+            log_failed: self.log_failed,
             error: self.error.clone(),
             x: f.x,
             y: f.y,
@@ -151,6 +154,8 @@ pub struct Frame {
     pub(super) revision: u64,
     pub(super) rx: u64,
     pub(super) tx: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    log_failed: bool,
     error: Option<String>,
     x: i32,
     y: i32,

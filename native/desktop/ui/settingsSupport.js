@@ -15,8 +15,7 @@ const basic = new Set([
   'backup.autoBackup',
   'backup.backupInterval',
   'basic.maxDisplayText',
-  'basic.autoScrollToast',
-  'basic.notificationDuration',
+  'notifications',
   'log.logFileName',
   'syntax.rules',
   'syntax',
@@ -45,6 +44,7 @@ const basic = new Set([
 ])
 export const enabled = (id) =>
   basic.has(id) ||
+  id.startsWith('notifications.') ||
   id === 'serial' ||
   id.startsWith('serial.') ||
   id === 'mcp' ||

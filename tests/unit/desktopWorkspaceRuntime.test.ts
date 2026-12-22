@@ -1112,13 +1112,18 @@ describe('工作区 MCP 桥接与后台断线检查', () => {
     const handleFailure = vi.fn(() => Promise.resolve())
     const panels = new Map([[1, { handleFailure }]])
     const setMessage = vi.fn()
-    const invoke = vi.fn(() => Promise.resolve([[10, '设备断开'], [99, '未知']]))
+    const invoke = vi.fn(() => Promise.resolve([
+      { type: 'rotated', id: 10 },
+      { type: 'failed', id: 10, reason: '设备断开' },
+      { type: 'failed', id: 99, reason: '未知' }
+    ]))
     const monitor = createFailureMonitor({ invoke, terminals, panels, setMessage })
 
     await monitor.check()
-    expect(invoke).toHaveBeenCalledWith('session_failures')
-    expect(setMessage).toHaveBeenCalledWith('设备断开')
-    expect(handleFailure).toHaveBeenCalledWith(10, '设备断开')
+    expect(invoke).toHaveBeenCalledWith('session_events')
+    expect(setMessage).not.toHaveBeenCalled()
+    expect(handleFailure).toHaveBeenCalledOnce()
+    expect(handleFailure).toHaveBeenCalledWith(10, '设备断开', false)
     expect(invoke).toHaveBeenCalledTimes(1)
     await monitor.check()
     expect(invoke).toHaveBeenCalledTimes(2)

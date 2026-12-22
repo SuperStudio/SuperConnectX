@@ -1,5 +1,5 @@
+import { notify } from '../../notifications'
 import { nextTick, ref, type Ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { parseBaud } from '../connections/serialForm'
 import type { SettingsTranslator } from './useSettingsPersistence'
 
@@ -32,7 +32,7 @@ export function useSerialBaudRates(options: UseSerialBaudRatesOptions) {
     if (rates.length > 1) {
       settings.value.supportedBaudRates = rates.filter((r: number) => r !== rate)
     } else {
-      ElMessage.warning(t('serialSettings.atLeastOneRate'))
+      notify.warning(t('serialSettings.atLeastOneRate'))
     }
   }
 
@@ -47,9 +47,9 @@ export function useSerialBaudRates(options: UseSerialBaudRatesOptions) {
     if (!addingBaudRate.value) return
     const rate = parseBaud(newBaudRate.value)
     if (!rate) {
-      ElMessage.warning(t('serialSettings.invalidBaudRate'))
+      notify.warning(t('serialSettings.invalidBaudRate'))
     } else if ((settings.value.supportedBaudRates as number[]).includes(rate)) {
-      ElMessage.warning(t('serialSettings.rateExists'))
+      notify.warning(t('serialSettings.rateExists'))
     } else {
       const rates = settings.value.supportedBaudRates as number[]
       rates.push(rate)

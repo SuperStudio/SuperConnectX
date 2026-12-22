@@ -165,6 +165,10 @@ impl Journal {
         self.history.tail(limit, max_bytes)
     }
 
+    pub fn show_log(&mut self, show: bool) {
+        self.history.hidden = !show;
+    }
+
     pub fn first_seq(&self) -> Option<u64> {
         self.history.first_seq()
     }

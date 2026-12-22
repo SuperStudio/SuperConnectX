@@ -37,3 +37,8 @@ export function ansiRowParts(text) {
   }
   return parts
 }
+
+// 一条记录占一个模型行。换行由模型负责，避免设备内嵌换行打乱过滤结果与序号的映射。
+export function editorLine(text) {
+  return text.replace(/[\r\n]/g, ' ')
+}

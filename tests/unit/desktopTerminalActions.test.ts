@@ -178,7 +178,8 @@ it('只重试未被取消的原连接，达到上限或连接成功即停止', a
   vi.useFakeTimers()
   let enabled = true
   const connect = vi.fn(async () => false)
-  const retry = createReconnect(() => enabled, connect)
+  const exhausted = vi.fn()
+  const retry = createReconnect(() => enabled, connect, exhausted)
   retry.start()
   retry.cancel()
   await vi.runAllTimersAsync()
@@ -186,6 +187,7 @@ it('只重试未被取消的原连接，达到上限或连接成功即停止', a
   retry.start()
   await vi.runAllTimersAsync()
   expect(connect).toHaveBeenCalledTimes(6)
+  expect(exhausted).toHaveBeenCalledOnce()
   connect.mockResolvedValueOnce(true)
   retry.start()
   await vi.runAllTimersAsync()
@@ -194,6 +196,7 @@ it('只重试未被取消的原连接，达到上限或连接成功即停止', a
   enabled = false
   await vi.runAllTimersAsync()
   expect(connect).toHaveBeenCalledTimes(7)
+  expect(exhausted).toHaveBeenCalledOnce()
 })
 it('同一份接收快照可反复切换 HEX、国标和单字节显示', () => {
   const bytes = Uint8Array.from([0xd6, 0xd0])

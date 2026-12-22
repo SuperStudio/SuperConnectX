@@ -1,8 +1,60 @@
 import { nextTick } from 'vue'
 import { decodeHistory } from './terminalActions'
 import { nativeMenu, journalItems, endingItems } from './nativeMenu'
+import { showChoiceMenu } from './choicePopup'
 import { editableLog } from './journalEdit'
-import { sleep } from './wait'
+import { sleep, deadlineAfter, waitUntil } from './wait'
+
+// 用真实底栏入口检查菜单。操作日志只验证导航和取消，避免打开文件或改变当前分卷。
+function checkBottomMenus(root, serial, checkChoiceStyles) {
+  const log = root.querySelector('button.log-menu[aria-haspopup=menu]')
+  const ending = root.querySelector('.input-controls .el-switch')
+  const popup = () => document.querySelector('.scx-choice[data-side] > [role=menu]')?.parentElement
+  const key = (name) =>
+    popup()
+      .querySelector('.pointed')
+      .dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+  if (!log || !ending) throw Error('底栏菜单入口缺失')
+  const before = serial.ending.value
+  const newline = serial.newline.value
+  ending.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  checkChoiceStyles(popup(), false)
+  if (popup().querySelector('[aria-checked=true]')?.textContent !== before)
+    throw Error('行尾菜单未勾选当前值')
+  key('ArrowDown')
+  key('Escape')
+  if (popup() || serial.ending.value !== before) throw Error('取消后行尾改变或菜单未关闭')
+  ending.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: 'F10',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true
+    })
+  )
+  key(before === 'LF' ? 'ArrowUp' : 'ArrowDown')
+  key('Enter')
+  if (popup() || serial.ending.value === before || serial.newline.value !== newline)
+    throw Error('行尾键盘选择失败或误切换追加开关')
+  serial.ending.value = before
+  log.click()
+  checkChoiceStyles(popup(), false)
+  if (!popup().querySelector('[role=menuitem].menu-divider')) throw Error('日志菜单缺少分组')
+  key('Escape')
+  if (popup()) throw Error('日志菜单没有关闭')
+
+  // 模拟离线状态，鼠标点击与键盘导航都不能执行“新分卷”。
+  let action
+  showChoiceMenu(log, journalItems(false, false), (value) => {
+    action = value
+  })
+  popup().querySelector('[aria-disabled=true]').click()
+  if (action || !popup()) throw Error('点击禁用日志项触发操作或关闭菜单')
+  key('ArrowDown')
+  key('ArrowDown')
+  key('Enter')
+  if (action !== 'save' || popup()) throw Error('日志菜单未跳过禁用项')
+}
 
 // 隐藏窗口 smoke 测试脚本：通过真实 DOM 事件、Tauri 回环连接和画布校验日志/终端行为。
 // 这里只编排各模块与组件的公开操作，不拥有连接状态；runtime.testing 在测试模式开启后
@@ -30,6 +82,7 @@ export function createTerminalSmoke({
     session.name.value = session.ports.value[0] ?? 'scx-test-loop'
     const {
       checkButtons,
+      checkChoiceStyles,
       checkTerminalKeys,
       replayJournal,
       checkTerminalTheme,
@@ -38,34 +91,106 @@ export function createTerminalSmoke({
       checkBaud
     } = await import('./replay')
     await nextTick()
-    checkButtons(root.value, false)
+    async function checkToolbar(connected) {
+      const bar = root.value.querySelector('.header-left')
+      if (
+        bar.querySelector('.find-btn, .scroll-btn') ||
+        root.value.querySelectorAll('.screen .scroll-btn').length !== 2
+      )
+        throw Error('查找或滚动按钮错误地占用底栏')
+      const order = [
+        '.connect',
+        '.clear-btn',
+        '.auto-scroll-btn',
+        '.open-folder',
+        '.open-file',
+        '.log-filter',
+        '.timestamp-switch',
+        '.show-log',
+        '.log-btn',
+        'select[aria-label="语法高亮"]',
+        '.edit-syntax',
+        '.serial-actions'
+      ]
+      for (const [index, selector] of order.entries()) {
+        const control = bar.children[index]
+        if (!control?.matches(selector) || !control.getClientRects().length)
+          throw Error('底栏缺失或顺序不符 ' + selector)
+      }
+      const bottom = bar.closest('.bottom-controls')
+      const previous = bottom.style.width
+      try {
+        bottom.style.width = '720px'
+        for (const row of [bar, bottom.querySelector('.param-row')]) {
+          const visible = [...row.children].filter((el) => el.getClientRects().length)
+          const centers = visible.map((el) => el.getBoundingClientRect().top + el.offsetHeight / 2)
+          if (
+            Math.max(...centers) - Math.min(...centers) > 12 ||
+            row.scrollWidth > row.clientWidth + 1
+          )
+            throw Error(
+              '默认窗口串口控件换行或溢出 ' + row.className + ' ' + row.clientWidth + ' ' + centers
+            )
+        }
+      } finally {
+        bottom.style.width = previous
+      }
+      const pin = bar.querySelector('.auto-scroll-btn')
+      pin.click()
+      await nextTick()
+      if (journal.follow.value) throw Error('暂停自动滚屏失败')
+      checkButtons(root.value, connected)
+      pin.click()
+      await nextTick()
+      if (!journal.follow.value) throw Error('恢复自动滚屏失败')
+    }
+    await checkToolbar(false)
+    if (journal.journalView.value?.getEditor()) throw Error('未连接的空标签不应创建编辑器')
     await connection.connect()
     try {
       await nextTick()
-      const log = root.value.querySelector('.journal')
+      const log = root.value.querySelector('.journal-editor')
+      const ready = () => journal.journalView.value?.getEditor()
+      const until = (test, message) =>
+        waitUntil(test, deadlineAfter(6000), { interval: 20, message })
+      await until(ready, '日志 Monaco 未加载')
+      const editor = ready()
+      const model = editor.getModel()
+      const render = () => editor.render(true)
       if (!log || !journal.logging.value || (await send.submit()))
         throw Error('日志模式未开启或空白被发送')
-      checkButtons(root.value, true)
+      await checkToolbar(true)
+      for (const visible of [false, true]) {
+        root.value.querySelector('.show-log .el-switch__core').click()
+        await waitUntil(() => journal.showLog.value === visible, deadlineAfter(3000), {
+          interval: 20,
+          message: '显示日志开关未同步到当前会话'
+        })
+        if (!journal.follow.value || !journal.logging.value)
+          throw Error('显示日志改变滚屏或存储状态')
+      }
       checkSerialLayout(root.value)
       const onlineRate = serial.baud.value,
         onlineSession = session.id.value
       await checkBaud(root.value, nextTick, () => preferences.value.supportedBaudRates)
       if (serial.baud.value !== onlineRate || onlineSession !== session.id.value)
         throw Error('在线新增波特率改变了当前连接')
-      if (!root.value.querySelector('button.log-menu[aria-haspopup=menu]'))
-        throw Error('日志菜单按钮缺失')
+      checkBottomMenus(root.value, serial, checkChoiceStyles)
       await nativeMenu(journalItems(true, true), () => {})
       await nativeMenu(endingItems('CRLF'), () => {})
       await font.chooseFont()
       await checkTerminalTheme(root.value, nextTick)
       serial.toggleNumbers()
       await nextTick()
-      if (log.classList.contains('numbered')) throw Error('隐藏行号无效')
+      if (editor.getRawOptions().lineNumbers !== 'off') throw Error('隐藏行号无效')
       serial.toggleNumbers()
       const field = await checkTerminalKeys(root.value, log, nextTick)
-      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      if (!field.closest('.find-widget')) throw Error('未使用 Monaco 搜索')
+      if (!field.closest('.find-widget').getAttribute('aria-label')?.includes('查找'))
+        throw Error('Monaco 查找未汉化')
+      editor.trigger('keyboard', 'closeFindWidget', null)
       await nextTick()
-      if (find.findOpen.value) throw Error('Esc 未关闭搜索')
+      await until(() => !log.querySelector('.find-widget.visible'), '未关闭编辑器搜索')
       let expected = 0
       async function echo(text) {
         expected += new TextEncoder().encode(text + '\r\n').length
@@ -87,59 +212,74 @@ export function createTerminalSmoke({
         if (!decodeHistory(Uint8Array.from(snapshot), 'utf8').includes(long))
           throw Error('串口接收快照内容不一致')
       }
-      if (
-        !log.querySelector('[data-seq]:not(.sent)')?.textContent.includes(long) ||
-        log.querySelector('b')
-      )
-        throw Error(
-          '串口日志长行丢失或被当作 HTML，实际行长 ' +
-            Array.from(log.children, (line) => line.textContent.length).join(',')
-        )
+      if (!model.getLineContent(2).includes(long) || log.querySelector('b'))
+        throw Error('串口日志长行丢失或被当作 HTML')
       const rulesPicker = root.value.querySelector('select[aria-label="语法高亮"]')
       if (!rulesPicker || rulesPicker.options.length < 2) throw Error('高亮规则未同步到底栏')
       rulesPicker.selectedIndex = 1
       rulesPicker.dispatchEvent(new Event('change', { bubbles: true }))
-      const ruleLimit = performance.now() + 3500
-      while (log.querySelectorAll('.log-rule').length !== 2) {
-        if (performance.now() > ruleLimit) throw Error('未同时高亮接收与发送的匹配文本')
-        await sleep(20)
-      }
-      if (window.CSS?.highlights && typeof Highlight === 'function') {
-        const selected = window.getSelection()
-        selected.selectAllChildren(log.querySelector('.log-rule'))
-        document.dispatchEvent(new Event('selectionchange'))
-        if (CSS.highlights.get('scx-occurrences')?.size !== 2) throw Error('选中同词未全部高亮')
-        selected.removeAllRanges()
-        document.dispatchEvent(new Event('selectionchange'))
-        if (CSS.highlights.has('scx-occurrences')) throw Error('取消选中后仍有同词高亮')
-      }
+      await until(
+        () => {
+          render()
+          return (
+            model.getAllDecorations().filter((d) => d.options.inlineClassName?.includes('log-rule'))
+              .length === 2
+          )
+        },
+        () =>
+          '规则未同时标记收发两行 ' +
+          [
+            log.clientWidth,
+            log.clientHeight,
+            model.getLineCount(),
+            model
+              .getAllDecorations()
+              .map((d) => d.options.inlineClassName)
+              .join(','),
+            document.querySelector('.notification-item.error')?.textContent
+          ].join('/')
+      )
+      const matchesInEditor = () => model.findMatches('原文', false, false, true, null, false)
+      const selected = matchesInEditor()
+      if (selected.length !== 2) throw Error('编辑器同词定位错误')
+      editor.setSelection(selected[0].range)
+      await until(
+        () =>
+          model
+            .getAllDecorations()
+            .some((d) => d.options.className?.includes('selectionHighlight')),
+        '选中同词未高亮'
+      )
+      editor.setPosition({ lineNumber: 1, column: 1 })
       rulesPicker.selectedIndex = 0
       rulesPicker.dispatchEvent(new Event('change', { bubbles: true }))
-      await nextTick()
-      if (log.querySelector('.log-rule')) throw Error('关闭高亮规则后仍有残留')
-      root.value.querySelector('.find-btn').click()
-      await nextTick()
-      const fieldFind = find.findInput.value
+      await until(
+        () =>
+          !model.getAllDecorations().some((d) => d.options.inlineClassName?.includes('log-rule')),
+        '关闭规则后仍有残留'
+      )
+      const fieldFind = await checkTerminalKeys(root.value, log, nextTick)
       fieldFind.value = '原文'
       fieldFind.dispatchEvent(new Event('input', { bubbles: true }))
-      for (const [key, shiftKey, which] of [
-        ['Enter', false, 0],
-        ['Enter', false, 1],
-        ['Enter', true, 0]
+      await until(
+        () => model.getValueInRange(editor.getSelection()) === '原文',
+        '编辑器搜索未选中原文'
+      )
+      const initial = editor.getSelection().startLineNumber
+      for (const [action, expected] of [
+        ['editor.action.nextMatchFindAction', 3 - initial],
+        ['editor.action.previousMatchFindAction', initial]
       ]) {
-        fieldFind.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }))
-        await find.searchQueue
-        if (
-          find.hitCount.value !== 2 ||
-          find.currentHit.value !== which ||
-          log.querySelectorAll('mark').length !== 2 ||
-          log.querySelector('mark.current')?.textContent !== '原文'
+        editor.trigger('keyboard', action, null)
+        await until(
+          () =>
+            editor.getSelection().startLineNumber === expected &&
+            model.getValueInRange(editor.getSelection()) === '原文',
+          '编辑器搜索跳转失败'
         )
-          throw Error('串口搜索定位或跳转失败')
       }
-      fieldFind.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-      await find.searchQueue
-      if (log.querySelector('mark') || find.findOpen.value) throw Error('搜索高亮未清除')
+      editor.trigger('keyboard', 'closeFindWidget', null)
+      await until(() => !log.querySelector('.find-widget.visible'), '搜索高亮未清除')
       journal.followEnd(true)
       const box = root.value.querySelector('.command-input')
       input.value = '原文'
@@ -170,7 +310,7 @@ export function createTerminalSmoke({
       send.hideHistory()
       await serial.toggleWrap()
       await serial.toggleWrap()
-      journal.filter.value = true
+      root.value.querySelector('.log-filter').click()
       const filterDeadline = performance.now() + 4000
       while (!root.value.querySelector('.filter-input input')) {
         if (performance.now() > filterDeadline) throw Error('日志过滤未加载')
@@ -189,7 +329,7 @@ export function createTerminalSmoke({
       if (matches.length !== 2) throw Error('过滤结果未包含收发两行')
       matches[1].click()
       await nextTick()
-      if (!log.querySelector('.match:not(.sent)') || journal.follow.value) throw Error('过滤定位失败')
+      if (editor.getPosition().lineNumber !== 2 || journal.follow.value) throw Error('过滤定位失败')
       // 使用内存剪贴板校验整段复制，隐藏测试不得改写用户的系统剪贴板。
       const list = root.value.querySelector('.filter-list')
       matches[0].dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true }))
@@ -215,13 +355,13 @@ export function createTerminalSmoke({
       // 编辑后跨一次完整视口重绘，原始设备回显仍须从 Rust 中读到。
       editableLog.value = true
       await nextTick()
-      const received = log.querySelector('[data-seq]:not(.sent)')
+      const received = root.value.querySelector('.journal [data-seq]:not(.sent)')
       if (!received?.isContentEditable) throw Error('日志未进入编辑状态')
       received.textContent = '编辑副本 <b>'
       received.dispatchEvent(new Event('input', { bubbles: true }))
       editableLog.value = false
       await nextTick()
-      if (!log.textContent.includes('编辑副本 <b>') || log.querySelector('b'))
+      if (!model.getValue().includes('编辑副本 <b>') || log.querySelector('b'))
         throw Error('日志编辑重绘失败')
       if (
         session.ports.value.length &&
@@ -237,9 +377,7 @@ export function createTerminalSmoke({
       await echo('AT+TEST')
       if (send.inputHistory.value.length !== 1 || input.value !== '原文')
         throw Error('预设污染历史或覆盖草稿')
-      picker.dispatchEvent(
-        new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
-      )
+      picker.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
       if (!send.repeating.value) throw Error('未启动单条循环')
       // 回执尚未返回时停止，已经在途的第一包仍需正常落盘。
       root.value.querySelector('.group-loop').click()
@@ -271,12 +409,17 @@ export function createTerminalSmoke({
       if (
         viewport.rx.value !== expected ||
         viewport.tx.value !== expected ||
-        !log.querySelector('[data-seq]:not(.sent):last-child')?.textContent.includes('在线中文')
+        !model.getLineContent(model.getLineCount()).includes('在线中文')
       )
         throw Error('在线 GBK 收发不匹配')
       await restoreEncoding()
       await viewport.clear()
-      if (log.querySelector('[data-seq]')) throw Error('日志清屏失败')
+      await nextTick()
+      const cleared = document.querySelector('.notification-item.success')
+      if (!cleared?.textContent.includes(session.address.value))
+        throw Error('清空成功后未提示当前会话')
+      cleared.querySelector('.notice-close').click()
+      if (model.getValueLength()) throw Error('日志清屏失败')
       await replayJournal(journal.journalView.value, log, invoke)
     } finally {
       await connection.disconnect()
@@ -309,8 +452,7 @@ export function createTerminalSmoke({
       session.name.value !== 'fixture'
     )
       throw Error('侧栏与串口列表不同步，或覆盖了离线配置')
-    if (document.querySelectorAll('.param-row .param-item').length < 5)
-      throw Error('缺少串口参数')
+    if (document.querySelectorAll('.param-row .param-item').length < 5) throw Error('缺少串口参数')
     const picker = document.querySelector('.preset-command')
     if (!picker) throw Error('未找到串口命令')
     picker.click()
@@ -377,11 +519,7 @@ export function createTerminalSmoke({
         frame = await viewport.draw()
         if (performance.now() > until) throw Error('Telnet GBK 回显超时')
       } while (viewport.rx.value < 6)
-      if (
-        viewport.rx.value !== 6 ||
-        viewport.tx.value !== 6 ||
-        !frame?.text.includes('中文')
-      )
+      if (viewport.rx.value !== 6 || viewport.tx.value !== 6 || !frame?.text.includes('中文'))
         throw Error('Telnet 编码未应用')
     } finally {
       await connection.disconnect()
@@ -435,8 +573,7 @@ export function createTerminalSmoke({
       session.networkLog.value = ['ssh', 'telnet'].includes(device.kind)
       session.record.value = true
       await connection.connect()
-      if (session.networkLog.value && !journal.logging.value)
-        throw Error('网络日志未开启')
+      if (session.networkLog.value && !journal.logging.value) throw Error('网络日志未开启')
       try {
         // 先验证字号再填满回滚。满容量时缩放会改变网格行数并触发正常的历史淘汰。
         if (device.kind === 'loop') {
@@ -467,18 +604,12 @@ export function createTerminalSmoke({
             const f = await viewport.draw()
             if (f?.error) throw Error(f.error)
             if (f?.rx === expected) {
-              if (
-                f.tx !== expected ||
-                !f.text.includes('串口🚀' + batch) ||
-                f.spans[3] !== 2
-              )
+              if (f.tx !== expected || !f.text.includes('串口🚀' + batch) || f.spans[3] !== 2)
                 throw Error(`第 ${batch} 批收发计数、内容或颜色不一致`)
               break
             }
             if (performance.now() >= deadline)
-              throw Error(
-                `批次 ${batch} 超时，期望 ${expected} B，实收 ${viewport.rx.value} B`
-              )
+              throw Error(`批次 ${batch} 超时，期望 ${expected} B，实收 ${viewport.rx.value} B`)
           }
         }
         const ctx = viewport.canvas.value.getContext('2d')
@@ -498,8 +629,7 @@ export function createTerminalSmoke({
           if (!(await viewport.draw(false))) throw Error('自动换行未刷新')
           await invoke('save_terminal', { id: session.id.value })
         }
-        if (!pixels.some((v, i) => i % 4 === 1 && v > 120 && v > pixels[i - 1] + 20))
-          return false
+        if (!pixels.some((v, i) => i % 4 === 1 && v > 120 && v > pixels[i - 1] + 20)) return false
         if (await viewport.draw(false)) throw Error('无变化时重复绘制')
         if (device.kind === 'loop') {
           find.showFind()
@@ -521,10 +651,7 @@ export function createTerminalSmoke({
           field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
           await find.searchQueue
           if ((await viewport.draw(false))?.highlight) throw Error('交互终端残留高亮')
-          if (
-            found.size[0] !== viewport.metrics.cols ||
-            found.size[1] !== viewport.metrics.rows
-          )
+          if (found.size[0] !== viewport.metrics.cols || found.size[1] !== viewport.metrics.rows)
             throw Error(
               '终端网格与字号不一致，实际 ' +
                 found.size.join('×') +

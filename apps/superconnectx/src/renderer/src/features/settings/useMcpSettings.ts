@@ -1,5 +1,6 @@
+import { notify } from '../../notifications'
 import { ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import type { SettingsTranslator } from './useSettingsPersistence'
 
 export type McpAccessMode = 'read-only' | 'read-write' | 'full'
@@ -62,7 +63,7 @@ export function useMcpSettings(options: UseMcpSettingsOptions) {
       mcpConfig.value = await window.mcpApi.getClientConfig()
       mcpSkillInfo.value = await (mcp ?? window.mcpApi).getSkillInstallInfo()
     } catch (e) {
-      if (mcp) ElMessage.error(String(e))
+      if (mcp) notify.error(String(e))
     }
   }
 
@@ -78,10 +79,10 @@ export function useMcpSettings(options: UseMcpSettingsOptions) {
       }
       await (mcp ?? window.mcpApi).saveSettings(payload)
       await loadMcpConfig()
-      ElMessage.success(t('mcpSettings.saved'))
+      notify.success(t('mcpSettings.saved'))
     } catch (error) {
       await loadMcpConfig()
-      ElMessage.error(String(error))
+      notify.error(String(error))
     }
   }
 
@@ -90,7 +91,7 @@ export function useMcpSettings(options: UseMcpSettingsOptions) {
       if (mcp) {
         const template = await mcp.importTemplate()
         if (template) {
-          ElMessage.success(
+          notify.success(
             t('mcpSettings.templateImported', { name: template.name, version: template.version })
           )
         }
@@ -103,11 +104,11 @@ export function useMcpSettings(options: UseMcpSettingsOptions) {
       const filePath = result?.filePaths?.[0]
       if (!filePath) return
       const template = await window.mcpApi.importTemplate(filePath)
-      ElMessage.success(
+      notify.success(
         t('mcpSettings.templateImported', { name: template.name, version: template.version })
       )
     } catch (error) {
-      ElMessage.error(
+      notify.error(
         error instanceof Error ? error.message : t('mcpSettings.templateImportFailed')
       )
     }
@@ -118,7 +119,7 @@ export function useMcpSettings(options: UseMcpSettingsOptions) {
     await navigator.clipboard.writeText(
       JSON.stringify({ endpoint: mcpConfig.value.endpoint, token: mcpConfig.value.token }, null, 2)
     )
-    ElMessage.success(t('mcpSettings.configCopied'))
+    notify.success(t('mcpSettings.configCopied'))
   }
 
   const rotateMcpToken = async () => {
@@ -129,7 +130,7 @@ export function useMcpSettings(options: UseMcpSettingsOptions) {
       const token = await (mcp ?? window.mcpApi).rotateToken()
       if (token) {
         mcpConfig.value.token = token
-        ElMessage.success(t('mcpSettings.rotateSuccess'))
+        notify.success(t('mcpSettings.rotateSuccess'))
       }
     } catch {
       // 用户取消或轮换失败均保持原令牌
@@ -140,11 +141,11 @@ export function useMcpSettings(options: UseMcpSettingsOptions) {
     try {
       const result = await (mcp ?? window.mcpApi).installSkill()
       mcpSkillInfo.value = await (mcp ?? window.mcpApi).getSkillInstallInfo()
-      ElMessage.success(
+      notify.success(
         t('mcpSettings.skillInstalled', { paths: result.installed.map((item) => item.path).join(' , ') })
       )
     } catch (error) {
-      ElMessage.error(error instanceof Error ? error.message : t('mcpSettings.skillInstallFailed'))
+      notify.error(error instanceof Error ? error.message : t('mcpSettings.skillInstallFailed'))
     }
   }
 
@@ -153,7 +154,7 @@ export function useMcpSettings(options: UseMcpSettingsOptions) {
       mcpSkillInfo.value = await (mcp ?? window.mcpApi).getSkillInstallInfo()
     }
     await navigator.clipboard.writeText(mcpSkillInfo.value.commands.gitClone)
-    ElMessage.success(t('mcpSettings.gitCopied'))
+    notify.success(t('mcpSettings.gitCopied'))
   }
 
   const copyCliInstallCommand = async () => {
@@ -161,7 +162,7 @@ export function useMcpSettings(options: UseMcpSettingsOptions) {
       mcpSkillInfo.value = await (mcp ?? window.mcpApi).getSkillInstallInfo()
     }
     await navigator.clipboard.writeText(mcpSkillInfo.value.commands.cliInstall)
-    ElMessage.success(t('mcpSettings.cliCopied'))
+    notify.success(t('mcpSettings.cliCopied'))
   }
 
   return {

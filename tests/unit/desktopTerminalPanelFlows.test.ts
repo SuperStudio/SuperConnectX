@@ -25,6 +25,7 @@ vi.mock('@renderer/utils/AnsiParser', () => ({
   )
 }))
 
+import { notify } from '../../apps/superconnectx/src/renderer/src/notifications'
 import { createTerminalSerial } from '../../native/desktop/ui/terminalSerial.js'
 import { createTerminalSession } from '../../native/desktop/ui/terminalSession.js'
 import { createTerminalJournal } from '../../native/desktop/ui/terminalJournal.js'
@@ -35,7 +36,9 @@ import { createTerminalBottom } from '../../native/desktop/ui/terminalBottom.js'
 import { createTerminalSmoke } from '../../native/desktop/ui/terminalSmoke.js'
 import { portsMonitor } from '../../native/desktop/ui/serialPorts.js'
 import { restoreSerial } from '../../native/desktop/ui/serialPreferences.js'
-import { observeMenus } from '../../native/desktop/ui/nativeMenu.js'
+import { showChoiceMenu } from '../../native/desktop/ui/choicePopup.js'
+
+vi.mock('../../native/desktop/ui/choicePopup.js', () => ({ showChoiceMenu: vi.fn() }))
 import { defaultPort } from '../../native/desktop/ui/terminalActions.js'
 import { observeTheme } from '../../native/desktop/ui/terminalTheme.js'
 
@@ -63,7 +66,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
-  observeMenus(null)
+  vi.mocked(showChoiceMenu).mockReset()
   portsMonitor.devices.value = originalDevices
   portsMonitor.scanned.value = originalScanned
   vi.restoreAllMocks()
@@ -122,6 +125,23 @@ function setupSerial(overrides = {}) {
 }
 
 describe('terminalSerial', () => {
+  it('行尾菜单标记当前值，选择时不切换追加开关，设备变更后忽略旧操作', () => {
+    const { serial, session } = setupSerial()
+    const anchor = {}
+    serial.newline.value = false
+    serial.showEndingMenu({ currentTarget: anchor })
+    const [target, items, select] = vi.mocked(showChoiceMenu).mock.calls[0]
+    expect(target).toBe(anchor)
+    expect(items).toContainEqual(['CRLF', 'CRLF', true, true])
+    select('LF')
+    expect(serial.ending.value).toBe('LF')
+    expect(serial.newline.value).toBe(false)
+    serial.showEndingMenu({ currentTarget: anchor })
+    session.name.value = 'other'
+    vi.mocked(showChoiceMenu).mock.calls[1][2]('CR')
+    expect(serial.ending.value).toBe('LF')
+  })
+
   it('恢复串口配置、钳制取值并计算 HEX/CRC 预览', () => {
     const { serial, font } = setupSerial()
     serial.setSerial({
@@ -469,6 +489,41 @@ describe('terminalJournal', () => {
     return { journal, session, serial, preferences, invoke, view, report, root, journalView }
   }
 
+  it('显示日志仅在当前会话确认后改变，失败和旧回调不覆盖新会话', async () => {
+    const { journal, session, view, report } = setupJournal()
+    await journal.changeShowLog(false)
+    expect(view).not.toHaveBeenCalled()
+    session.id.value = 1
+    await journal.changeShowLog(false)
+    expect(view).toHaveBeenCalledWith('show_log', 0)
+    expect(journal.showLog.value).toBe(false)
+    view.mockRejectedValueOnce('失败')
+    await journal.changeShowLog(true)
+    expect(report).toHaveBeenCalledWith('失败')
+    expect(journal.showLog.value).toBe(false)
+    session.id.value = 2
+    const pending = journal.changeShowLog(false)
+    await journal.changeShowLog(false)
+    session.id.value = 3
+    await pending
+    expect(view).toHaveBeenCalledTimes(3)
+    expect(journal.showLog.value).toBe(true)
+    journal.dispose()
+  })
+
+  it('导出取消无提醒，完成和失败分别通知', async () => {
+    const { journal, session, invoke } = setupJournal()
+    const event = vi.spyOn(notify, 'event')
+    session.id.value = 3
+    invoke.mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockRejectedValueOnce(Error('disk'))
+    await journal.saveLog()
+    expect(event).not.toHaveBeenCalled()
+    await journal.saveLog(true)
+    await journal.saveLog()
+    expect(event.mock.calls.map(([name]) => name)).toEqual(['saved', 'logFailed'])
+    event.mockRestore()
+  })
+
   it('汇总日志参数、跟随滚动和保存/遗忘操作', async () => {
     const { journal, session, serial, invoke, report } = setupJournal()
     expect(journal.journalOptions()).toEqual({
@@ -529,20 +584,12 @@ describe('terminalJournal', () => {
 
   it('日志菜单绑定打开时会话，切换会话后旧操作不落到新会话', async () => {
     const { journal, session, invoke, root } = setupJournal()
-    const close = vi.fn()
-    class LogicalPosition {}
-    vi.stubGlobal('window', {
-      __TAURI__: {
-        menu: { Menu: { new: vi.fn().mockResolvedValue({ close }) } },
-        dpi: { LogicalPosition }
-      }
-    })
     let selectAction: ((key: string) => void) | undefined
-    observeMenus((_items, select) => {
+    vi.mocked(showChoiceMenu).mockImplementation((_anchor, _items, select) => {
       selectAction = select
     })
     session.id.value = 5
-    const event = { currentTarget: { getBoundingClientRect: () => ({ left: 1, bottom: 2 }) } }
+    const event = { currentTarget: {} }
     journal.showLogMenu(event)
     await pause()
     expect(selectAction).toBeTypeOf('function')
@@ -972,6 +1019,44 @@ function setupConnection(overrides = {}) {
 }
 
 describe('terminalConnection', () => {
+  it('回收线程重复返回本次掉线错误时仍重试，耗尽只通知一次', async () => {
+    vi.useFakeTimers()
+    const event = vi.spyOn(notify, 'event')
+    const { session, connection, invoke } = setupConnection()
+    session.kind.value = 'tcp'
+    session.id.value = 9
+    connection.reconnectEnabled.value = true
+    invoke.mockImplementation(async (command) => {
+      if (command === 'session_close') throw 'offline'
+      if (command === 'session_open') throw 'refused'
+    })
+    await connection.handleFailure(9, 'offline')
+    await vi.runAllTimersAsync()
+    expect(invoke.mock.calls.filter(([name]) => name === 'session_open')).toHaveLength(6)
+    expect(event.mock.calls.map(([key]) => key)).toEqual(['retryFailed'])
+    connection.dispose()
+    event.mockRestore()
+  })
+
+  it('过期掉线无效，手动断开不触发意外断开或自动重连提醒', async () => {
+    vi.useFakeTimers()
+    const notice = vi.spyOn(notify, 'connection').mockResolvedValue(undefined)
+    const { session, connection, invoke } = setupConnection()
+    session.kind.value = 'tcp'
+    session.id.value = 9
+    connection.reconnectEnabled.value = true
+    invoke.mockImplementation(async (command) => command === 'session_open' ? 10 : undefined)
+    await connection.handleFailure(8, 'stale')
+    expect(notice).not.toHaveBeenCalled()
+    await connection.handleFailure(9, 'broken')
+    expect(notice.mock.calls.map(([event]) => event)).toEqual(['disconnect'])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(session.id.value).toBe(10)
+    await connection.disconnect()
+    expect(notice.mock.calls.map(([event]) => event)).toEqual(['disconnect', 'reconnect'])
+    connection.dispose()
+  })
+
   it('endpoint 覆盖串口、回环、Telnet、SSH 和未知协议', () => {
     const { connection, session, serial } = setupConnection()
     expect(connection.endpoint()).toEqual({ kind: 'loop' })
@@ -1406,6 +1491,29 @@ function fakeCanvas() {
 }
 
 describe('terminalViewport', () => {
+  it('清空成功才提醒，旧会话晚到和失败均不重置当前视图', async () => {
+    const { viewport, session, invoke, report, closeFind } = setupViewport()
+    const notice = vi.spyOn(notify, 'cleared').mockResolvedValue(undefined)
+    try {
+      await viewport.clear()
+      expect(invoke).toHaveBeenCalledWith('session_view', expect.objectContaining({ action: 'clear', id: 1 }))
+      expect(notice).toHaveBeenCalledWith('loop')
+      invoke.mockRejectedValueOnce(Error('清空失败'))
+      await viewport.clear()
+      expect(report).toHaveBeenCalledOnce()
+      invoke.mockImplementationOnce(() => { session.id.value = 2 })
+      await viewport.clear()
+      expect(closeFind).toHaveBeenCalledOnce()
+      expect(notice).toHaveBeenCalledOnce()
+      session.id.value = 0
+      await viewport.clear()
+      expect(notice).toHaveBeenCalledTimes(2)
+      expect(invoke).toHaveBeenCalledTimes(3)
+    } finally {
+      notice.mockRestore()
+    }
+  })
+
   it('按窗口尺寸和字号计算网格，隐藏或后台时退化为 1 像素画布', async () => {
     vi.stubGlobal('window', { devicePixelRatio: 2 })
     const { viewport, invoke, props, session, serial } = setupViewport()
@@ -1521,7 +1629,7 @@ describe('terminalViewport', () => {
     const failed = { error: 'broken', revision: 7, rx: 2, tx: 3, offset: 4 }
     invoke.mockResolvedValueOnce(failed)
     expect(await viewport.draw(false)).toBe(failed)
-    expect(handleFailure).toHaveBeenCalledWith(1, 'broken')
+    expect(handleFailure).toHaveBeenCalledWith(1, 'broken', false)
 
     // 等待旧帧期间切换会话或 epoch 失效：忽略响应。
     const pending = Promise.withResolvers<Record<string, unknown>>()

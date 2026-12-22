@@ -128,6 +128,20 @@ function createFindSetup(overrides = {}) {
 }
 
 describe('terminalFind', () => {
+  it('日志编辑器接管查找时只打开原生控件，不触发画布查找或清空选区', async () => {
+    const showEditorFind = vi.fn(() => true)
+    const { find, viewport, invoke } = createFindSetup({
+      serial: { logMode: ref(true) },
+      journal: { journalView: ref({ showEditorFind }) }
+    })
+    find.showFind()
+    await nextTick()
+    expect(showEditorFind).toHaveBeenCalledOnce()
+    expect(find.findOpen.value).toBe(false)
+    expect(viewport.clearSelection).not.toHaveBeenCalled()
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
   it('日志模式从日志选区预填关键词，交互模式从画布选区预填', async () => {
     const journalEl = { contains: vi.fn(() => true), find: vi.fn(), restoreFocus: vi.fn() }
     const selection = { anchorNode: {}, toString: () => '原文' }

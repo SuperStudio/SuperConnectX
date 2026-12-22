@@ -1,4 +1,4 @@
-import { sleep } from './wait'
+import { deadlineAfter, sleep, waitUntil } from './wait'
 // 隐藏窗口 smoke 回归编排：日志分页、设置持久化、工具页、终端、FTP 与升级流程。
 // 状态和命令入口全部由 App 注入，测试使用真实 Vue/Tauri/DOM 执行，结果统一上报 finish_smoke。
 export function restoredConfigMatches(preferences, items, book) {
@@ -29,6 +29,111 @@ export function restoredConfigMatches(preferences, items, book) {
     items[0].endpoint.flowControl === 'software' &&
     items[0].endpoint.hexDisplayMode === true
   )
+}
+
+// 沿用 master 的设置搜索场景，使用当前分支独立的通知分类验证命中、无结果和清空。
+async function checkSettingsSearch(tick) {
+  const bar = document.querySelector('.settings-search-bar')
+  const layout = bar.closest('.settings-layout').getBoundingClientRect()
+  const rect = bar.getBoundingClientRect()
+  if (rect.width < layout.width * 0.9 || Math.abs(rect.left - layout.left) > 5)
+    throw Error('设置搜索栏没有横跨导航和内容区')
+  const input = bar.querySelector('input')
+  const nav = () => document.querySelectorAll('.settings-nav .nav-item')
+  const count = nav().length
+  async function search(value) {
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await tick()
+  }
+  await search('自动关闭时间')
+  if (
+    nav().length !== 1 ||
+    nav()[0].querySelector('.nav-badge')?.textContent !== '1' ||
+    !bar.querySelector('.settings-search-count')?.textContent.includes('1') ||
+    !document
+      .querySelector('[data-setting-id="notifications.notificationDuration"]')
+      ?.getClientRects().length ||
+    document.querySelector('[data-setting-id="basic.language"]')?.getClientRects().length
+  )
+    throw Error('通知设置搜索的分类、计数或可见项异常')
+  await search('scx-no-match-9876')
+  if (nav().length || !document.querySelector('.settings-search-empty'))
+    throw Error('设置搜索未显示空状态')
+  bar.querySelector('.clear-btn').click()
+  await tick()
+  if (input.value || nav().length !== count || bar.querySelector('.settings-search-count'))
+    throw Error('清空搜索后分类未恢复')
+  nav()[0].click()
+  await tick()
+}
+
+// 真实设置写入 → 两种位置预览 → 清除和恢复。只查询通知插件权限，不请求权限或发送系统横幅。
+async function checkNotificationSettings(invoke, preferences, tick) {
+  const tabs = document.querySelectorAll('.settings-nav .nav-item')
+  tabs[2].click()
+  await tick()
+  const switches = document.querySelectorAll('[data-setting-id="notifications.cleared"] .el-switch')
+  if (switches.length !== 2 || !switches[1].classList.contains('is-disabled'))
+    throw Error('清空提醒应分两列，系统总开关关闭时禁用系统列')
+  for (const value of [false, true]) {
+    switches[0].click()
+    await waitUntil(
+      () => preferences.value.noticeChannels?.cleared?.app === value,
+      deadlineAfter(3000),
+      {
+        message: '事件开关未保存'
+      }
+    )
+    if (preferences.value.noticeChannels.cleared.system) throw Error('应用内开关误改系统列')
+  }
+  const granted = await invoke('plugin:notification|is_permission_granted')
+  if (granted !== null && typeof granted !== 'boolean') throw Error('通知权限返回值异常')
+  const select = async (name, value) => {
+    const field = document.querySelector(`[data-setting-id="notifications.${name}"] select`)
+    field.value = String(value)
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+    await waitUntil(() => preferences.value[name] === value, deadlineAfter(3000), {
+      message: '通知设置未同步 ' + name
+    })
+    await tick()
+  }
+  const preview = document.querySelector(
+    '[data-setting-id="notifications.notificationPosition"] button'
+  )
+  const card = () => document.querySelector('.notification-item')
+  if (!preview || preferences.value.systemNotifications !== 'off') throw Error('通知默认设置不正确')
+  await select('notificationDuration', 0)
+  preview.click()
+  await tick()
+  const rect = card().getBoundingClientRect()
+  if (rect.right < innerWidth - 44 || rect.bottom < innerHeight - 56)
+    throw Error('通知未从右下角开始堆叠')
+  await select('notificationPosition', 'island')
+  preview.click()
+  await tick()
+  const island = card().getBoundingClientRect()
+  if (
+    Math.abs(island.left + island.right - innerWidth) > 4 ||
+    island.top > 70 ||
+    !card().querySelector('.notice-count')?.textContent.includes('2')
+  )
+    throw Error('灵动岛定位或重复通知计数异常')
+  card().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  await tick()
+  document.querySelector('.notice-action').click()
+  await tick()
+  if (card() || document.querySelector('.notice-overlay')) throw Error('通知清除失败')
+  await select('notificationDuration', 7000)
+  const saved = await invoke('desktop_settings', { value: null })
+  if (saved.notificationPosition !== 'island' || saved.notificationDuration !== 7000)
+    throw Error('通知设置未落盘')
+  await select('notificationPosition', 'off')
+  if (!preview.disabled) throw Error('关闭通知后仍允许预览')
+  await select('notificationPosition', 'corner')
+  await select('notificationDuration', 3000)
+  tabs[0].click()
+  await tick()
 }
 
 export async function runAppSmoke({
@@ -70,9 +175,8 @@ export async function runAppSmoke({
       return
     }
     await open(true)
-    const { checkActionStyles, checkSettingsStyles, replayMenus, clickMenu } = await import(
-      './replay'
-    )
+    const { checkActionStyles, checkSettingsStyles, replayMenus, clickMenu } =
+      await import('./replay')
     replayMenus()
     const mainMenu = (name, key, expected = [], type) =>
       clickMenu(document.querySelector('[data-menu="' + name + '"]'), key, expected, type)
@@ -163,6 +267,8 @@ export async function runAppSmoke({
       if (performance.now() > historyWait) throw Error('基本设置页或终端回滚下拉未挂载')
       await sleep(25)
     }
+    await checkSettingsSearch(nextTick)
+    await checkNotificationSettings(invoke, preferences, nextTick)
     const historySelect = document.querySelector(
       '[data-setting-id="basic.terminalHistoryLines"] select'
     )
@@ -218,7 +324,22 @@ export async function runAppSmoke({
       if (performance.now() > editorLimit) return
       await sleep(25)
     }
-    model.setValue(originalJson)
+    document.querySelector('.settings-json-toolbar button').click()
+    await nextTick()
+    if (
+      model.isDisposed() ||
+      model.getValue() !== '{' ||
+      !document.querySelector('.settings-json-error')
+    )
+      throw Error('无效 JSON 不应退出或丢失草稿')
+    model.setValue(JSON.stringify({ ...JSON.parse(originalJson), terminalHistoryLines: 1000 }))
+    await waitUntil(
+      () =>
+        document.querySelector('.settings-json-status.applied') &&
+        preferences.value.terminalHistoryLines === 1000,
+      deadlineAfter(6000),
+      { message: 'JSON 编辑未应用到桌面配置' }
+    )
     detail = '恢复有效 JSON 后仍有错误'
     while (document.querySelector('.settings-json-error') || diagnostics().length) {
       if (performance.now() > editorLimit) return
@@ -227,6 +348,16 @@ export async function runAppSmoke({
     document.querySelector('.settings-json-toolbar button').click()
     await nextTick()
     if (document.querySelector('.settings-json-editor-host') || !model.isDisposed()) return
+    // JSON 编辑 → 表单同步 → 由表单恢复夹具默认值，保证后面的重启检查仍能验证持久化。
+    const restoredField = document.querySelector(
+      '[data-setting-id="basic.terminalHistoryLines"] select'
+    )
+    if (restoredField?.value !== '1000') throw Error('JSON 修改未同步回设置表单')
+    restoredField.value = '3000'
+    restoredField.dispatchEvent(new Event('change', { bubbles: true }))
+    await waitUntil(() => preferences.value.terminalHistoryLines === 3000, historyDeadline(), {
+      message: 'JSON 回归后未恢复回滚档位'
+    })
     await (await import('./replay')).checkSyntax(preferences, nextTick)
     detail = '语法高亮页毛玻璃样式异常'
     checkSettingsStyles(document, '语法高亮')

@@ -1,6 +1,6 @@
 import { terminalFontSize } from './shortcuts'
 
-// 使用 Tauri 的系统弹出菜单。macOS 由 AppKit 绘制，Windows 和 Linux 沿用各自的菜单主题。
+// 底栏弹层复用菜单项格式 [操作值, 文案, 可用, 已选]，null 表示分隔线。其他系统菜单仍由 Tauri 绘制。
 export function journalItems(connected, interactive) {
   return [
     ['file', '打开日志'],
@@ -11,6 +11,25 @@ export function journalItems(connected, interactive) {
     ...(interactive ? [['snapshot', '保存屏幕快照', connected]] : [])
   ]
 }
+export function serialActionItems({
+  connected,
+  logging,
+  interactive,
+  wrap,
+  reconnect,
+  reconnectLabel = '断线重连',
+  recentLabel
+}) {
+  return [
+    ['mode', interactive ? '日志视图' : '终端模式'],
+    ['wrap', '自动换行', true, wrap],
+    ...(reconnect == null ? [] : [['reconnect', reconnectLabel, true, reconnect]]),
+    null,
+    ['recent', recentLabel, connected],
+    ...(logging ? journalItems(connected, interactive) : [['snapshot', '保存屏幕快照', connected]])
+  ]
+}
+
 export function endingItems(current) {
   return ['CRLF', 'CR', 'LF'].map((key) => [key, key, true, current === key])
 }

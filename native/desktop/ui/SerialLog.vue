@@ -1,4 +1,7 @@
 <script setup>
+import { prepareMonaco } from '@renderer/utils/MonacoTheme'
+import { i18n } from '@renderer/locales'
+import { notify } from '../../../apps/superconnectx/src/renderer/src/notifications'
 import {
   computed,
   ref,
@@ -10,9 +13,9 @@ import {
   onMounted,
   onBeforeUnmount
 } from 'vue'
+import { createLogEditor } from './logEditor'
 import { editableLog } from './journalEdit'
 import { ansiColor } from './terminalTheme'
-import { ElMessage } from 'element-plus'
 import { rulePainter, occurrencePainter } from './logHighlight'
 import { preferences } from './settings'
 import { findText, searchPattern } from './journalWindow'
@@ -47,9 +50,17 @@ const props = defineProps({
   filter: Boolean,
   follow: Boolean,
   fontSize: Number,
+  fontFamily: String,
+  basicFind: Boolean,
+  active: Boolean,
+  connected: Boolean,
   testing: Boolean
 })
 const emit = defineEmits(['follow', 'filter'])
+const editorHost = ref(null)
+const editorReady = ref(false)
+let editor
+const useEditor = computed(() => editorReady.value && !editableLog.value && !props.basicFind)
 const output = ref(null),
   lines = shallowRef([])
 let start = 0,
@@ -58,7 +69,10 @@ let start = 0,
   match = null,
   pattern = null
 // 存储读取延时到调用时，保持测试模式不触碰 localStorage。
-const store = createLogFilterStore(() => globalThis.localStorage, () => props.testing)
+const store = createLogFilterStore(
+  () => globalThis.localStorage,
+  () => props.testing
+)
 const prefix = (row) =>
   rowPrefix(row, preferences.value.sendDisplayText, preferences.value.recvDisplayText)
 const displayOptions = () => ({
@@ -83,6 +97,7 @@ function copy(event) {
   copySelectedText(event, selectedAll, () => lines.value.map(display).join('\n'))
 }
 function reset() {
+  editor?.reset()
   selectedAll = false
   lines.value = []
   focused = match = pattern = null
@@ -103,7 +118,7 @@ function highlight(el, seq) {
   // 仅为当前渲染的行构造标记。同一个匹配跨 ANSI 样式节点时，各段都保留原样式。
   applySearchHighlight(el, pattern, match?.seq === seq ? match.from : null)
 }
-const decorate = rulePainter((message) => ElMessage.error(message))
+const decorate = rulePainter((message) => notify.error(message))
 function commitEdit(event) {
   const row = commitRowEdit(event.target, editableLog.value, lines.value, first())
   if (row) triggerRef(lines)
@@ -181,6 +196,7 @@ function paint(center) {
   el.style.setProperty('--after', offsets.after + 'px')
 }
 function bottom() {
+  if (useEditor.value) return editor.bottom()
   const el = output.value
   if (!el) return
   paint(last())
@@ -188,6 +204,7 @@ function bottom() {
 }
 function top() {
   emit('follow', false)
+  if (useEditor.value) return editor.top()
   paint(first())
   output.value.scrollTop = 0
 }
@@ -246,11 +263,16 @@ function scroll() {
 }
 function append(batch, oldest) {
   if (!batch.length || !output.value) return
+  if (props.active && !editor) void loadEditor()
   const plan = planAppend(lines.value, batch, oldest)
   if (plan.reset) reset()
-  const saved = props.follow ? null : anchor()
+  const saved = props.follow || useEditor.value ? null : anchor()
   lines.value = plan.rows
   // Rust 同时按字节与行数淘汰。前端使用同一个起始序号，避免多字节文本导致两端分歧。
+  if (useEditor.value) {
+    triggerRef(lines)
+    return editor.append(batch, plan.remove)
+  }
   if (isFocusEvicted(focused, first())) focused = match = null
   triggerRef(lines)
   if (props.follow) bottom()
@@ -273,6 +295,7 @@ function focusLine(seq, hit = null) {
   ;(row.querySelector('mark.current') || row).scrollIntoView({ block: 'center', inline: 'nearest' })
 }
 function locate(seq) {
+  if (useEditor.value) return editor.locate(seq)
   focusLine(seq)
 }
 function find(query, sensitive, index) {
@@ -302,6 +325,11 @@ function wheel(e) {
   if (target !== null) emit('follow', target)
 }
 function redraw() {
+  if (useEditor.value) {
+    discard()
+    return editor.refresh()
+  }
+  editor?.reset()
   const saved = anchor()
   discard()
   if (props.follow) bottom()
@@ -309,17 +337,26 @@ function redraw() {
 }
 watch(
   () => [
+    useEditor.value,
     editableLog.value,
-    props.rules,
     props.timestamp,
     preferences.value.sendDisplayText,
     preferences.value.recvDisplayText
   ],
-  redraw
+  redraw,
+  { flush: 'post' }
 )
 watch(
-  () => [props.wrap, props.fontSize, props.numbered],
+  () => props.rules,
   () => {
+    if (useEditor.value) editor.repaint()
+    else redraw()
+  }
+)
+watch(
+  () => [props.wrap, props.fontSize, props.fontFamily, props.numbered],
+  () => {
+    if (useEditor.value) return editor.options()
     if (props.follow) bottom()
     else place(anchor())
   },
@@ -343,12 +380,52 @@ const resizeFrames = createLatestFrameScheduler(
     else place(anchor())
   }
 )
+// 异步加载期间保留轻量视口。模型准备后仅渲染编辑器，编辑副本仍按原序号逐行写回。
+let disposed = false
+let loading,
+  loadFailed = false
+async function initEditor() {
+  try {
+    await prepareMonaco(i18n.global.locale.value)
+    const monaco = await import('@renderer/utils/MonacoJson')
+    if (disposed) return
+    editor = createLogEditor(monaco, editorHost.value, props, lines, display, emit)
+    editorReady.value = true
+    await nextTick()
+  } catch (error) {
+    loadFailed = true
+    notify.error('日志编辑器加载失败，已保留基础视图。' + error)
+  }
+}
+// 首次可见连接、已有内容或用户主动查找 → 共享本面板的加载任务。
+// 空标签和后台恢复的未连接设备不分配模型，关页后到达的异步结果不得创建编辑器。
+function loadEditor() {
+  if (!loading && !disposed && !editableLog.value) loading = initEditor()
+  return loading
+}
+function ensureVisibleEditor() {
+  if (props.active && (props.connected || lines.value.length)) void loadEditor()
+}
+watch(() => [props.active, props.connected, editableLog.value], ensureVisibleEditor, {
+  flush: 'post'
+})
 onMounted(() => {
   clearOccurrences = occurrencePainter(output.value)
   observer = new ResizeObserver(() => resizeFrames.schedule())
   observer.observe(output.value)
+  ensureVisibleEditor()
 })
+function showEditorFind() {
+  if (editableLog.value || loadFailed || props.basicFind) return false
+  if (useEditor.value) return editor.showFind()
+  loadEditor()?.then(() => {
+    if (!disposed && props.active && useEditor.value) editor.showFind()
+  })
+  return true
+}
 onBeforeUnmount(() => {
+  disposed = true
+  editor?.dispose()
   clearOccurrences?.()
   resizeFrames.cancel()
   observer?.disconnect()
@@ -361,6 +438,8 @@ function restoreFocus() {
   returningFromFind = false
 }
 defineExpose({
+  showEditorFind,
+  getEditor: () => (useEditor.value ? editor.instance : null),
   restoreFocus,
   append,
   reset,
@@ -373,6 +452,13 @@ defineExpose({
 <template>
   <div class="stream">
     <div
+      v-show="useEditor"
+      ref="editorHost"
+      class="journal-editor"
+      :style="{ fontSize: fontSize + 'px' }"
+    />
+    <div
+      v-show="!useEditor"
       ref="output"
       class="journal"
       tabindex="0"
@@ -389,23 +475,44 @@ defineExpose({
       @copy="copy"
       @focus="!returningFromFind && preferences.autoScrollOnFocus && emit('follow', true)"
     />
-    <LogFilterPanel
-      v-if="filter"
-      visible
-      :store="store"
-      :lines="filtered"
-      @locate="locate"
-      @update:visible="emit('filter', $event)"
-    />
   </div>
+  <LogFilterPanel
+    v-if="filter"
+    visible
+    :store="store"
+    :lines="filtered"
+    @locate="locate"
+    @update:visible="emit('filter', $event)"
+  />
 </template>
 <style scoped>
 .stream {
-  position: absolute;
-  inset: 0;
+  grid-area: 1 / 1 / 2 / 2;
+  position: relative;
+  min-height: 0;
   display: flex;
   min-width: 0;
   background: var(--screen-bg);
+}
+.journal-editor {
+  position: absolute;
+  inset: 0;
+  color: var(--screen-fg);
+}
+.journal-editor :deep(:is(.monaco-editor, .monaco-editor-background, .margin)) {
+  background-color: var(--screen-bg) !important;
+}
+.journal-editor :deep(.view-lines .mtk1) {
+  color: var(--screen-fg);
+}
+.journal-editor :deep(.journal-hit) {
+  background-color: var(--screen-hit);
+}
+.journal-editor :deep(.view-lines .journal-sent) {
+  color: var(--screen-tx);
+}
+.journal-editor :deep(.view-lines .journal-time) {
+  color: var(--screen-meta);
 }
 .journal {
   flex: 1;

@@ -2,6 +2,7 @@
 import {
   defineAsyncComponent,
   computed,
+  shallowReactive,
   ref,
   watch,
   nextTick,
@@ -39,10 +40,13 @@ import { runWorkspaceSmoke } from './workspaceSmoke'
 const emit = defineEmits(['action', 'sent', 'ftpProfile'])
 const props = defineProps({ active: Boolean, ftpLocked: Boolean })
 const { invoke } = window.__TAURI__.core
+const syntaxRequested = ref(false)
+function openSyntax() {
+  syntaxRequested.value = true
+  showTool('settings')
+}
 const SettingsPage = defineAsyncComponent(() => import('@renderer/components/SettingsPage.vue'))
-const ShortcutsPage = defineAsyncComponent(
-  () => import('@renderer/components/ShortcutsPage.vue')
-)
+const ShortcutsPage = defineAsyncComponent(() => import('@renderer/components/ShortcutsPage.vue'))
 const sidebar = ref(null)
 const message = ref('')
 const defaultHistory = computed(() => preferences.value.terminalHistoryLines)
@@ -53,7 +57,7 @@ const pinned = ref(null)
 const direction = ref('row')
 const ratio = ref(0.5)
 const commandKind = ref('com')
-const panels = new Map()
+const panels = shallowReactive(new Map())
 const fixed = ref(new Set())
 const previousTerminal = ref(null)
 const lastPane = ref(null)
@@ -312,7 +316,15 @@ function smoke() {
   return runWorkspaceSmoke(smokeContext)
 }
 
+// 只读当前操作面板的计数，不把高频收发数据写回标签或布局快照。
+const counters = computed(() => {
+  const pane = activePanel()
+  if (!pane) return null
+  const { rx, tx, address, summary } = pane
+  return { rx, tx, summary: summary.includes(address) ? summary : address + ' · ' + summary }
+})
 defineExpose({
+  counters,
   smoke,
   restore,
   connectedCount,
@@ -381,8 +393,10 @@ defineExpose({
         <SettingsPage
           v-if="tab.id === 'settings'"
           :store="settingsStore"
+          :syntax-requested="syntaxRequested"
           :enabled="enabled"
           :mcp="mcp"
+          @syntax-opened="syntaxRequested = false"
         />
         <ShortcutsPage v-else-if="tab.id === 'shortcuts'" :store="shortcutStore" />
         <slot v-else :name="tab.id" :protocol="commandKind" :active="selected === tab.key" />
@@ -438,6 +452,7 @@ defineExpose({
           @focusin="lastPane = tab.key"
           @label="tab.label = $event"
           @commands="showTool('commands')"
+          @syntax="openSyntax"
           @sent="emit('sent', $event)"
           @status="Object.assign(tab, $event)"
           @bottom-size="updateBottomMetrics(tab.key, $event)"

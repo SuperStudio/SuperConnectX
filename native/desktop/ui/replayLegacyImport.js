@@ -30,7 +30,7 @@ export async function checkLegacyImport(tick) {
     !tabs[0].classList.contains('pinned') ||
     !tabs[0].querySelector('.connection-dot.offline') ||
     document.querySelector('.tab-item.active')?.dataset.tabId !== active ||
-    document.querySelector('.session-info[data-state=connected]') ||
+    document.querySelector('.serial[data-state=connected]') ||
     document.body.textContent.includes('discard-me')
   )
     throw Error('旧串口标签未离线恢复、泄露私密字段或抢占当前页面')

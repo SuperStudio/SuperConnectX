@@ -26,7 +26,10 @@ fn interactive_log_and_timed_export() {
     for b in "10%\r20%\r\n\x1b[31m中X\x08文\x1b[0m\x1b]0;title\x07\n".as_bytes() {
         j.receive(&[*b]).unwrap();
     }
+    assert!(!files.lock().unwrap().take_rotation());
     j.rotate().unwrap();
+    assert!(files.lock().unwrap().take_rotation());
+    assert!(!files.lock().unwrap().take_rotation());
     j.receive(b"tail\n").unwrap();
     j.finish().unwrap();
     let mut f = files.lock().unwrap();
@@ -229,4 +232,46 @@ fn reject_source_and_hard_link() {
     assert!(files.protects(&raw).unwrap());
     assert!(files.protects(&link).unwrap());
     assert_eq!(std::fs::read(raw).unwrap(), b"before")
+}
+
+#[test]
+fn hidden_rows_still_reach_disk_and_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = SharedFiles::default();
+    let mut j = Journal::new(options(), files.clone(), dir.path(), "test").unwrap();
+    j.sent("first".into()).unwrap();
+    j.show_log(false);
+    j.receive(b"hidden\n").unwrap();
+    assert!(j.after(1).is_empty());
+    j.show_log(true);
+    j.sent("last".into()).unwrap();
+    j.finish().unwrap();
+    let shown = j.after(0);
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[1].seq, 2);
+    assert!(shown[1].text.contains("last"));
+    let (tail, truncated) = j.tail(10, 1024);
+    assert!(!truncated && tail[1].contains("hidden"));
+    assert!(std::fs::read_to_string(&files.lock().unwrap().parts[0])
+        .unwrap()
+        .contains("hidden"));
+}
+
+#[test]
+fn hidden_rows_respect_capacity_and_clear() {
+    let mut history = super::history::History::default();
+    history.push("first".into(), false, "", 1);
+    history.hidden = true;
+    history.push("x".repeat(1024 * 1024), false, "", 1);
+    assert_eq!(history.first_seq(), None);
+    assert!(history.after(0).is_empty());
+    assert!(history.tail(10, 1024 * 1024).1);
+    history.clear();
+    assert_eq!(history.tail(10, 1024), (vec![], false));
+    history.push("hidden".into(), false, "", 1);
+    history.hidden = false;
+    history.push("next".into(), false, "", 1);
+    assert_eq!(history.first_seq(), Some(2));
+    assert_eq!(history.after(1)[0].text, "next");
+    assert!(history.tail(10, 1024).1);
 }

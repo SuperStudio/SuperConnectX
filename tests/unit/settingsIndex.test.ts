@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { noticeEvents } from '@/renderer/src/features/settings/noticeEvents'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import {
@@ -136,8 +137,12 @@ describe('settingsIndex - 与 SettingsPage 模板一致', () => {
   it('模板里的 SettingItem id 与索引完全对应', () => {
     // 区域级块（如嵌入的语法高亮页）用 isSettingVisible('x') 直接控制，也算已登记
     const regionIds = collect(/isSettingVisible\('([^']+)'\)/g)
+    // 动态行必须来自模板声明的清单，逐项展开后再双向核对。其他动态表达式仍会报错。
+    expect(template).toContain(`v-for="event in noticeEvents" :id="'notifications.' + event"`)
     const inTemplate = new Set([
-      ...collect(/<SettingItem\b[^>]*\bid="([^"]+)"/g),
+      ...collect(/<SettingItem\b[^>]*\bid="([^"]+)"/g).flatMap((id) =>
+        id === "'notifications.' + event" ? noticeEvents.map((event) => 'notifications.' + event) : [id]
+      ),
       ...regionIds
     ])
     const inIndex = new Set(SETTINGS_INDEX.map((e) => e.id))

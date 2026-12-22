@@ -3,9 +3,45 @@ import { resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { SETTINGS_INDEX } from '../../apps/superconnectx/src/renderer/src/features/settings/settingsIndex'
 import { enabled } from '../../native/desktop/ui/settingsSupport.js'
-import { journalItems, endingItems, nativeMenu } from '../../native/desktop/ui/nativeMenu'
+import {
+  serialActionItems,
+  journalItems,
+  endingItems,
+  nativeMenu
+} from '../../native/desktop/ui/nativeMenu'
 import { vi } from 'vitest'
 import { choiceBounds } from '../../native/desktop/ui/choicePopup.js'
+
+it('串口选项保留会话状态并禁用离线操作', () => {
+  const base = {
+    connected: false,
+    logging: false,
+    interactive: false,
+    wrap: true,
+    recentLabel: '最近数据',
+    reconnect: false
+  }
+  expect(serialActionItems(base)).toEqual([
+    ['mode', '终端模式'],
+    ['wrap', '自动换行', true, true],
+    ['reconnect', '断线重连', true, false],
+    null,
+    ['recent', '最近数据', false],
+    ['snapshot', '保存屏幕快照', false]
+  ])
+  const live = serialActionItems({
+    ...base,
+    connected: true,
+    interactive: true,
+    logging: true,
+    reconnect: null
+  })
+  expect(live).toContainEqual(['mode', '日志视图'])
+  expect(live).toContainEqual(['recent', '最近数据', true])
+  expect(live).toContainEqual(['snapshot', '保存屏幕快照', true])
+  expect(live.some((item) => item?.[0] === 'reconnect')).toBe(false)
+  expect(serialActionItems({ ...base, logging: true })).toContainEqual(['save', '日志另存为'])
+})
 
 it('长列表按可见空间上下翻转，并为窄窗口、滚动和筛选留出边距', () => {
   for (const top of [12, 160, 197, 380]) {
@@ -23,11 +59,19 @@ it('长列表按可见空间上下翻转，并为窄窗口、滚动和筛选留�
   ).toBe(false)
 })
 
-// 主线 47 项 + 迁移新增 2 项。新增控件必须明确列为支持或未实现，不能悄悄消失。
+// 新增控件必须明确列为支持或未实现，不能悄悄消失。
 it('设置开放清单与迁移差异表一致', () => {
   const missing = SETTINGS_INDEX.filter((item) => !enabled(item.id)).map((item) => item.id)
   expect(missing).toEqual([])
-  expect(SETTINGS_INDEX).toHaveLength(49)
+  expect(SETTINGS_INDEX).toHaveLength(66)
+  expect(
+    SETTINGS_INDEX.filter((item) => item.group === 'notifications.general').map(
+      (item) => item.settingKey
+    )
+  ).toEqual(['notificationPosition', 'notificationDuration', 'systemNotifications'])
+  const events = SETTINGS_INDEX.filter((item) => item.group === 'notifications.events')
+  expect(new Set(events.map((item) => item.id)).size).toBe(16)
+  expect(events.every((item) => item.category === 'notifications')).toBe(true)
   for (const item of SETTINGS_INDEX.filter((row) => enabled(row.id))) {
     expect(enabled(item.category)).toBe(true)
     if (item.group) expect(enabled(item.group)).toBe(true)

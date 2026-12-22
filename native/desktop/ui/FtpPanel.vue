@@ -1,4 +1,5 @@
 <script setup>
+import { notify } from '../../../apps/superconnectx/src/renderer/src/notifications'
 import CredentialChoice from './CredentialChoice.vue'
 const credential = ref('once')
 import { ref, computed, watch } from 'vue'
@@ -51,8 +52,17 @@ async function request(action, name) {
     if (action === 'disconnect') listing.value = null
     else if (action !== 'download') listing.value = result
     status.value = result.message
+    if (action === 'upload' || action === 'download') void notify.event('transfer', result.message)
+    if (action === 'connect' || action === 'disconnect')
+      void notify.event(action === 'connect' ? 'connected' : 'manualDisconnect', 'FTP ' + host.value)
   } catch (e) {
     error.value = String(e)
+    if (error.value === '已取消选择') {
+      error.value = ''
+      return
+    }
+    if (action === 'upload' || action === 'download') void notify.event('transferFailed', error.value)
+    if (action === 'connect') void notify.event('connectFailed', error.value)
   } finally {
     busy.value = false
   }

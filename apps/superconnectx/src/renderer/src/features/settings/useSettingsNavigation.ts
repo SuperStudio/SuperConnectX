@@ -59,6 +59,7 @@ export function useSettingsNavigation(options: UseSettingsNavigationOptions) {
   const settingsRegistry = new SettingsRegistry()
   settingsRegistry.register({ key: 'basic', getLabel: () => t('settingsNav.basic'), order: 0 })
   settingsRegistry.register({ key: 'serial', getLabel: () => t('settingsNav.serial'), order: 10 })
+  settingsRegistry.register({ key: 'notifications', getLabel: () => t('basicSettings.notifications'), order: 15 })
   settingsRegistry.register({ key: 'log', getLabel: () => t('settingsNav.log'), order: 20 })
   settingsRegistry.register({ key: 'syntax', getLabel: () => t('settingsNav.syntax'), order: 30 })
   settingsRegistry.register({ key: 'history', getLabel: () => t('settingsNav.history'), order: 40 })

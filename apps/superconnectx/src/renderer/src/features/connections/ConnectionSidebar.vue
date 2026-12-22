@@ -215,16 +215,11 @@ const toggleGroupExpanded = (type: string) => {
 
 .connection-list-fixed {
   flex-shrink: 0;
-  padding: 8px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
+  padding: 8px 8px 2px 8px;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
 }
-.connection-list-fixed .btn-primary { grid-column: 1 / -1; }
-.connection-list-fixed :deep(.sidebar-search) { margin-top: 0; }
-.connection-list-fixed :deep(.search-inner) { height: 28px; }
-.connection-list-fixed :deep(.search-input) { border-radius: 6px; }
 
 .connection-list-scroll {
   flex: 1;

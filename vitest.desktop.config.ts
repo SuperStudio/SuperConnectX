@@ -15,6 +15,8 @@ export default defineConfig({
       include: [
         'native/desktop/ui/{connectionState,serialPorts,serialPreferences,shortcuts,workspaceState,journalWindow,nativeMenu,settingsSupport,terminalActions,terminalSelection,inputHistory}.js',
         'native/desktop/ui/desktopCommands.ts',
+        'packages/foundation/src/shell/useNotificationCenter.ts',
+        'apps/superconnectx/src/renderer/src/notifications.ts',
         'native/desktop/ui/wait.js',
         'native/desktop/ui/{appBootstrap,appEnvironment,appLogViewer,appMenu,appUpdater}.js',
         'native/desktop/ui/{workspaceLayout,workspaceMcp,workspaceMenu,workspaceMonitor,workspaceSessions,workspaceShortcuts,workspaceSplit,workspaceTabs,workspaceTools}.js',

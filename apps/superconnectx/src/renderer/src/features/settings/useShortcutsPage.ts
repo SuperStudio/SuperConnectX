@@ -1,5 +1,6 @@
+import { notify } from '../../notifications'
 import { computed, getCurrentInstance, nextTick, onMounted, ref, watch, type Ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import {
   clearConflictingShortcuts,
   filterShortcutItems,
@@ -222,13 +223,13 @@ export function useShortcutsPage(options: UseShortcutsPageOptions) {
         await loadShortcuts()
         // 通知其他组件快捷键已更新
         window.dispatchEvent(new CustomEvent('shortcuts-updated'))
-        ElMessage.success(t('shortcutsPage.resetSuccess'))
+        notify.success(t('shortcutsPage.resetSuccess'))
       }
     } catch (error: unknown) {
       // 用户取消操作时不显示错误
       if (error !== 'cancel') {
         console.error('Failed to restore default settings:', error)
-        ElMessage.error(t('shortcutsPage.resetFailed'))
+        notify.error(t('shortcutsPage.resetFailed'))
       }
     }
   }

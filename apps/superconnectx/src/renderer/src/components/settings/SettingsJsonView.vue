@@ -17,9 +17,9 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '../../notifications'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
 import { Back } from '@element-plus/icons-vue'
 import SettingsJsonEditor from './SettingsJsonEditor.vue'
 import {
@@ -79,7 +79,7 @@ const onChange = (text: string) => {
 
 const tryLeave = () => {
   if (error.value) {
-    ElMessage.warning(t('settings.jsonLeaveBlocked'))
+    notify.warning(t('settings.jsonLeaveBlocked'))
     return
   }
   emit('leave')

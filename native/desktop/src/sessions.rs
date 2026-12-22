@@ -64,7 +64,7 @@ pub use commands::{
 };
 pub(crate) use files::open_path;
 pub use files::{open_journal, save_terminal};
-pub use lifecycle::{forget_session, request_close, session_close, session_failures, shutdown};
+pub use lifecycle::{forget_session, request_close, session_close, session_events, shutdown};
 pub use open::session_open;
 #[allow(unused_imports)]
 pub(crate) use ports::list;
@@ -94,9 +94,9 @@ pub use files::{
 };
 #[allow(unused_imports)]
 pub use lifecycle::{
-    __cmd__forget_session, __cmd__session_close, __cmd__session_failures,
+    __cmd__forget_session, __cmd__session_close, __cmd__session_events,
     __tauri_command_name_forget_session, __tauri_command_name_session_close,
-    __tauri_command_name_session_failures,
+    __tauri_command_name_session_events,
 };
 #[allow(unused_imports)]
 pub use open::{__cmd__session_open, __tauri_command_name_session_open};

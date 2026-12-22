@@ -1,6 +1,6 @@
 import { nextTick, ref } from 'vue'
 
-// 终端查找。串口日志按 DOM 显示文本查找，交互终端由 Rust 搜索回滚区；
+// 查找先交给 Monaco。基础视图按显示文本查找，交互终端由 Rust 搜索回滚区。
 // 请求串行执行并以后发 revision 优先，旧响应不能在新请求清除高亮后重新选中文本。
 // 依赖调用方注入的会话、串口模式、日志视图、选区与焦点状态，不拥有连接生命周期。
 export function createTerminalFind({
@@ -28,6 +28,7 @@ export function createTerminalFind({
     restoreFocus
 
   function showFind() {
+    if (serial.logMode.value && journal.journalView.value?.showEditorFind?.()) return
     if (!findOpen.value) {
       const selection = window.getSelection()
       const selected = serial.logMode.value

@@ -405,6 +405,7 @@ describe('useSettingsNavigation', () => {
     expect(nav.visibleCategories.value.map((c) => c.key)).toEqual([
       'basic',
       'serial',
+      'notifications',
       'log',
       'syntax',
       'history',

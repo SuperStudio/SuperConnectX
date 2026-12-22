@@ -154,6 +154,7 @@ export interface Frame {
   revision: number
   rx: number
   tx: number
+  log_failed?: boolean
   error: string | null
   x: number
   y: number
@@ -342,6 +343,12 @@ export interface Settings {
   maxDisplayText: number
   autoScrollToast: boolean
   notificationDuration: number
+  notificationPosition: 'corner' | 'island' | 'off'
+  systemNotifications: 'off' | 'background' | 'always'
+  noticeChannels: Record<string, { app: boolean; system: boolean }>
+  notifyClear: boolean
+  notifyDisconnect: boolean
+  notifyReconnect: boolean
   syntaxRuleGroups: SyntaxGroup[]
   logFileName: string
   autoScrollOnFocus: boolean
@@ -602,8 +609,11 @@ export interface DesktopCommandMap {
   import_template: { args: undefined; result: JsonValue | null }
   mcp_config: { args: McpConfigArgs; result: McpConfigResult }
   mcp_reply: { args: McpReplyArgs; result: boolean }
-  save_terminal: { args: SaveTerminalArgs; result: void }
-  session_failures: { args: undefined; result: [number, string][] }
+  save_terminal: { args: SaveTerminalArgs; result: boolean }
+  session_events: {
+    args: undefined
+    result: ({ type: 'rotated'; id: number } | { type: 'failed'; id: number; reason: string; log_failed: boolean })[]
+  }
   forget_session: { args: { id: number }; result: void }
   open_journal: { args: { id: number; folder: boolean }; result: void }
   legacy_preferences: { args: undefined; result: LegacyPreferences }

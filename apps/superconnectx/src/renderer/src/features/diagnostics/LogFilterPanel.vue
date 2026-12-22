@@ -105,9 +105,9 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '../../notifications'
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
 import { Close, ArrowUp, ArrowDown, CopyDocument } from '@element-plus/icons-vue'
 import type { LogFilterLine, LogFilterStore } from './logFilterTypes'
 import { DEFAULT_LOG_FILTER_WIDTH, normalizeLogFilterSettings } from './logFilterSettings'
@@ -234,7 +234,7 @@ async function copyRows() {
   const copied = await writeFilteredClipboard(plainText(), (text) =>
     navigator.clipboard.writeText(text)
   )
-  if (!copied) ElMessage.error(t('terminal.copyFilteredError'))
+  if (!copied) notify.error(t('terminal.copyFilteredError'))
 }
 
 // 面板内已用 @click.stop 阻止冒泡，这里只处理面板外的点击/右键

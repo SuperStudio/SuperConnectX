@@ -6,6 +6,7 @@ import {
   ref,
   watch
 } from 'vue'
+import { notify } from '../../../apps/superconnectx/src/renderer/src/notifications'
 import { paintFrame } from '../../../apps/superconnectx/src/renderer/src/features/terminal/TerminalCanvas'
 import { decorateTerminal } from './terminalSyntax'
 import { screenSelection } from './terminalSelection'
@@ -132,7 +133,7 @@ export function createTerminalViewport({
     tx.value = frame.tx
     offset.value = frame.offset
     if (frame.error) {
-      await handleFailure(sessionId, frame.error)
+      await handleFailure(sessionId, frame.error, !!frame.log_failed)
       return frame
     }
     if (frame.lines) {
@@ -291,10 +292,14 @@ export function createTerminalViewport({
   }
   async function clear() {
     try {
-      epoch++
-      if (session.id.value) await view('clear')
+      const token = ++epoch
+      const id = session.id.value
+      if (id) await view('clear')
+      // 清屏等待原生回执期间可能重连或重复清空，旧回执不能擦掉新画面或误报成功。
+      if (id !== session.id.value || token !== epoch) return
       resetView()
-      if (!session.id.value) canvas.value.width = canvas.value.height = 1
+      if (!id && canvas.value) canvas.value.width = canvas.value.height = 1
+      void notify.cleared(session.address?.value ?? session.kind.value)
     } catch (e) {
       report(e)
     }

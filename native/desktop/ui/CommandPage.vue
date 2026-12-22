@@ -1,6 +1,7 @@
 <script setup>
+import { notify } from '../../../apps/superconnectx/src/renderer/src/notifications'
 import { provide, ref } from 'vue'
-import { ElInputNumber, ElTable, ElTableColumn, ElMessage } from 'element-plus'
+import { ElInputNumber, ElTable, ElTableColumn } from 'element-plus'
 import { Rank } from '@element-plus/icons-vue'
 import { getCurrentInstance } from 'vue'
 import CommandEditor from '@renderer/features/commands/CommandEditor.vue'
@@ -20,7 +21,7 @@ async function importCommands() {
     const before = (await commandStorage.getPresetCommands()).length
     const result = await changeBook({ action: 'import' })
     revision.value++
-    ElMessage.success('已新增 ' + (result.commands.length - before) + ' 条命令')
+    notify.success('已新增 ' + (result.commands.length - before) + ' 条命令')
   } catch {
     /* 存储层统一显示错误 */
   }

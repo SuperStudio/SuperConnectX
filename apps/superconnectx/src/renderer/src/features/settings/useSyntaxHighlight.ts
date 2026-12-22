@@ -1,6 +1,7 @@
+import { notify } from '../../notifications'
 import { cloneJson } from '../../../../shared/json'
 import { getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import {
   SYNTAX_PREDEFINE_COLORS,
   buildSyntaxPreviewModel,
@@ -211,7 +212,7 @@ export function useSyntaxHighlight(options: UseSyntaxHighlightOptions) {
     groups.value.push(copied)
     selectGroup(copied)
     saveGroups()
-    ElMessage.success(t('common.success'))
+    notify.success(t('common.success'))
   }
 
   const addRule = () => {
@@ -326,7 +327,7 @@ export function useSyntaxHighlight(options: UseSyntaxHighlightOptions) {
     try {
       hits = await props.match(rules, lines)
     } catch (e) {
-      if (version === previewVersion) ElMessage.error(String(e))
+      if (version === previewVersion) notify.error(String(e))
       return
     }
     // match 等待期间可能切组、再次编辑或卸载；旧结果必须丢弃。

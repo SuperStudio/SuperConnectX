@@ -96,7 +96,9 @@ export async function runWorkspaceSmoke(ctx) {
   await nextTick()
   // 默认键按平台区分：macOS 应用操作使用 Command，Windows/Linux 使用 Ctrl。
   const shortcutEvent = async (action) => {
-    const keys = (await shortcutStore.getDefaultShortcuts()).find((row) => row.action === action).keys
+    const keys = (await shortcutStore.getDefaultShortcuts()).find(
+      (row) => row.action === action
+    ).keys
     const last = keys.at(-1)
     const code = /^[A-Z]$/.test(last) ? 'Key' + last : /^[0-9]$/.test(last) ? 'Digit' + last : last
     return new KeyboardEvent('keydown', {
@@ -169,7 +171,7 @@ export async function runWorkspaceSmoke(ctx) {
   await nextTick()
   if (firstPanel.dataset.fontSize !== '14' || otherPanel.snapshot().fontSize !== otherSize)
     throw Error('分屏字号重置失败')
-  firstPanel.querySelector('.find-btn').click()
+  firstPanel.dispatchEvent(await shortcutEvent('Terminal:find'))
   await nextTick()
   if (
     !firstPanel.querySelector('.terminal-find') ||
@@ -188,9 +190,9 @@ export async function runWorkspaceSmoke(ctx) {
         const rows = panes.map((el) => {
           const root = el.getBoundingClientRect()
           const bar = el.querySelector('.bottom-controls').getBoundingClientRect()
-          const info = el.querySelector('.session-info')
+          const info = el.querySelector('.screen')
           return {
-            state: info.dataset.state,
+            state: el.dataset.state,
             height: bar.height,
             top: bar.top,
             bottom: root.bottom - bar.bottom,
@@ -270,7 +272,10 @@ export async function runWorkspaceSmoke(ctx) {
     await checkFailures()
     await sleep(20)
   }
-  if (remote.session || remote.connected || !message.value || selected.value !== 'ascii')
+  const lost = [...document.querySelectorAll('.notification-item.warning')].find((card) =>
+    card.textContent.includes('127.0.0.1:' + tcp)
+  )
+  if (remote.session || remote.connected || !lost || message.value || selected.value !== 'ascii')
     throw Error('后台断线未提示或抢占了活动标签')
   remove(tabs.value.find((t) => t.id === 'ascii'))
   message.value = ''
@@ -301,7 +306,7 @@ export async function runWorkspaceSmoke(ctx) {
     const assertPort = (phase) => {
       const card = document.querySelector('.serial-port-card')
       const tab = document.querySelector('.tab-item.active')
-      const state = document.querySelector('[data-panel-key="' + port.key + '"] .session-info')
+      const state = document.querySelector('[data-panel-key="' + port.key + '"]')
       if (
         portLabel(device) !== 'COM1' ||
         card?.querySelector('.conn-name')?.textContent !== 'COM1' ||
@@ -309,13 +314,38 @@ export async function runWorkspaceSmoke(ctx) {
         card.dataset.state !== phase ||
         !tab?.querySelector('.connection-dot.' + phase) ||
         state?.dataset.state !== phase ||
-        state.querySelector('.session-name').textContent !== portLabel(device) ||
+        state.querySelector('.session-info') ||
+        !document.querySelector('.session-counters')?.title.includes(portLabel(device)) ||
         !tab?.querySelector('.tab-device-name')?.textContent.includes(portLabel(device)) ||
         document.querySelector('.serial-port-card .port-state')?.textContent !== stateText[phase] ||
         connectedCount.value !== Number(phase === 'connected')
       )
-        throw Error('侧栏、标签和底栏的串口状态不一致 ' + phase)
+        throw Error(
+          '侧栏、标签与收发计数的串口状态不一致 ' +
+            [phase, state?.dataset.state, document.querySelector('.session-counters')?.title].join(
+              ' / '
+            )
+        )
     }
+    assertPort('connected')
+    const group = document.querySelector('.serial-port-card').closest('.connection-group')
+    const list = group.querySelector('.connection-group-list')
+    for (const expanded of [false, true]) {
+      group.querySelector('.section-header').click()
+      await nextTick()
+      if ((getComputedStyle(list).display !== 'none') !== expanded || port.session !== session)
+        throw Error('串口分组折叠状态或会话异常')
+    }
+    document.querySelector('[data-panel-key="' + port.key + '"] .edit-syntax').click()
+    const deadline = performance.now() + 6000
+    while (
+      !document.querySelector('.syntax-page .left-panel-header button')?.getClientRects().length
+    ) {
+      if (performance.now() > deadline) throw Error('底栏没有打开高亮规则编辑器')
+      await sleep(25)
+    }
+    select(port.key)
+    await nextTick()
     assertPort('connected')
     // 模拟设备暂时漏扫，已经建立的会话仍由驱动决定何时结束。
     const devices = portsMonitor.devices.value
@@ -324,7 +354,7 @@ export async function runWorkspaceSmoke(ctx) {
     if (
       !port.connected ||
       portLabel(device) !== 'COM1' ||
-      !document.querySelector('.session-info[data-state="connected"]')
+      !document.querySelector('.serial[data-state="connected"]')
     )
       throw Error('设备漏扫误断开串口')
     portsMonitor.devices.value = devices
@@ -345,7 +375,10 @@ export async function runWorkspaceSmoke(ctx) {
     )
       throw Error('断开后重连未复用原标签或未应用新配置')
     // 隐藏串口类型时，已保存的同设备连接从侧栏消失；离线配置保留，已打开会话不断开。
-    const savedSerial = { label: '串口配置', endpoint: { kind: 'serial', name: device, baud: 230400 } }
+    const savedSerial = {
+      label: '串口配置',
+      endpoint: { kind: 'serial', name: device, baud: 230400 }
+    }
     await changeProfiles('add', { profile: savedSerial })
     await nextTick()
     const previousPreferences = preferences.value
@@ -354,10 +387,7 @@ export async function runWorkspaceSmoke(ctx) {
         (node) => node.textContent
       )
     try {
-      if (
-        !connectionNames().includes('串口配置') ||
-        !connectionNames().includes('测试端口')
-      )
+      if (!connectionNames().includes('串口配置') || !connectionNames().includes('测试端口'))
         throw Error('串口配置未出现在侧栏')
       preferences.value = { ...previousPreferences, visiblePortTypes: [] }
       await nextTick()
@@ -385,10 +415,7 @@ export async function runWorkspaceSmoke(ctx) {
       const dialogOptions = [
         ...document.querySelector('.connection-dialog select[aria-label="配置串口"]').options
       ].map((option) => option.textContent.trim())
-      if (
-        dialogOptions.length !== 1 ||
-        !dialogOptions[0].includes('没有可显示的串口')
-      )
+      if (dialogOptions.length !== 1 || !dialogOptions[0].includes('没有可显示的串口'))
         throw Error('新建连接串口下拉未跟随类型筛选 ' + JSON.stringify(dialogOptions))
       const newHistory = document.querySelector('.connection-dialog select[aria-label="终端回滚"]')
       const newHistoryValues = [...(newHistory?.options ?? [])].map((option) => option.value)

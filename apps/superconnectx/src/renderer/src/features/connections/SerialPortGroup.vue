@@ -174,6 +174,7 @@ defineEmits<{
 }
 
 .serial-port-content {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -222,10 +223,54 @@ defineEmits<{
 
 /* 状态和操作占用自己的行，避免悬停按钮遮住识别设备用的后缀。 */
 .serial-port-right {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  right: -2px;
+  transform: translateY(-50%);
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  padding-left: 14px;
+  background: linear-gradient(90deg, transparent 0, var(--sidebar-card-bg) 14px);
+  transition: opacity 0.2s ease, visibility 0.2s ease;
 }
+
+/* 键盘聚焦和触屏也必须能操作串口，连接中和失败时持续展示状态。 */
+.serial-port-card:is(:hover, :focus-within) .serial-port-right,
+.serial-port-card:is([data-state="connecting"], [data-state="disconnecting"], [data-state="failed"]) .serial-port-right {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.serial-port-btn {
+  padding: 4px 8px !important;
+  font-size: 12px !important;
+  background-color: transparent !important;
+}
+
+.disconnect-btn {
+  color: var(--sidebar-disconnect-color) !important;
+}
+
+.disconnect-btn:hover {
+  color: var(--sidebar-disconnect-hover) !important;
+}
+
+@media (hover: none) {
+  .serial-port-right {
+    position: static;
+    transform: none;
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    justify-content: flex-end;
+  }
+}
+
 .port-state {
   color: var(--text-secondary);
   font-size: 12px;

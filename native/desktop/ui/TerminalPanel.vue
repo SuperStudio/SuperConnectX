@@ -1,6 +1,9 @@
 <script setup>
+import { notify } from '../../../apps/superconnectx/src/renderer/src/notifications'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { i18n } from '@renderer/locales'
+import { showChoiceMenu } from './choicePopup'
+import { serialActionItems } from './nativeMenu'
 import SerialLog from './SerialLog.vue'
 import CredentialChoice from './CredentialChoice.vue'
 import Profiles from './Profiles.vue'
@@ -21,14 +24,14 @@ import { terminalTheme } from './terminalTheme'
 import { stateText } from './connectionState'
 import { terminalPaste } from '../../../apps/superconnectx/src/renderer/src/features/terminal/TerminalInput'
 import {
+  VideoPlay,
+  VideoPause,
+  DocumentAdd,
   Promotion,
   More,
-  Top,
-  Bottom,
   ArrowUp,
   ArrowDown,
   Filter,
-  Search,
   Document
 } from '@element-plus/icons-vue'
 import { createTerminalSession } from './terminalSession'
@@ -46,6 +49,7 @@ const { invoke } = window.__TAURI__.core
 const emit = defineEmits([
   'status',
   'commands',
+  'syntax',
   'sent',
   'label',
   'bottom-size',
@@ -101,8 +105,12 @@ let cleanup = () => {}
 onBeforeUnmount(() => cleanup())
 
 const session = createTerminalSession({ props, preferences })
-const report = (e) => {
+const rememberError = (e) => {
   session.error.value = String(e)
+}
+const report = (e) => {
+  rememberError(e)
+  notify.error(String(e))
 }
 const message = (key) => i18n.global.t('sessionTools.' + key)
 const bottom = createTerminalBottom({ props, emit })
@@ -130,7 +138,7 @@ const journal = createTerminalJournal({
   preferences,
   invoke,
   view: (action, delta) => viewport.view(action, delta),
-  report,
+  report: rememberError,
   root: bottom.root
 })
 const viewport = createTerminalViewport({
@@ -168,13 +176,17 @@ const send = createTerminalSend({
   emit,
   invoke,
   report,
+  sendFailed: (e) => {
+    rememberError(e)
+    void notify.event('sendFailed', String(e))
+  },
   input
 })
 const connection = createTerminalConnection({
   props,
   emit,
   invoke,
-  report,
+  report: rememberError,
   runtime,
   preferences,
   profiles,
@@ -221,7 +233,6 @@ const {
   record,
   id,
   busy,
-  error,
   failed,
   history,
   credential,
@@ -233,18 +244,9 @@ const {
   currentDevice,
   visibleDevices,
   phase,
-  address,
-  description,
   summary
 } = session
-const {
-  fontSize,
-  fontFamily,
-  chooseFont,
-  chooseFontSize,
-  zoom,
-  guardWheel
-} = font
+const { fontSize, fontFamily, chooseFont, chooseFontSize, zoom, guardWheel } = font
 const {
   hex,
   baud,
@@ -283,7 +285,11 @@ const {
   syntaxRules,
   followEnd,
   saveLog,
-  showLogMenu
+  showLogMenu,
+  logAction,
+  showLog,
+  changingDisplay,
+  changeShowLog
 } = journal
 const {
   canvas,
@@ -367,6 +373,43 @@ const {
   closeSession
 } = connection
 
+function showSerialActions(event) {
+  const sessionId = id.value
+  const port = name.value
+  const archived = journal.archived.value
+  showChoiceMenu(
+    event.currentTarget,
+    serialActionItems({
+      connected: !!sessionId,
+      logging: logging.value,
+      interactive: interactive.value,
+      wrap: wrap.value,
+      reconnect: record.value ? null : reconnectEnabled.value,
+      reconnectLabel: message('reconnect'),
+      recentLabel: message('recent')
+    }),
+    (action) => {
+      // 弹层打开期间可能切换端口或重连，旧菜单不能作用到新会话。
+      if (
+        !bottom.root.value ||
+        kind.value !== 'serial' ||
+        id.value !== sessionId ||
+        name.value !== port ||
+        journal.archived.value !== archived
+      )
+        return
+      if (action === 'mode') return toggleMode()
+      if (action === 'wrap') return toggleWrap()
+      if (action === 'reconnect') {
+        if (!record.value) reconnectEnabled.value = !reconnectEnabled.value
+        return
+      }
+      if (action === 'recent') return inspectRecent().catch(report)
+      logAction(action)
+    }
+  )
+}
+
 // 父工作区根据状态事件同步标签标题、锁定与连接类型。
 watch([id, busy, kind, name, phase], () =>
   emit('status', {
@@ -381,7 +424,14 @@ watch([id, busy, kind, name, phase], () =>
   })
 )
 
+watch(configError, (text) => {
+  if (text && !more.value) notify.error(text)
+})
 defineExpose({
+  rx,
+  tx,
+  summary,
+  address: session.address,
   snapshot,
   restoreOffline,
   setBottomHeight,
@@ -406,6 +456,7 @@ defineExpose({
   <div
     ref="root"
     class="serial"
+    :data-state="phase"
     :data-font-size="fontSize"
     @wheel.capture="guardWheel"
     @gesturestart.prevent
@@ -429,6 +480,10 @@ defineExpose({
         v-if="logMode"
         ref="journalView"
         :rules="syntaxRules"
+        :font-family="fontFamily"
+        :basic-find="findOpen"
+        :active="active"
+        :connected="!!id"
         :testing="testing"
         :font-size="fontSize"
         :numbered="numbered"
@@ -461,6 +516,30 @@ defineExpose({
           direct(terminalPaste($event.clipboardData.getData('text/plain'), bracketed))
         "
       ></textarea>
+      <div class="scroll-wrapper" role="group" aria-label="滚动终端">
+        <button
+          type="button"
+          class="scroll-btn up-btn"
+          title="顶部"
+          aria-label="顶部"
+          :disabled="!logMode && !id"
+          @mousedown.prevent
+          @click="logMode ? journalView?.top() : view('scroll', 200000).catch(report)"
+        >
+          <el-icon><ArrowUp /></el-icon>
+        </button>
+        <button
+          type="button"
+          class="scroll-btn down-btn"
+          title="底部"
+          aria-label="底部"
+          :disabled="!logMode && (!id || !offset)"
+          @mousedown.prevent
+          @click="logMode ? followEnd(true) : view('scroll', 0).catch(report)"
+        >
+          <el-icon><ArrowDown /></el-icon>
+        </button>
+      </div>
       <div
         v-if="findOpen"
         role="search"
@@ -542,25 +621,6 @@ defineExpose({
       <div v-if="!id && !rx && !logMode" class="hint">选择协议并连接，或使用本机回环试发消息</div>
     </div>
 
-    <!-- 端口与状态始终同屏，字节统计单独更新，不覆盖日志或反复触发读屏播报。 -->
-    <div class="session-info" :data-state="phase">
-      <div class="session-target" role="status" :title="summary">
-        <span class="session-phase">{{ stateText[phase] }}</span>
-        <b class="session-name" dir="auto">{{ address }}</b>
-        <span v-if="description" class="session-description">{{ description }}</span>
-      </div>
-      <div class="counters" title="本次连接接收和发送的字节数">
-        <span class="rx">RX {{ rx }}</span
-        ><span class="tx">TX {{ tx }}</span>
-      </div>
-    </div>
-    <div v-if="configError && !more" role="alert" class="serial-error error">
-      {{ configError }}
-      <button type="button" class="scx-button" @click="configError = ''">关闭</button>
-    </div>
-    <div v-if="error" role="alert">
-      {{ error }} <button class="scx-button" @click="error = ''">关闭</button>
-    </div>
     <div
       v-show="showBottom"
       class="vertical-splitter"
@@ -572,18 +632,13 @@ defineExpose({
     >
       <div class="splitter-handle" />
     </div>
-    <div
-      v-show="showBottom"
-      ref="bottomEl"
-      class="bottom-controls"
-      :style="bottomControlsStyle"
-    >
+    <div v-show="showBottom" ref="bottomEl" class="bottom-controls" :style="bottomControlsStyle">
       <div class="terminal-control">
         <div class="header-left">
           <button
             type="button"
             class="scx-button connect"
-            :class="id ? 'danger' : 'primary'"
+            :class="id ? 'danger btn-cancel close-btn' : 'primary btn-primary reconnect-btn'"
             :title="summary"
             :disabled="
               busy || (!id && ['offline', 'selecting', 'scanning', 'occupied'].includes(phase))
@@ -593,32 +648,87 @@ defineExpose({
             <el-icon><Close v-if="id" /><Refresh v-else /></el-icon
             >{{ busy ? stateText[phase] : id ? message('disconnect') : message('connect') }}
           </button>
-          <label
-            v-if="['serial', 'tcp', 'telnet'].includes(kind) && !record"
-            :title="message('hint')"
-            ><input v-model="reconnectEnabled" type="checkbox" />{{ message('reconnect') }}</label
-          >
-          <button
-            v-if="kind === 'serial' && id"
-            type="button"
-            class="scx-button"
-            @click="inspectRecent().catch(report)"
-          >
-            {{ message('recent') }}
-          </button>
-          <button type="button" class="scx-button" @click="clear">
+          <button type="button" class="scx-button btn-cancel clear-btn" @click="clear">
             <el-icon><Delete /></el-icon>{{ message('clear') }}
           </button>
-          <button
-            type="button"
-            class="scx-button find-btn"
-            :aria-pressed="findOpen"
-            @click="showFind"
-          >
-            <el-icon><Search /></el-icon>{{ message('find') }}
-          </button>
+          <template v-if="logMode">
+            <button
+              type="button"
+              class="scx-button icon-only auto-scroll-btn"
+              :title="$t(follow ? 'terminal.cancelAutoScroll' : 'terminal.autoScroll')"
+              :aria-label="$t(follow ? 'terminal.cancelAutoScroll' : 'terminal.autoScroll')"
+              :aria-pressed="!follow"
+              @click="followEnd(!follow)"
+            >
+              <svg
+                class="pin-icon-svg"
+                viewBox="0 0 1024 1024"
+                width="14"
+                height="14"
+                fill="currentColor"
+              >
+                <path
+                  d="M963.925333 326.997333L697.002667 60.074667a25.6 25.6 0 0 0-43.52 21.845333l14.506666 99.498667-273.066666 151.381333c-91.477333-45.738667-170.666667-36.693333-234.496 27.306667a25.941333 25.941333 0 0 0 0 36.352L327.68 563.2 57.685333 930.645333a25.6 25.6 0 0 0 35.84 35.669334l366.250667-270.677334 167.765333 167.936a25.941333 25.941333 0 0 0 36.352 0c79.530667-79.701333 58.538667-165.546667 26.965334-233.813333l152.064-273.066667 99.157333 14.165334a25.6 25.6 0 0 0 26.624-13.824 25.941333 25.941333 0 0 0-4.778667-30.037334z"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="scx-button icon-only open-folder"
+              :title="$t('terminal.openLogFolder')"
+              :aria-label="$t('terminal.openLogFolder')"
+              :disabled="!logging"
+              @click="logAction('folder')"
+            >
+              <el-icon><FolderOpened /></el-icon>
+            </button>
+            <button
+              type="button"
+              class="scx-button icon-only open-file"
+              :title="$t('terminal.openLogFile')"
+              :aria-label="$t('terminal.openLogFile')"
+              :disabled="!logging"
+              @click="logAction('file')"
+            >
+              <el-icon><Document /></el-icon>
+            </button>
+            <button
+              type="button"
+              class="scx-button icon-only log-filter"
+              :title="$t('terminal.logFilter')"
+              :aria-label="$t('terminal.logFilter')"
+              :aria-pressed="filter"
+              @click="filter = !filter"
+            >
+              <el-icon><Filter /></el-icon>
+            </button>
+
+            <el-switch
+              class="timestamp-switch"
+              :model-value="timestamp"
+              :active-text="$t('terminal.showTimestamp')"
+              size="small"
+              @change="changeTimestamp"
+            />
+            <el-switch
+              class="show-log"
+              :model-value="showLog"
+              :disabled="!id || changingDisplay"
+              :active-text="$t('terminal.showLog')"
+              size="small"
+              @change="changeShowLog"
+            />
+            <button
+              type="button"
+              class="scx-button btn-primary log-btn"
+              :disabled="!id || !logging"
+              @click="logAction('rotate')"
+            >
+              <el-icon><DocumentAdd /></el-icon>{{ $t('terminal.logRotate') }}
+            </button>
+          </template>
           <select
-            v-if="preferences.syntaxRuleGroups?.length"
+            v-if="logMode || preferences.syntaxRuleGroups?.length"
             v-model="syntaxId"
             aria-label="语法高亮"
             title="选择高亮规则组"
@@ -629,85 +739,51 @@ defineExpose({
               {{ g.name }}
             </option>
           </select>
-          <template v-if="logMode">
+          <button
+            v-if="logMode"
+            type="button"
+            class="scx-button icon-only edit-syntax"
+            :title="$t('terminal.editSyntaxRules')"
+            :aria-label="$t('terminal.editSyntaxRules')"
+            @click="emit('syntax')"
+          >
+            <el-icon><Edit /></el-icon>
+          </button>
+          <button
+            v-if="kind === 'serial'"
+            type="button"
+            class="scx-button icon-only log-menu serial-actions"
+            title="终端选项"
+            aria-label="终端选项"
+            aria-haspopup="menu"
+            @click="showSerialActions"
+          >
+            <el-icon><More /></el-icon>
+          </button>
+          <template v-else>
+            <label v-if="['tcp', 'telnet'].includes(kind) && !record" :title="message('hint')">
+              <input v-model="reconnectEnabled" type="checkbox" />{{ message('reconnect') }}
+            </label>
             <button
+              v-if="logging"
               type="button"
-              class="scx-button"
-              :aria-pressed="follow"
-              @click="followEnd(!follow)"
+              class="scx-button log-menu"
+              aria-label="日志操作"
+              aria-haspopup="menu"
+              @click="showLogMenu"
             >
-              自动滚屏
+              <el-icon><Document /></el-icon>日志<el-icon><ArrowDown /></el-icon>
             </button>
-            <button
-              type="button"
-              class="scx-button icon-only"
-              title="顶部"
-              aria-label="顶部"
-              @click="journalView?.top()"
-            >
-              <el-icon><Top /></el-icon>
-            </button>
-            <button
-              type="button"
-              class="scx-button icon-only"
-              title="底部"
-              aria-label="底部"
-              @click="followEnd(true)"
-            >
-              <el-icon><Bottom /></el-icon>
-            </button>
-            <button
-              type="button"
-              class="scx-button"
-              :aria-pressed="filter"
-              @click="filter = !filter"
-            >
-              <el-icon><Filter /></el-icon>日志过滤
+            <button v-else type="button" class="scx-button" :disabled="!id" @click="saveLog()">
+              保存屏幕快照
             </button>
             <el-switch
-              :model-value="timestamp"
-              active-text="时间戳"
+              :model-value="wrap"
               size="small"
-              @change="changeTimestamp"
+              active-text="自动换行"
+              @change="toggleWrap"
             />
           </template>
-          <template v-else>
-            <button
-              type="button"
-              class="scx-button"
-              :disabled="!id"
-              @click="view('scroll', 200000).catch(report)"
-            >
-              回到顶部
-            </button>
-            <button
-              type="button"
-              class="scx-button"
-              :disabled="!id || !offset"
-              @click="view('scroll', 0).catch(report)"
-            >
-              回到底部
-            </button>
-          </template>
-          <template v-if="kind === 'serial'">
-            <button type="button" class="scx-button" @click="toggleMode">
-              {{ interactive ? '日志视图' : '终端模式' }}
-            </button>
-          </template>
-          <button
-            v-if="logging"
-            type="button"
-            class="scx-button log-menu"
-            aria-label="日志操作"
-            aria-haspopup="menu"
-            @click="showLogMenu"
-          >
-            <el-icon><Document /></el-icon>日志<el-icon><ArrowDown /></el-icon>
-          </button>
-          <button v-else type="button" class="scx-button" :disabled="!id" @click="saveLog()">
-            保存屏幕快照
-          </button>
-          <el-switch :model-value="wrap" size="small" active-text="自动换行" @change="toggleWrap" />
         </div>
       </div>
       <div v-show="!id" class="controls">
@@ -792,7 +868,9 @@ defineExpose({
         >
           <option :value="-1">{{ $t('desktop.fontAuto') }}</option>
           <option :value="0">仅当前屏</option>
-          <option v-for="n in TERMINAL_HISTORY_POSITIVE_TIERS" :key="n" :value="n">历史 {{ n }} 行</option>
+          <option v-for="n in TERMINAL_HISTORY_POSITIVE_TIERS" :key="n" :value="n">
+            历史 {{ n }} 行
+          </option>
         </select>
         <label
           v-if="kind !== 'serial' && kind !== 'loop' && preferences.enableLogStorage"
@@ -889,7 +967,11 @@ defineExpose({
             </option>
           </select>
         </div>
-        <button type="button" class="scx-button serial-more" @click="more = true">
+        <button
+          type="button"
+          class="scx-button serial-more btn-primary more-btn"
+          @click="more = true"
+        >
           <el-icon><More /></el-icon>更多
         </button>
         <el-dialog
@@ -960,8 +1042,23 @@ defineExpose({
         </el-dialog>
       </div>
       <div class="preset-commands-row">
-        <button type="button" class="scx-button" @click="emit('commands')">
+        <button
+          type="button"
+          class="scx-button btn-primary edit-commands-btn"
+          @click="emit('commands')"
+        >
           <el-icon><Edit /></el-icon>{{ $t('desktop.editCommands') }}
+        </button>
+        <button
+          type="button"
+          class="scx-button icon-only group-loop"
+          :class="{ 'stop-btn': repeating }"
+          :disabled="!id || !groupCommands.length"
+          :title="repeating ? '停止循环' : '循环全组'"
+          :aria-label="repeating ? '停止循环' : '循环全组'"
+          @click="repeat()"
+        >
+          <el-icon><VideoPause v-if="repeating" /><VideoPlay v-else /></el-icon>
         </button>
         <select
           :value="group || ''"
@@ -973,15 +1070,6 @@ defineExpose({
           <option v-if="!groupNames.length" value="">{{ $t('desktop.groups') }}</option>
           <option v-for="g in groupNames" :key="g" :value="g">{{ g }}</option>
         </select>
-        <button
-          v-if="groupCommands.length"
-          type="button"
-          class="scx-button group-loop"
-          :disabled="!id"
-          @click="repeat()"
-        >
-          {{ repeating ? '停止循环' : '循环全组' }}
-        </button>
         <button
           v-for="c in groupCommands"
           :key="c.id"
@@ -1062,7 +1150,7 @@ defineExpose({
           </div>
           <button
             type="button"
-            class="scx-button primary send-btn"
+            class="scx-button primary btn-primary send-btn"
             :disabled="!id || failed || busy || sending || !input.trim()"
             @click="submit()"
           >
@@ -1172,6 +1260,11 @@ input[type='number'] {
   flex: 1;
   position: relative;
   min-height: 64px;
+  /* 输出和过滤面板各占一列，浮动控件始终以输出列为定位边界。 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+  container-type: size;
 }
 canvas {
   position: absolute;
@@ -1215,10 +1308,31 @@ canvas {
   touch-action: none;
   flex-shrink: 0;
 }
+.scroll-wrapper,
+.terminal-find {
+  grid-area: 1 / 1 / 2 / 2;
+}
+.scroll-wrapper .scroll-btn {
+  border-radius: 50%;
+  border: 1px solid;
+  cursor: pointer;
+  font-size: 16px;
+}
+.scroll-wrapper .scroll-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@container (max-height: 95px) {
+  .scroll-wrapper {
+    flex-direction: row;
+    width: auto;
+    right: 12px;
+  }
+}
 .terminal-find {
   position: absolute;
-  z-index: 5;
-  top: 6px;
+  z-index: 12;
+  top: 0;
   right: 8px;
   max-width: calc(100% - 16px);
   box-sizing: border-box;
@@ -1248,75 +1362,6 @@ canvas {
   font-variant-numeric: tabular-nums;
 }
 
-/* 每个分屏独立显示端口及计数。优先保留设备后缀，空间不足时先收起描述。 */
-.session-info,
-.session-target,
-.counters {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 10px;
-}
-.session-info {
-  flex: none;
-  min-height: 27px;
-  padding: 3px 10px;
-  border-top: 1px solid var(--border-primary);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font:
-    12px/1.5 system-ui,
-    sans-serif;
-  white-space: nowrap;
-  flex-wrap: wrap;
-  row-gap: 2px;
-}
-.session-target {
-  flex: 1 1 auto;
-  max-width: 100%;
-}
-.session-phase {
-  display: inline-flex;
-  flex: none;
-  gap: 6px;
-  align-items: center;
-}
-.session-phase::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-[data-state='connected'] .session-phase,
-.rx {
-  color: var(--session-online);
-}
-[data-state='failed'] .session-phase,
-[data-state='offline'] .session-phase {
-  color: var(--session-error);
-}
-[data-state='connecting'] .session-phase,
-[data-state='disconnecting'] .session-phase,
-.tx {
-  color: var(--session-tx);
-}
-.session-name,
-.session-description {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.session-name {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-.session-description {
-  flex: 1 5 100px;
-}
-.counters {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-}
 .serial .bottom-controls > :is(.terminal-control, .controls, .param-row, .preset-commands-row) {
   display: flex;
   align-items: center;
@@ -1418,7 +1463,44 @@ canvas {
   white-space: nowrap;
 }
 /* 窄分屏优先保留文本和下拉指示，避免“更多”单独占掉一整行。 */
-@container (max-width: 795px) {
+.serial .header-left .serial-actions {
+  margin-left: auto;
+}
+.serial .header-left select {
+  width: 108px;
+}
+@container (max-width: 815px) {
+  .serial .param-item :deep(.param-select-baud) {
+    width: 90px;
+  }
+  .serial .bottom-controls :deep(.format-switch .el-switch__core) {
+    width: 52px !important;
+    min-width: 52px !important;
+  }
+  .serial .bottom-controls .header-left .scx-button:is(.clear-btn, .connect, .log-btn) {
+    width: auto !important;
+    min-width: 56px !important;
+    margin-inline: 0 !important;
+  }
+  .serial .bottom-controls .param-row .serial-more {
+    width: 48px !important;
+    min-width: 48px !important;
+  }
+  .serial .param-item {
+    gap: 3px;
+  }
+  .serial .param-select {
+    width: 48px;
+  }
+  .serial .param-select[aria-label='校验位'] {
+    width: 70px;
+  }
+  .serial .bottom-controls .param-row :deep(select) {
+    padding: 0 19px 0 6px !important;
+    background-position:
+      calc(100% - 12px) 11px,
+      calc(100% - 7px) 11px !important;
+  }
   .serial .bottom-controls .header-left,
   .serial .bottom-controls > .param-row {
     gap: 5px;
@@ -1427,7 +1509,7 @@ canvas {
     font-size: 12px;
   }
   .serial .param-select-encoding {
-    width: 90px;
+    width: 84px;
   }
   .serial .bottom-controls .header-left .scx-button:not(.icon-only) > .el-icon:first-child,
   .serial .bottom-controls .param-row > button.scx-button > .el-icon {

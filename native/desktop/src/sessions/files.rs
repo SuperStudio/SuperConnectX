@@ -88,7 +88,7 @@ pub async fn save_terminal(
     id: u32,
     snapshot: Option<bool>,
     hours: Option<u32>,
-) -> Result<()> {
+) -> Result<bool> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let (files, screen) = {
@@ -104,7 +104,7 @@ pub async fn save_terminal(
             crate::profiles::directory(&app)?.join(name)
         } else {
             let Some(file) = app.dialog().file().set_file_name(name).blocking_save_file() else {
-                return Ok(());
+                return Ok(false);
             };
             file.into_path().map_err(err)?
         };
@@ -140,7 +140,7 @@ pub async fn save_terminal(
             let text = screen.state.lock().map_err(err)?.grid.text(-1, -1);
             tmp.write_all(text.as_bytes()).map_err(err)?;
         }
-        publish_export(&state, tmp, &path)
+        publish_export(&state, tmp, &path).map(|_| true)
     })
     .await
     .map_err(err)?

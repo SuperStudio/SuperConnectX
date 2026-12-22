@@ -5,7 +5,8 @@ import { serialParams } from '../../../apps/superconnectx/src/renderer/src/featu
 import { migrateCrcMethod } from '../../../apps/superconnectx/src/renderer/src/features/diagnostics/dataCheck'
 import { checkData, getPlugins } from '../../../apps/superconnectx/src/core/DataCheckEngine'
 import { terminalFontSize } from './shortcuts'
-import { nativeMenu, endingItems } from './nativeMenu'
+import { endingItems } from './nativeMenu'
+import { showChoiceMenu } from './choicePopup'
 
 // 串口收发参数与持久化偏好。所有字段变更先经驱动确认或校验，再更新界面并写入当前端口的记忆值。
 // logMode 由串口协议和交互模式共同决定，日志/终端模式切换与查找、渲染模块共享这一派生值。
@@ -174,14 +175,16 @@ export function createTerminalSerial({
     }
   }
   function showEndingMenu(event) {
-    nativeMenu(
-      endingItems(ending.value),
-      (value) => {
-        ending.value = value
-        persistSerial()
-      },
-      event.currentTarget.getBoundingClientRect()
-    ).catch(report)
+    // 菜单打开后可能切换设备或重连，不能把旧选择记到新设备上。
+    const { kind, name, id } = session
+    const protocol = kind.value
+    const device = name.value
+    const sessionId = id.value
+    showChoiceMenu(event.currentTarget, endingItems(ending.value), (value) => {
+      if (kind.value !== protocol || name.value !== device || id.value !== sessionId) return
+      ending.value = value
+      persistSerial()
+    })
   }
   function changeTimestamp(value) {
     timestamp.value = value

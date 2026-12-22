@@ -1,14 +1,17 @@
 /**
  * 设置项索引与搜索
  *
- * 背景：SettingsPage.vue 里 45 个设置项全是手写模板，且用 v-if/v-else-if 一次只挂载
+ * 背景：SettingsPage.vue 里的设置项全是手写模板，且用 v-if/v-else-if 一次只挂载
  * 一个分类，运行时既拿不到元数据，也扫不到未挂载分类的 DOM。因此这里补一层声明式
  * 索引，作为「设置项 → 分类 / 分组 / i18n 文案 / 别名」的唯一事实来源。
  *
  * 同名 id 同时写入 DOM 的 data-setting-id，便于过滤组件定位与后续 E2E。
  */
 
+import { noticeEvents } from './noticeEvents'
+
 export type SettingCategoryKey =
+  | 'notifications'
   | 'basic'
   | 'serial'
   | 'log'
@@ -66,6 +69,8 @@ export type TranslateFn = (key: string) => string
 
 export const SETTINGS_GROUPS: SettingGroupEntry[] = [
   { id: 'basic.config', category: 'basic', titleKey: 'basicSettings.title' },
+  { id: 'notifications.general', category: 'notifications', titleKey: 'basicSettings.notifications' },
+  { id: 'notifications.events', category: 'notifications', titleKey: 'basicSettings.eventList' },
   { id: 'basic.display', category: 'basic', titleKey: 'basicSettings.display' },
   { id: 'serial.general', category: 'serial', titleKey: 'serialSettings.title' },
   { id: 'log.general', category: 'log', titleKey: 'logSettings.title' },
@@ -141,26 +146,47 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     settingKey: 'autoCheckUpdate'
   },
 
-  // ---------------- basic / 显示 ----------------
+  // ---------------- 通知 ----------------
   {
-    id: 'basic.autoScrollToast',
-    category: 'basic',
-    group: 'basic.display',
-    labelKey: 'basicSettings.autoScrollToast',
-    keywords: ['滚屏提示', '固定提示', 'toast', 'scroll'],
-    control: 'switch',
-    settingKey: 'autoScrollToast'
+    id: 'notifications.notificationPosition',
+    category: 'notifications',
+    group: 'notifications.general',
+    labelKey: 'basicSettings.notificationPosition',
+    descKey: 'basicSettings.notificationPositionDesc',
+    keywords: ['右下角', '灵动岛', '位置', 'island', 'corner'],
+    control: 'select',
+    settingKey: 'notificationPosition'
   },
   {
-    id: 'basic.notificationDuration',
-    category: 'basic',
-    group: 'basic.display',
+    id: 'notifications.notificationDuration',
+    category: 'notifications',
+    group: 'notifications.general',
     labelKey: 'basicSettings.notificationDuration',
     descKey: 'basicSettings.notificationDurationDesc',
     keywords: ['通知', '提示时长', '自动消失', 'notification', 'toast'],
     control: 'select',
     settingKey: 'notificationDuration'
   },
+  {
+    id: 'notifications.systemNotifications',
+    category: 'notifications',
+    group: 'notifications.general',
+    labelKey: 'basicSettings.systemNotifications',
+    descKey: 'basicSettings.systemNotificationsDesc',
+    keywords: ['系统通知', '后台', 'system', 'background'],
+    control: 'select',
+    settingKey: 'systemNotifications'
+  },
+  ...noticeEvents.map((event): SettingEntry => ({
+    id: 'notifications.' + event,
+    category: 'notifications',
+    group: 'notifications.events',
+    labelKey: 'basicSettings.' + event,
+    keywords: ['通知', '提醒', event, ...(event === 'transfer' ? ['FTP', '上传', '下载'] : [])],
+    control: 'custom',
+    settingKey: 'noticeChannels'
+  })),
+  // ---------------- basic / 显示 ----------------
   {
     id: 'basic.autoScrollOnFocus',
     category: 'basic',

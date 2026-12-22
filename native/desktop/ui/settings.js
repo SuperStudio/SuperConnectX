@@ -18,6 +18,12 @@ const defaults = {
   maxDisplayText: 30,
   autoScrollToast: false,
   notificationDuration: 3000,
+  notificationPosition: 'corner',
+  systemNotifications: 'off',
+  noticeChannels: {},
+  notifyClear: true,
+  notifyDisconnect: true,
+  notifyReconnect: true,
   logFileName: '%C-%Y%MM%DD-%hh%mm%ss',
   syntaxRuleGroups: [],
   // 新安装默认固定 3,000 行，显著低于自动档位常见的 10,000 行；仍保留自动档和全部固定档位供用户覆盖。
@@ -76,7 +82,7 @@ export async function loadSettings(persist) {
   if (!saved && history !== null && TERMINAL_HISTORY_FIXED_TIERS.includes(Number(history)))
     preferences.value.terminalHistoryLines = Number(history)
   const last = localStorage.getItem('scx.settingsCategory')
-  category = ['serial', 'history', 'log', 'mcp', 'syntax', 'backup'].includes(last) ? last : 'basic'
+  category = ['notifications', 'serial', 'history', 'log', 'mcp', 'syntax', 'backup'].includes(last) ? last : 'basic'
 }
 export async function saveBaudRates(rates) {
   const value = await settingsStore.getSettings()

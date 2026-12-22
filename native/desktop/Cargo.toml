@@ -26,6 +26,7 @@ regex = "1"
 scx-terminal-core = { path = "../terminal-core" }
 tauri = { version = "2", features = ["custom-protocol", "tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2.8.1"
 tauri-plugin-updater = "2.14.1"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"

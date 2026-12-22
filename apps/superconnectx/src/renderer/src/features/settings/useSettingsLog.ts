@@ -1,5 +1,6 @@
+import { notify } from '../../notifications'
 import { h, ref, watch, type Ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import type { SettingsTranslator } from './useSettingsPersistence'
 
 export interface LogSettingsStore {
@@ -95,18 +96,18 @@ export function useSettingsLog(options: UseSettingsLogOptions) {
 
     try {
       if (!(await serializedSettingsSave.waitForLatest())) {
-        ElMessage.error(t('common.saveFailed'))
+        notify.error(t('common.saveFailed'))
         return
       }
       if (!(await saveSettings())) {
-        ElMessage.error(t('common.saveFailed'))
+        notify.error(t('common.saveFailed'))
         return
       }
       const result = await (store ?? window.connectApi).cleanupLogs()
       if (result.success) {
-        ElMessage.success(t('logSettings.cleanupSuccess', { count: result.deletedCount }))
+        notify.success(t('logSettings.cleanupSuccess', { count: result.deletedCount }))
       } else {
-        ElMessage.warning(
+        notify.warning(
           t('logSettings.cleanupPartial', {
             count: result.deletedCount,
             failed: result.failedCount
@@ -114,7 +115,7 @@ export function useSettingsLog(options: UseSettingsLogOptions) {
         )
       }
     } catch {
-      ElMessage.error(t('logSettings.cleanupFailed'))
+      notify.error(t('logSettings.cleanupFailed'))
     } finally {
       isCleaningUp.value = false
     }

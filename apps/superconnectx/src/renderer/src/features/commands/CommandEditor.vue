@@ -156,9 +156,10 @@
 </template>
 
 <script setup lang="ts">
+import { notify } from '../../notifications'
 import { inject, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search as SearchIcon } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import eventBus from '../../utils/EventBus'
 import { TOOLTIP_SHOW_AFTER } from '../../utils/constants'
@@ -187,8 +188,8 @@ const editor = useCommandEditor({
   storage,
   t: (key, params) => (params ? t(key, params) : t(key)),
   message: {
-    warning: (message) => ElMessage.warning(message),
-    error: (message) => ElMessage.error(message)
+    warning: (message) => notify.warning(message),
+    error: (message) => notify.error(message)
   },
   confirm: (message, title, options) => ElMessageBox.confirm(message, title, options),
   eventBus,

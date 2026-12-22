@@ -1,4 +1,11 @@
-import { checkGlass, nativeSelectAppearanceValid } from './replayGlass'
+import {
+  checkGlass,
+  glassStyleState,
+  colorAlpha,
+  isDangerRed,
+  isSelectedBlue,
+  nativeSelectAppearanceValid
+} from './replayGlass'
 
 export function buttonSizeMatches(style) {
   return style.height === '28px' && style.borderRadius === '6px' && style.borderTopWidth === '1px'
@@ -17,8 +24,8 @@ export function bottomFieldSurfaceMatches(style, baseline) {
   )
 }
 
-// 底栏原生控件必须与相邻按钮导出同一表面，避免系统 select 继续显示为纯黑或原生白框。
-function checkBottomFields(root, baseline, glass, theme) {
+// 收起态按原版主题色核对，展开的菜单由 checkChoiceStyles 单独验证。
+function checkBottomFields(root, theme) {
   const fields = [
     ...root.querySelectorAll(
       '.bottom-controls select, .bottom-controls input:not([type="checkbox"], [type="radio"]), .bottom-controls textarea'
@@ -33,12 +40,16 @@ function checkBottomFields(root, baseline, glass, theme) {
       ' ' +
       theme
     const style = getComputedStyle(el)
+    const baseline = {
+      backgroundColor: themeColor(style, el.matches('select') ? '--divider-dark' : '--bg-input'),
+      borderTopColor: themeColor(style, '--border-input')
+    }
     if (
       !bottomFieldSurfaceMatches(style, baseline) ||
       (el.matches('select, input') && style.height !== '28px')
     )
       throw Error(
-        '底栏控件与按钮尺寸或底色不一致 ' +
+        '底栏控件尺寸或主题色不一致 ' +
           selector +
           ' ' +
           [
@@ -49,56 +60,96 @@ function checkBottomFields(root, baseline, glass, theme) {
             style.backgroundColor
           ].join('/')
       )
-    if (checkGlass(style, selector) !== glass) throw Error('底栏控件背景模糊不一致 ' + selector)
+    if (glassStyleState(style).blur !== 'none') throw Error('收起态不应模糊 ' + selector)
     if (el.matches('select') && !nativeSelectAppearanceValid(style))
       throw Error('底栏下拉框仍使用系统原生外观 ' + selector)
   }
 }
 
+// 浏览器会把主题中的十六进制颜色序列化为 rgb，统一成同一种格式再比较。
+function themeColor(style, name) {
+  const hex = style.getPropertyValue(name).trim()
+  const full =
+    hex.length === 4
+      ? hex
+          .slice(1)
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : hex.slice(1)
+  return (
+    'rgb(' +
+    full
+      .match(/../g)
+      .map((v) => parseInt(v, 16))
+      .join(', ') +
+    ')'
+  )
+}
+
 export function checkButtons(root, connected) {
   const html = document.documentElement
   const original = html.getAttribute('data-theme')
-  let glass
-  const button = (selector) => {
+  const button = (selector, height = '28px') => {
     const el = root.querySelector(selector)
     if (!el) throw Error('操作按钮缺失 ' + selector)
     const style = getComputedStyle(el)
-    if (!buttonSizeMatches(style))
+    if (
+      style.height !== height ||
+      style.borderRadius !== '4px' ||
+      style.boxShadow !== 'none' ||
+      glassStyleState(style).blur !== 'none'
+    )
       throw Error(
-        '按钮外观不一致 ' +
+        '底栏按钮尺寸或阴影异常 ' +
           selector +
           ' ' +
-          [style.height, style.borderRadius, style.borderTopWidth].join('/')
+          [style.height, style.borderRadius, style.boxShadow].join('/')
       )
-    const filter = checkGlass(style, selector)
-    if (glass && filter !== glass) throw Error('按钮背景模糊不一致 ' + selector)
-    glass ??= filter
-    return style.backgroundColor
+    return style
   }
   let dark
   try {
     for (const theme of ['dark', 'light']) {
       html.setAttribute('data-theme', theme)
-      const normal = button('.find-btn')
-      const connect = button(connected ? '.connect.danger' : '.connect.primary')
-      const selected = button('.header-left [aria-pressed=true]')
+      const normal = ['.open-folder', '.open-file', '.log-filter', '.edit-syntax']
+      if (!connected) normal.push('.profiles > button')
+      for (const selector of normal) {
+        const style = button(selector)
+        if (colorAlpha(style.backgroundColor) !== 0 || colorAlpha(style.borderTopColor) !== 0)
+          throw Error('底栏按钮应为透明底且无可见边框 ' + selector + ' ' + theme)
+      }
+      const connect = button(connected ? '.connect.danger' : '.connect.primary', '34px')
+      const preset = button('.preset-command', '24px')
+      if (preset.backgroundColor !== themeColor(preset, '--preset-btn-bg'))
+        throw Error('命令按钮未沿用主题')
+      const clear = button('.clear-btn', '34px')
+      const selected = button('.auto-scroll-btn[aria-pressed=true]')
       const disabled = button('.send-btn:disabled')
-      // WebKit 会延后计算 display:none 子树的样式。连接配置应在断开时检查。
       if (
-        button('.preset-command') !== normal ||
-        (!connected && button('.profiles > button') !== normal) ||
-        button('.header-left .icon-only') !== normal ||
-        normal === selected ||
-        (connected ? connect === selected || connect === normal : connect !== selected) ||
-        disabled !== selected ||
-        Number(getComputedStyle(root.querySelector('.send-btn')).opacity) >= 1
+        !isDangerRed(clear.backgroundColor) ||
+        !isSelectedBlue(selected.backgroundColor) ||
+        !(connected ? isDangerRed : isSelectedBlue)(connect.backgroundColor) ||
+        Number(disabled.opacity) >= 1 ||
+        disabled.backgroundColor === selected.backgroundColor ||
+        !isSelectedBlue(button('.edit-commands-btn', '24px').backgroundColor) ||
+        !isSelectedBlue(button('.serial-more', '24px').backgroundColor) ||
+        (connected && !isSelectedBlue(button('.log-btn', '24px').backgroundColor))
       )
-        throw Error('主题下的普通、选中、危险或禁用按钮不一致 ' + theme)
-      // .find-btn 是同栏操作按钮的最终计算样式基准；底栏原生控件必须与其描边、底色和模糊一致。
-      // 只比较当前可见项：WebKit 会延迟计算 display:none 子树，断开时检查连接配置，连接后检查参数、命令和发送区。
-      checkBottomFields(root, getComputedStyle(root.querySelector('.find-btn')), glass, theme)
-      if (theme === 'dark') dark = normal
-      else if (normal === dark) throw Error('按钮未跟随主题')
+        throw Error(
+          '底栏主操作、危险或选中状态异常 ' +
+            theme +
+            ' ' +
+            [
+              connect.backgroundColor,
+              clear.backgroundColor,
+              selected.backgroundColor,
+              disabled.opacity
+            ].join('/')
+        )
+      checkBottomFields(root, theme)
+      if (theme === 'dark') dark = clear.backgroundColor
+      else if (clear.backgroundColor === dark) throw Error('清空按钮未跟随主题')
     }
   } finally {
     if (original === null) html.removeAttribute('data-theme')
@@ -120,11 +171,28 @@ export function checkActionStyles(primary, secondary) {
   }
   const first = style(primary)
   const second = style(secondary)
-  if (first.glass !== second.glass) throw Error('侧栏与页面的背景模糊不一致 ' + primary)
+  if (first.glass !== second.glass || first.value === second.value)
+    throw Error('页面操作按钮主次样式异常 ' + primary)
+  const header = document.querySelector('.connection-list-fixed')
+  const create = header.querySelector('.btn-primary')
+  const search = header.querySelector('.sidebar-search')
+  const toolbar = header.querySelector('.connection-toolbar')
+  const icons = toolbar.querySelectorAll('.sidebar-icon-btn')
   if (
-    first.value !== style('.connection-list-fixed .btn-primary').value ||
-    second.value !== style('.connection-toolbar .sidebar-icon-btn').value ||
-    first.value === second.value
+    create.getBoundingClientRect().bottom > search.getBoundingClientRect().top ||
+    search.getBoundingClientRect().bottom > toolbar.getBoundingClientRect().top ||
+    !isSelectedBlue(getComputedStyle(create).backgroundColor) ||
+    icons.length !== 2 ||
+    [...icons].some((icon) => {
+      const css = getComputedStyle(icon)
+      return (
+        css.width !== '28px' ||
+        css.height !== '28px' ||
+        css.borderRadius !== '4px' ||
+        colorAlpha(css.backgroundColor) !== 0 ||
+        /blur/.test(glassStyleState(css).blur)
+      )
+    })
   )
-    throw Error('侧栏与页面的操作按钮外观不一致 ' + primary)
+    throw Error('侧栏新建、搜索、工具栏顺序或原版按钮样式异常')
 }

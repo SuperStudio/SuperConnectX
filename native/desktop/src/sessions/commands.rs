@@ -238,6 +238,11 @@ pub async fn session_view(
                     j.timestamp(delta != 0)
                 }
             }
+            "show_log" => s
+                .journal
+                .as_mut()
+                .ok_or("未启用串口日志")?
+                .show_log(delta != 0),
             "rotate" => s
                 .journal
                 .as_mut()

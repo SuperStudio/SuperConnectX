@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import {
+  editorLine,
   rowPrefix,
   rowDisplayText,
   filteredLogLines,
@@ -14,6 +15,11 @@ import {
   applySelectAll,
   copySelectedText
 } from '../../native/desktop/ui/serialLogSelection.js'
+
+it('单条记录只占一个编辑器模型行，保留表情和空行', () => {
+  expect(editorLine('a\r\n🚀\nb')).toBe('a  🚀 b')
+  expect(editorLine('')).toBe('')
+})
 
 const options = {
   timestamp: false,

@@ -545,6 +545,15 @@ describe('侧边栏拆分后的 DOM 与 smoke 标记', () => {
       'utf8'
     )
 
+  it('侧栏按新建、搜索、工具栏纵向排列，串口操作支持悬停和键盘聚焦', () => {
+    const sidebar = read('ConnectionSidebar.vue')
+    const serial = read('SerialPortGroup.vue')
+    expect(sidebar).toMatch(/\.connection-list-fixed\s*\{[^}]*flex-direction: column/)
+    expect(sidebar).not.toContain('grid-template-columns')
+    expect(serial).toContain('.serial-port-card:is(:hover, :focus-within) .serial-port-right')
+    expect(serial).toContain('var(--sidebar-disconnect-hover)')
+  })
+
   it('保留侧栏新建、工具栏、排序弹层和串口/协议卡片选择器', () => {
     const sidebar = read('ConnectionSidebar.vue')
     const serial = read('SerialPortGroup.vue')

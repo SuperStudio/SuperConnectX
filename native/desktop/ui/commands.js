@@ -1,5 +1,5 @@
+import { notify } from '../../../apps/superconnectx/src/renderer/src/notifications'
 import { shallowRef } from 'vue'
-import { ElMessage } from 'element-plus'
 
 const book = shallowRef({ groups: [], commands: [] })
 let tail = Promise.resolve()
@@ -10,7 +10,7 @@ export function changeBook(change) {
     book.value = await window.__TAURI__.core.invoke('command_book', { change })
     return book.value
   })
-  tail = task.catch((e) => ElMessage.error(String(e)))
+  tail = task.catch((e) => notify.error(String(e)))
   return task
 }
 export function restoreCommands() {

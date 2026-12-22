@@ -1,6 +1,6 @@
 <script setup>
+import { notify } from '../../../apps/superconnectx/src/renderer/src/notifications'
 import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { maintenance } from './settings'
 const visible = defineModel({ type: Boolean })
 const items = {
@@ -19,10 +19,12 @@ async function submit(action) {
     const result = await maintenance(action, { selection: selection.value })
     if (!result?.success) return
     visible.value = false
-    if (action === 'importZip') window.location.reload()
-    else ElMessage.success('已导出配置')
+    if (action === 'importZip') {
+      sessionStorage.setItem('scx.imported', '1')
+      window.location.reload()
+    } else void notify.event('config', '已导出配置')
   } catch (e) {
-    ElMessage.error(String(e))
+    void notify.event('configFailed', String(e))
   } finally {
     busy.value = false
   }

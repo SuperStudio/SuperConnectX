@@ -17,6 +17,7 @@ export function createTerminalSend({
   emit,
   invoke,
   report,
+  sendFailed = report,
   input
 }) {
   const selectedGroup = ref(null)
@@ -50,7 +51,7 @@ export function createTerminalSend({
     viewport.clearSelection()
     if (!session.id.value || session.failed.value || session.busy.value || !text) return
     if (queued >= 32 || text.length > 16384) {
-      report('输入过长或发送队列已满')
+      sendFailed('输入过长或发送队列已满')
       return
     }
     const sessionId = session.id.value
@@ -65,7 +66,9 @@ export function createTerminalSend({
           text
         })
       })
-      .catch(report)
+      .catch((e) => {
+        if (sessionId === session.id.value) sendFailed(e)
+      })
       .finally(() => queued--)
   }
   function keydown(e) {
@@ -145,7 +148,7 @@ export function createTerminalSend({
       if (preferences.value.autoScrollAfterSend) journal.follow.value = false
       return true
     } catch (e) {
-      report(e)
+      if (sessionId === session.id.value) sendFailed(e)
       return false
     } finally {
       sending.value = false

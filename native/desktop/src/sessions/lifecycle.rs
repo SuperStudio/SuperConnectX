@@ -70,26 +70,42 @@ pub async fn session_close(state: State<'_, Sessions>, id: u32) -> Result<()> {
     .map_err(err)?
 }
 
-// 后台标签不拉帧。单独查询异常，避免占用状态依赖页面是否可见。
+#[derive(serde::Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SessionEvent {
+    Rotated {
+        id: u32,
+    },
+    Failed {
+        id: u32,
+        reason: String,
+        log_failed: bool,
+    },
+}
+
+// 沿用后台异常轮询，不拉帧。分卷登记期间跳过本轮，避免持有连接表锁等待磁盘。
 #[tauri::command]
-pub fn session_failures(state: State<'_, Sessions>) -> Result<Vec<(u32, String)>> {
+pub fn session_events(state: State<'_, Sessions>) -> Result<Vec<SessionEvent>> {
     let registry = state.lock().map_err(err)?;
-    Ok(registry
-        .active
-        .iter()
-        .filter(|(_, c)| c.worker.is_finished())
-        .map(|(&id, c)| {
-            (
+    let mut events = Vec::new();
+    for (&id, c) in &registry.active {
+        if let Some(mut files) = registry.files.get(&id).and_then(|f| f.try_lock().ok()) {
+            if files.take_rotation() {
+                events.push(SessionEvent::Rotated { id });
+            }
+        }
+        if c.worker.is_finished() {
+            let screen = c.screen.state.lock().map_err(err)?;
+            let log_failed = screen.log_failed;
+            let reason = screen.error.clone().unwrap_or_else(|| "连接已断开".into());
+            events.push(SessionEvent::Failed {
                 id,
-                c.screen
-                    .state
-                    .lock()
-                    .ok()
-                    .and_then(|s| s.error.clone())
-                    .unwrap_or_else(|| "连接已断开".into()),
-            )
-        })
-        .collect())
+                reason,
+                log_failed,
+            });
+        }
+    }
+    Ok(events)
 }
 
 #[tauri::command]

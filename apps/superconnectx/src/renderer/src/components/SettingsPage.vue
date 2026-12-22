@@ -19,7 +19,7 @@
     >
       <template #header>
         <div class="settings-search-bar" @keydown.esc.stop="clearSettingsSearch">
-          <SearchInput :placeholder="t('settings.search')" @search="onSettingsSearch" />
+          <SearchInput :key="searchVersion" :placeholder="t('settings.search')" @search="onSettingsSearch" />
           <span v-if="isFiltering" class="settings-search-count">
             {{ t('settings.resultCount', { count: searchResultCount }) }}
           </span>
@@ -104,26 +104,7 @@
             </SettingItem>
           </SettingGroup>
 
-          <!-- 显示 -->
           <SettingGroup id="basic.display" :title="t('basicSettings.display')">
-            <SettingItem v-if="!props.enabled || props.enabled('basic.autoScrollToast')" id="basic.autoScrollToast">
-              <div class="setting-label">
-                <span class="label-text">{{ t('basicSettings.autoScrollToast') }}</span>
-              </div>
-              <el-switch v-model="settings.autoScrollToast" class="terminal-switch" />
-            </SettingItem>
-            <SettingItem v-if="!props.enabled || props.enabled('basic.notificationDuration')" id="basic.notificationDuration">
-              <div class="setting-label">
-                <span class="label-text">{{ t('basicSettings.notificationDuration') }}</span>
-                <span class="label-desc">{{ t('basicSettings.notificationDurationDesc') }}</span>
-              </div>
-              <select v-model="settings.notificationDuration" style="width: 120px">
-                <option :value="0">{{ t('basicSettings.notificationPermanent') }}</option>
-                <option :value="1000">{{ t('basicSettings.notificationOneSecond') }}</option>
-                <option :value="3000">{{ t('basicSettings.notificationThreeSeconds') }}</option>
-                <option :value="5000">{{ t('basicSettings.notificationFiveSeconds') }}</option>
-              </select>
-            </SettingItem>
             <SettingItem id="basic.autoScrollOnFocus">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.autoScrollOnFocus') }}</span>
@@ -192,6 +173,66 @@
             </SettingItem>
           </SettingGroup>
 
+        </div>
+
+        <div v-else-if="activeCategory === 'notifications'" class="settings-group notification-settings">
+          <SettingGroup id="notifications.general" :title="t('basicSettings.notifications')">
+            <SettingItem id="notifications.notificationPosition">
+              <div class="setting-label">
+                <span class="label-text">{{ t('basicSettings.notificationPosition') }}</span>
+                <span class="label-desc">{{ t('basicSettings.notificationPositionDesc') }}</span>
+              </div>
+              <div class="notice-controls">
+                <select v-model="settings.notificationPosition" :aria-label="t('basicSettings.notificationPosition')">
+                  <option value="corner">{{ t('basicSettings.corner') }}</option>
+                  <option value="island">{{ t('basicSettings.island') }}</option>
+                  <option value="off">{{ t('basicSettings.off') }}</option>
+                </select>
+                <el-button size="small" :disabled="!!isSavingSettings || settings.notificationPosition === 'off'" @click="notify.info(t('basicSettings.previewText'))">{{ t('basicSettings.preview') }}</el-button>
+              </div>
+            </SettingItem>
+            <SettingItem id="notifications.notificationDuration">
+              <div class="setting-label">
+                <span class="label-text">{{ t('basicSettings.notificationDuration') }}</span>
+                <span class="label-desc">{{ t('basicSettings.notificationDurationDesc') }}</span>
+              </div>
+              <select v-model="settings.notificationDuration" :aria-label="t('basicSettings.notificationDuration')" :disabled="settings.notificationPosition === 'off'">
+                <option :value="0">{{ t('basicSettings.notificationPermanent') }}</option>
+                <option v-for="seconds in 60" :key="seconds" :value="seconds * 1000">{{ t('basicSettings.noticeSeconds', { seconds }) }}</option>
+              </select>
+            </SettingItem>
+            <SettingItem id="notifications.systemNotifications">
+              <div class="setting-label">
+                <span class="label-text">{{ t('basicSettings.systemNotifications') }}</span>
+                <span class="label-desc">{{ t('basicSettings.systemNotificationsDesc') }}</span>
+                <span v-if="noticeFeedback" class="label-desc" role="status">{{ t(noticeFeedback) }}</span>
+              </div>
+              <div class="notice-controls">
+                <select :value="settings.systemNotifications" :aria-label="t('basicSettings.systemNotifications')" :disabled="checkingNotice" @change="changeSystemNotifications">
+                  <option value="off">{{ t('basicSettings.off') }}</option>
+                  <option value="background">{{ t('basicSettings.background') }}</option>
+                  <option value="always">{{ t('basicSettings.always') }}</option>
+                </select>
+                <el-button size="small" :disabled="checkingNotice || !!isSavingSettings || settings.systemNotifications === 'off'" @click="testNotification">{{ t('basicSettings.sendTest') }}</el-button>
+              </div>
+            </SettingItem>
+          </SettingGroup>
+          <SettingGroup id="notifications.events" :title="t('basicSettings.eventList')">
+            <div class="notice-grid notice-heading">
+              <span>{{ t('basicSettings.noticeDetail') }}</span>
+              <strong>{{ t('basicSettings.appChannel') }}</strong>
+              <strong>{{ t('basicSettings.systemChannel') }}</strong>
+            </div>
+            <SettingItem v-for="event in noticeEvents" :id="'notifications.' + event" :key="event" class="notice-grid">
+              <span class="label-text">{{ t('basicSettings.' + event) }}</span>
+              <el-switch v-for="channel in noticeColumns" :key="channel.key"
+                class="terminal-switch"
+                :aria-label="t('basicSettings.' + event) + ' · ' + t('basicSettings.' + channel.label)"
+                :disabled="channel.key === 'app' ? settings.notificationPosition === 'off' : settings.systemNotifications === 'off'"
+                :model-value="channels(settings, event)[channel.key]"
+                @change="setChannel(event, channel.key, $event === true)" />
+            </SettingItem>
+          </SettingGroup>
         </div>
 
         <!-- 串口设置 -->
@@ -693,6 +734,9 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { EditPen } from '@element-plus/icons-vue'
+import { channels, noticeEvents, type Channels, type NoticeEvent } from '../features/settings/noticeEvents'
+import { notify } from '../notifications'
+import { prepareMonaco } from '../utils/MonacoTheme'
 import { setLocale } from '../locales'
 import SearchInput from './SearchInput.vue'
 import SettingGroup from './settings/SettingGroup.vue'
@@ -708,13 +752,18 @@ import { useSettingsBackup } from '../features/settings/useSettingsBackup'
 import { useMcpSettings } from '../features/settings/useMcpSettings'
 import { TERMINAL_HISTORY_FIXED_TIERS } from '../../../shared/TerminalHistory'
 
-const SyntaxHighlightPage = defineAsyncComponent(() => import('./SyntaxHighlightPage.vue'))
+const SyntaxHighlightPage = defineAsyncComponent(async () => {
+  await prepareMonaco(locale.value)
+  return import('./SyntaxHighlightPage.vue')
+})
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 // 设置搜索：提供过滤上下文，由 SettingGroup / SettingItem 消费
 // 不同宿主共享表单、搜索和序列化保存逻辑。仅展示当前宿主可执行的选项。
+const emit = defineEmits<{ 'syntax-opened': [] }>()
 const props = defineProps<{
+  syntaxRequested?: boolean
   mcp?: Pick<Window['mcpApi'],'getSkillInstallInfo'|'rotateToken'|'saveSettings'> & {
     status: () => Promise<{ settings: Awaited<ReturnType<Window['mcpApi']['getSettings']>>; enabled: boolean; endpoint: string|null; token:string|null }>
     importTemplate: () => Promise<{name:string;version:number}|undefined>
@@ -727,6 +776,45 @@ const props = defineProps<{
   }
   enabled?: (id: string) => boolean
 }>()
+
+const noticeColumns = [
+  { key: 'app', label: 'appChannel' },
+  { key: 'system', label: 'systemChannel' }
+] as const
+function setChannel(event: NoticeEvent, channel: keyof Channels, value: boolean) {
+  const doc = settings.value
+  doc.noticeChannels = {
+    ...doc.noticeChannels,
+    [event]: { ...channels(doc, event), [channel]: value }
+  }
+}
+
+const checkingNotice = ref(false)
+const noticeFeedback = ref('')
+async function changeSystemNotifications(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const mode = select.value
+  const previous = settings.value
+  select.value = String(previous.systemNotifications)
+  noticeFeedback.value = ''
+  checkingNotice.value = true
+  try {
+    // 授权期间不持久化新值；如果已恢复默认设置，忽略旧请求的结果。
+    if (mode === 'off' || await notify.testSystem()) {
+      if (settings.value === previous) previous.systemNotifications = mode
+    } else noticeFeedback.value = 'basicSettings.noticeDenied'
+  } finally {
+    checkingNotice.value = false
+  }
+}
+async function testNotification() {
+  checkingNotice.value = true
+  try {
+    noticeFeedback.value = await notify.testSystem(true) ? 'basicSettings.noticeSent' : 'basicSettings.noticeDenied'
+  } finally {
+    checkingNotice.value = false
+  }
+}
 
 const storage = props.store ?? window.storageApi
 const settingsFilter = provideSettingsFilter(t, props.enabled)
@@ -746,6 +834,15 @@ const {
 
 /** false = 表单视图，true = JSON 编辑视图 */
 const jsonMode = ref(false)
+const searchVersion = ref(0)
+// 设置页可能尚未加载或正在编辑 JSON。保留草稿，等用户正常退出编辑器再跳转。
+watch([() => props.syntaxRequested, jsonMode], ([requested, editing]) => {
+  if (!requested || editing) return
+  clearSettingsSearch()
+  searchVersion.value++
+  switchToSyntaxCategory()
+  emit('syntax-opened')
+}, { immediate: true })
 
 const {
   defaultSettings,
@@ -851,6 +948,23 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.notification-settings .notice-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px 74px;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 0;
+}
+.notice-grid > :not(:first-child) { justify-self: center; }
+.notice-heading { font-size: 12px; color: var(--text-secondary); }
+.notice-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.notice-controls select { min-width: 122px; }
+
 .settings-page {
   display: flex;
   flex-direction: column;

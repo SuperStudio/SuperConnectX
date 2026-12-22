@@ -27,6 +27,9 @@
           "identifier": "local-terminal-menus",
           "windows": ["main"],
           "permissions": [
+            "notification:allow-is-permission-granted",
+            "notification:allow-request-permission",
+            "notification:allow-notify",
             "core:menu:allow-new",
             "core:menu:allow-popup",
             "core:resources:allow-close",

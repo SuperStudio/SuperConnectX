@@ -30,6 +30,33 @@ pub(super) struct Packet {
     pub(super) done: tokio::sync::oneshot::Sender<bool>,
 }
 
+// 记录失败与设备 I/O 失败都可能终止 worker。保留错误来源，前后台按同一事件开关提醒。
+#[derive(Debug)]
+struct LogFailure(io::Error);
+impl std::fmt::Display for LogFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "日志写入失败：{}", self.0)
+    }
+}
+impl std::error::Error for LogFailure {}
+
+fn log_failure(error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), LogFailure(error))
+}
+
+fn is_log_failure(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<LogFailure>())
+}
+
+#[test]
+fn distinguishes_recording_errors_from_device_errors() {
+    let device = io::Error::other("disk");
+    assert!(!is_log_failure(&device));
+    assert!(is_log_failure(&log_failure(device)));
+}
+
 pub(super) fn confirm(packet: Packet, screen: &Display) -> io::Result<()> {
     // 只在写成功后推进输入状态。HEX 走原始字节路径，不当作逐键输入。
     let mut s = screen.state.lock().unwrap();
@@ -48,7 +75,7 @@ pub(super) fn confirm(packet: Packet, screen: &Display) -> io::Result<()> {
                 .collect::<Vec<_>>()
                 .join(" "),
         };
-        j.sent(label)?;
+        j.sent(label).map_err(log_failure)?;
         screen.mark_changed(&mut s);
     }
     let _ = packet.done.send(masked);
@@ -192,21 +219,26 @@ pub(super) fn run(
             }
         };
         if !data.is_empty() {
-            out.write_all(data)?;
+            out.write_all(data).map_err(log_failure)?;
             dirty = true;
-            screen.state.lock().unwrap().receive(data)?;
+            screen
+                .state
+                .lock()
+                .unwrap()
+                .receive(data)
+                .map_err(log_failure)?;
             screen.notify();
         }
         {
             let mut s = screen.state.lock().unwrap();
             if let Some(j) = &mut s.journal {
-                if j.tick()? {
+                if j.tick().map_err(log_failure)? {
                     screen.mark_changed(&mut s);
                 }
             }
         }
         if dirty && last.elapsed() >= Duration::from_millis(250) {
-            out.flush()?;
+            out.flush().map_err(log_failure)?;
             last = Instant::now();
             dirty = false;
         }
@@ -236,9 +268,10 @@ pub(super) fn spawn_worker(
                 .journal
                 .as_mut()
                 .map_or(Ok(()), Journal::finish);
-            let result = result.and(flushed).and(logged);
+            let result = result.and(flushed.and(logged).map_err(log_failure));
             if let Err(e) = &result {
                 let mut s = view.state.lock().unwrap();
+                s.log_failed = is_log_failure(e);
                 s.error = Some(e.to_string());
                 view.mark_changed(&mut s);
             }

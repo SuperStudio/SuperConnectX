@@ -57,12 +57,19 @@ export async function checkTerminalKeys(root, target, tick) {
     await tick()
     if (
       root.dataset.fontSize !== size ||
-      (target.matches('.journal') && getComputedStyle(target).fontSize !== size + 'px')
+      (target.matches('.journal-editor') && getComputedStyle(target).fontSize !== size + 'px')
     )
       throw Error('终端字号错误 ' + key)
   }
   modified('f', 'KeyF')
   await tick()
+  if (target.matches('.journal-editor')) {
+    const { waitUntil, deadlineAfter } = await import('./wait')
+    const input = () =>
+      target.querySelector('.find-widget.visible .monaco-findInput :is(textarea,input)')
+    await waitUntil(input, deadlineAfter(4000), { message: '未打开 Monaco 查找框' })
+    return input()
+  }
   const field = root.querySelector('.terminal-find input')
   if (!field) throw Error('未打开终端搜索')
   return field
@@ -73,7 +80,7 @@ export async function checkTerminalTheme(root, tick) {
   const html = document.documentElement
   const original = html.getAttribute('data-theme')
   const canvas = root.querySelector('canvas')
-  const journal = root.querySelector('.journal')
+  const journal = root.querySelector('.journal-editor')
   const { toggleBlack, blackTerminal } = await import('./terminalTheme')
   const before = blackTerminal.value
   const check = async (rgb) => {
