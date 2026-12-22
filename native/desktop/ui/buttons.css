@@ -1,20 +1,36 @@
-/* 三端统一采用桌面按钮外观。菜单、标签、开关和文本链接保留各自的交互语义。 */
+/* 三端统一采用桌面毛玻璃操作按钮：半透明底色加背景模糊。菜单、标签、开关和文本链接保留各自的交互语义。 */
 :root {
-  --action-face: #55565a;
-  --action-edge: #75767b;
+  --action-face: 85 86 90;
+  --action-face-alpha: 0.72;
+  --action-edge: 255 255 255;
+  --action-edge-alpha: 0.22;
   --action-text: #fafafa;
-  --action-shadow: inset 0 1px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 18%);
-  --action-hover: #64656b;
-  --action-down: #46474b;
+  --action-shadow: inset 0 1px rgb(255 255 255 / 18%), 0 2px 6px rgb(0 0 0 / 20%);
+  --action-hover: 100 101 107;
+  --action-hover-alpha: 0.8;
+  --action-down: 70 71 75;
+  --action-down-alpha: 0.86;
+  /* 主按钮和危险按钮需要更高不透明度，浅色背景下白字仍保持可读。 */
+  --action-solid-alpha: 0.86;
+  --action-solid-hover-alpha: 0.88;
+  --action-solid-down-alpha: 0.92;
+  --action-glass: blur(14px) saturate(160%);
   --action-focus: #79b8ff;
 }
 :root[data-theme='light'] {
-  --action-face: #f7f7f8;
-  --action-edge: #bfc0c4;
+  --action-face: 247 247 248;
+  --action-face-alpha: 0.76;
+  --action-edge: 0 0 0;
+  --action-edge-alpha: 0.16;
   --action-text: #242528;
-  --action-shadow: inset 0 1px white, 0 1px 2px rgb(0 0 0 / 9%);
-  --action-hover: #fff;
-  --action-down: #e4e5e7;
+  --action-shadow: inset 0 1px rgb(255 255 255 / 80%), 0 2px 6px rgb(0 0 0 / 9%);
+  --action-hover: 255 255 255;
+  --action-hover-alpha: 0.86;
+  --action-down: 228 229 231;
+  --action-down-alpha: 0.9;
+  --action-solid-alpha: 0.9;
+  --action-solid-hover-alpha: 0.92;
+  --action-solid-down-alpha: 0.94;
   --action-focus: #156bd6;
 }
 /* Element Plus 的弹窗会挂载到 body。用相同规则覆盖旧主题里的独立按钮配色。 */
@@ -35,10 +51,12 @@
   height: 28px !important;
   padding: 0 10px !important;
   border-radius: 6px !important;
-  border: 1px solid var(--action-edge) !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
   box-shadow: var(--action-shadow) !important;
   color: var(--action-text) !important;
-  background: var(--action-face) !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
   font:
     500 12px/1.2 -apple-system,
     BlinkMacSystemFont,
@@ -59,22 +77,28 @@
     [aria-pressed='true'],
     .serial-port-btn
   ) {
-  --action-face: #176bd8;
-  --action-edge: #105cbf;
+  --action-face: 11 86 204;
+  --action-face-alpha: var(--action-solid-alpha);
+  --action-edge: 255 255 255;
+  --action-edge-alpha: 0.34;
   --action-text: white;
-  --action-hover: #2979e1;
-  --action-down: #1052ab;
-  --action-shadow: inset 0 1px rgb(255 255 255 / 16%), 0 1px 2px rgb(0 0 0 / 12%);
+  --action-hover: 20 101 212;
+  --action-hover-alpha: var(--action-solid-hover-alpha);
+  --action-down: 9 72 176;
+  --action-down-alpha: var(--action-solid-down-alpha);
 }
 :root
   body
   button[class]:is(.scx-button, .el-button):is(.danger, .el-button--danger, .disconnect-btn) {
-  --action-face: #c63632;
-  --action-edge: #b42f29;
+  --action-face: 184 48 44;
+  --action-face-alpha: var(--action-solid-alpha);
+  --action-edge: 255 255 255;
+  --action-edge-alpha: 0.34;
   --action-text: white;
-  --action-hover: #d7403a;
-  --action-down: #a62b26;
-  --action-shadow: inset 0 1px rgb(255 255 255 / 16%), 0 1px 2px rgb(0 0 0 / 12%);
+  --action-hover: 196 56 50;
+  --action-hover-alpha: var(--action-solid-hover-alpha);
+  --action-down: 160 40 34;
+  --action-down-alpha: var(--action-solid-down-alpha);
 }
 :root
   body
@@ -83,7 +107,7 @@
     .serial-port-btn,
     .el-button:not(.el-button--text, .is-text, .is-link, .is-circle)
   ):enabled:hover {
-  background: var(--action-hover) !important;
+  background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
 }
 :root
   body
@@ -92,8 +116,20 @@
     .serial-port-btn,
     .el-button:not(.el-button--text, .is-text, .is-link, .is-circle)
   ):enabled:active {
-  background: var(--action-down) !important;
+  background: rgb(var(--action-down) / var(--action-down-alpha)) !important;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 17%) !important;
+}
+/* 背景模糊和半透明会让低对比度或晕动敏感用户更难辨认按钮，系统要求时退回不透明底色。 */
+@media (prefers-reduced-transparency: reduce) {
+  :root body {
+    --action-face-alpha: 1;
+    --action-hover-alpha: 1;
+    --action-down-alpha: 1;
+    --action-solid-alpha: 1;
+    --action-solid-hover-alpha: 1;
+    --action-solid-down-alpha: 1;
+    --action-glass: none;
+  }
 }
 :root body button[class]:is(.scx-button, .el-button):focus-visible {
   outline: 2px solid var(--action-focus) !important;

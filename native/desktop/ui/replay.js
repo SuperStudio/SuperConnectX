@@ -235,9 +235,25 @@ export async function checkTerminalKeys(root, target, tick) {
   return field
 }
 
+// 按钮统一为半透明毛玻璃：核对计算后的底色透明度和背景模糊，系统要求降低透明度时核对不透明回退。
+function checkGlass(style, selector) {
+  const color = style.backgroundColor.match(/^rgba?\(([^)]+)\)$/)
+  const parts = color?.[1].split(/[\s,/]+/).filter(Boolean) ?? []
+  const rawAlpha = parts.length > 3 ? parts[3] : '1'
+  const alpha = rawAlpha.endsWith('%') ? Number.parseFloat(rawAlpha) / 100 : Number(rawAlpha)
+  const blur = (style.backdropFilter || style.webkitBackdropFilter || '').trim()
+  const reduced = matchMedia('(prefers-reduced-transparency: reduce)').matches
+  if (reduced ? alpha !== 1 || blur !== 'none' : !(alpha > 0 && alpha < 1) || !/blur\(/i.test(blur))
+    throw Error(
+      '操作按钮未使用统一的毛玻璃外观 ' + selector + ' ' + style.backgroundColor + ' / ' + blur
+    )
+  return blur.replace(/\s+/g, ' ').toLowerCase()
+}
+
 export function checkButtons(root, connected) {
   const html = document.documentElement
   const original = html.getAttribute('data-theme')
+  let glass
   const button = (selector) => {
     const el = root.querySelector(selector)
     if (!el) throw Error('操作按钮缺失 ' + selector)
@@ -249,6 +265,9 @@ export function checkButtons(root, connected) {
           ' ' +
           [style.height, style.borderRadius, style.borderTopWidth].join('/')
       )
+    const filter = checkGlass(style, selector)
+    if (glass && filter !== glass) throw Error('按钮背景模糊不一致 ' + selector)
+    glass ??= filter
     return style.backgroundColor
   }
   let dark
@@ -286,12 +305,18 @@ export function checkActionStyles(primary, secondary) {
     const css = getComputedStyle(node)
     if (css.height !== '28px' || css.borderRadius !== '6px' || css.borderTopWidth !== '1px')
       throw Error('按钮尺寸不一致 ' + selector)
-    return [css.backgroundColor, css.borderTopColor, css.color, css.fontSize].join('/')
+    return {
+      value: [css.backgroundColor, css.borderTopColor, css.color, css.fontSize].join('/'),
+      glass: checkGlass(css, selector)
+    }
   }
+  const first = style(primary)
+  const second = style(secondary)
+  if (first.glass !== second.glass) throw Error('侧栏与页面的背景模糊不一致 ' + primary)
   if (
-    style(primary) !== style('.connection-list-fixed .btn-primary') ||
-    style(secondary) !== style('.connection-toolbar .sidebar-icon-btn') ||
-    style(primary) === style(secondary)
+    first.value !== style('.connection-list-fixed .btn-primary').value ||
+    second.value !== style('.connection-toolbar .sidebar-icon-btn').value ||
+    first.value === second.value
   )
     throw Error('侧栏与页面的操作按钮外观不一致 ' + primary)
 }
