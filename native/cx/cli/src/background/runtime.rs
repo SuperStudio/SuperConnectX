@@ -10,7 +10,6 @@ use std::os::unix::{
 use std::{
     fs,
     hash::{DefaultHasher, Hash, Hasher},
-    io,
     path::{Path, PathBuf},
 };
 #[cfg(windows)]
@@ -46,7 +45,7 @@ fn runtime_dir(hash: u64, create: bool) -> Result<PathBuf> {
     let dir = PathBuf::from(format!("/tmp/cx-{uid}-{hash:016x}"));
     if create {
         if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&dir) {
-            if e.kind() != io::ErrorKind::AlreadyExists {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
                 return Err(e.into());
             }
         }

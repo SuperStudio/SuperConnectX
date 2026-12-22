@@ -77,6 +77,7 @@ Windows 使用 `python -B scripts/python/cx_release.py verify` 执行第二步�
 
 | 场景 | 测试入口 | 判定依据 |
 | --- | --- | --- |
+| Windows 会话目录编译 | 在 Windows 执行 `cargo clippy --locked --manifest-path native/cx/Cargo.toml --workspace --all-targets -- -D warnings` | [runtime.rs](../native/cx/cli/src/background/runtime.rs) 仅在 Unix 分支使用 `std::io::ErrorKind`。把 `io` 移到公共导入会触发 `unused import`。CI 的 `cx_release.py verify` 同时检查程序和测试目标 |
 | 参数和离线发现 | `duration_units_are_compatible`、`check_offline_contract` | 时长换算和上限正确，schema 与命令一致，离线操作不创建配置目录 |
 | 配置与脱敏 | `check_local_config` | 排除非串口连接与测试密码，损坏库和未来版本偏好保持原字节 |
 | 帧与计数 | `pty_cases`、[预设对照](../tests/parity/presetFrames.test.ts) | 两步三轮实发等于预演，第二步无效时第一步也不发送。预设与桌面逐字节一致 |
