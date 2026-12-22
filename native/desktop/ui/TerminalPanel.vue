@@ -8,6 +8,7 @@ import { i18n } from '@renderer/locales'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import SerialLog from './SerialLog.vue'
 import { serialOption } from '../../../apps/superconnectx/src/shared/SerialPortName'
+import { serialPickerPorts, serialPortTypes } from '../../../apps/superconnectx/src/shared/SerialPortType'
 import { terminalTheme } from './terminalTheme'
 import { connectionState, stateText } from './connectionState'
 import { getDefaultTerminalFont, normalizeFontFamily } from '@renderer/utils/FontDetector'
@@ -125,6 +126,9 @@ const fontFamily = ref(defaultFont)
 const numbered = ref(true)
 const devices = portsMonitor.devices
 const currentDevice = computed(() => devices.value.find((p) => p.path === name.value))
+const visibleDevices = computed(() =>
+  serialPickerPorts(devices.value, preferences.value.visiblePortTypes ?? serialPortTypes, name.value)
+)
 const serialPath = computed(() => (kind.value === 'serial' ? name.value : null))
 const phase = computed(() =>
   connectionState({
@@ -990,8 +994,8 @@ function protocolChanged() {
   emit('label', '')
   resetProtocol()
   if (kind.value === 'serial') {
-    // 仅在用户主动切入串口协议且没有旧目标时填入唯一设备。热插拔不替换当前目标。
-    if (!name.value && devices.value.length === 1) name.value = devices.value[0].path
+    // 仅在用户主动切入串口协议且没有旧目标时填入唯一可见设备。热插拔不替换当前目标。
+    if (!name.value && visibleDevices.value.length === 1) name.value = visibleDevices.value[0].path
     setSerial(serialFor(name.value))
   }
   password.value = ''
@@ -2361,12 +2365,20 @@ defineExpose({
             :disabled="!!id || busy"
             @change="protocolChanged"
           >
-            <option value="" disabled>{{ ports.length ? '请选择串口' : '未检测到串口' }}</option>
+            <option value="" disabled>
+              {{
+                visibleDevices.length
+                  ? '请选择串口'
+                  : devices.length
+                    ? '没有可显示的串口'
+                    : '未检测到串口'
+              }}
+            </option>
             <option v-if="name && !currentDevice" :value="name" disabled>
               {{ portLabel(name) }}（{{ portsMonitor.scanned.value ? '离线' : '检测中' }}）
             </option>
             <option
-              v-for="device in devices"
+              v-for="device in visibleDevices"
               :key="device.path"
               :value="device.path"
               :title="device.path"

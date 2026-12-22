@@ -6,7 +6,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 
-import { parseSerialPortType, serialPortTypes, type SerialPortType } from '../../../../shared/SerialPortType'
+import { filterSerialPortsByType, parseSerialPortType, serialPortType, serialPortTypes, type SerialPortType } from '../../../../shared/SerialPortType'
 import { canonical } from '../../../../shared/SerialPortName'
 export type { SerialPortType } from '../../../../shared/SerialPortType'
 
@@ -52,7 +52,7 @@ export function isHiddenSerialConnection(
   if (!path) return false
   const port = findSerialPort(path, ports)
   // 与 filteredSerialPorts 使用同一兜底类型，避免枚举项可见但对应连接被误藏或相反。
-  return !!port && !visibleTypes.includes(port.type ?? 'none')
+  return !!port && !visibleTypes.includes(serialPortType(port))
 }
 
 // 显式注入桌面存储与设备枚举。无宿主时只提供内存中的过滤和排序。
@@ -97,7 +97,7 @@ export function useConnectionSidebar(host?: SidebarHost) {
   })
   const filteredSerialPorts = computed(() => {
     const keyword = searchKeyword.value.toLowerCase()
-    let ports = serialPorts.value.filter(port => visiblePortTypes.value.includes(port.type ?? 'none'))
+    let ports = filterSerialPortsByType(serialPorts.value, visiblePortTypes.value)
     if (keyword) {
       ports = ports.filter(port => [port.displayName, port.path, port.friendlyName, port.manufacturer, port.vendorId, port.productId, port.serialNumber, port.pnpId, port.locationId].some(value => value?.toLowerCase().includes(keyword)))
     }

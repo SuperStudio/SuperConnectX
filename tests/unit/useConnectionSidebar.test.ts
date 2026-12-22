@@ -23,6 +23,14 @@ it('filters hotplug results using the selected types without dropping enumerated
   sidebar.applySettings({ visiblePortTypes: [] })
   expect(sidebar.filteredSerialPorts.value).toHaveLength(0)
   expect(sidebar.serialPorts.value).toHaveLength(4)
+  // 未提供 type 的枚举项与连接选择器使用同一兜底分类。
+  sidebar.applySettings({ visiblePortTypes: ['usb'] })
+  expect(sidebar.filteredSerialPorts.value.map(port => port.path)).toEqual(['/dev/ttyACM0'])
+  sidebar.handleSerialPortsChanged([{ path: '/dev/cu.Bluetooth-Incoming-Port', friendlyName: 'Bluetooth-Incoming-Port' }])
+  sidebar.applySettings({ visiblePortTypes: ['bluetooth'] })
+  expect(sidebar.filteredSerialPorts.value.map(port => port.path)).toEqual(['/dev/cu.Bluetooth-Incoming-Port'])
+  sidebar.applySettings({ visiblePortTypes: ['usb'] })
+  expect(sidebar.filteredSerialPorts.value).toEqual([])
 })
 
 describe('已保存串口连接跟随类型筛选隐藏', () => {

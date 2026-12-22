@@ -256,6 +256,7 @@ defineExpose({
     :rates="preferences.supportedBaudRates"
     :port-label="portLabel"
     :show-friendly-name="preferences.showSerialPortFriendlyName"
+    :visible-port-types="preferences.visiblePortTypes"
     :default-history="defaultHistory"
     @submit="save"
     @refresh="refresh"

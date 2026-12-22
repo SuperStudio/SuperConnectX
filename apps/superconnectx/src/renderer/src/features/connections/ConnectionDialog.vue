@@ -36,12 +36,20 @@
             :disabled="busy"
             @change="chooseSerial"
           >
-            <option disabled value="">{{ ports.length ? '请选择串口' : '未检测到串口' }}</option>
+            <option disabled value="">
+              {{
+                visiblePorts.length
+                  ? '请选择串口'
+                  : ports.length
+                    ? '没有可显示的串口'
+                    : '未检测到串口'
+              }}
+            </option>
             <option v-if="name && !ports.some((p) => p.path === name)" :value="name">
               {{ portLabel(name) }}（离线）
             </option>
             <option
-              v-for="device in ports"
+              v-for="device in visiblePorts"
               :key="device.path"
               :value="device.path"
               :title="device.path"
@@ -181,9 +189,10 @@
   </el-dialog>
 </template>
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref, watch, computed } from 'vue'
 import BaudRatePicker from './BaudRatePicker.vue'
 import { canonical, serialName, serialOption } from '../../../../shared/SerialPortName'
+import { serialPortTypes, serialPickerPorts, type SerialPortType } from '../../../../shared/SerialPortType'
 import {
   flowOptions,
   portFields,
@@ -217,12 +226,14 @@ const props = withDefaults(
     portLabel?: (path: string) => string
     serialFor?: (path: string) => Partial<ReturnType<typeof serialParams>> & { baud?: number }
     showFriendlyName?: boolean
+    visiblePortTypes?: SerialPortType[]
     defaultHistory?: number
   }>(),
   {
     ports: () => [],
     portLabel: serialName,
     showFriendlyName: true,
+    visiblePortTypes: () => [...serialPortTypes],
     defaultHistory: 10000
   }
 )
@@ -244,6 +255,9 @@ const kind = ref<Kind>('serial'),
 const port = ref<number | string>(23),
   baud = ref<number | string>(9600),
   history = ref(10000)
+const visiblePorts = computed(() =>
+  serialPickerPorts(props.ports, props.visiblePortTypes, name.value)
+)
 watch(
   () => props.ports,
   (ports) => {

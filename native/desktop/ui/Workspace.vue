@@ -1067,6 +1067,30 @@ async function smoke() {
         !port.connected
       )
         throw Error('隐藏串口类型后连接列表未同步或误断开')
+      // 当前会话的串口仍保留为唯一选中项，其他隐藏设备不进入下拉；新建连接下拉全部按类型过滤。
+      const picker = document.querySelector('[data-panel-key="' + port.key + '"] .port-picker')
+      if (
+        !picker ||
+        picker.options.length !== 2 ||
+        !picker.selectedOptions[0]?.textContent.includes('COM1')
+      )
+        throw Error('隐藏串口类型后终端串口选择器未保留当前设备或未过滤')
+      await sidebar.value.edit()
+      const dialogDeadline = performance.now() + 4000
+      while (!document.querySelector('.connection-dialog select[aria-label="配置串口"]')) {
+        if (performance.now() > dialogDeadline) throw Error('新建连接串口下拉未挂载')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      const dialogOptions = [
+        ...document.querySelector('.connection-dialog select[aria-label="配置串口"]').options
+      ].map((option) => option.textContent.trim())
+      if (
+        dialogOptions.length !== 1 ||
+        !dialogOptions[0].includes('没有可显示的串口')
+      )
+        throw Error('新建连接串口下拉未跟随类型筛选 ' + JSON.stringify(dialogOptions))
+      document.querySelector('.connection-dialog .el-dialog__footer button:first-of-type').click()
+      await nextTick()
       preferences.value = previousPreferences
       await nextTick()
       if (!connectionNames().includes('串口配置') || !document.querySelector('.serial-port-card'))

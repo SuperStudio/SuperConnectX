@@ -5,6 +5,10 @@ import {
   serialLabel,
   serialName
 } from '../../apps/superconnectx/src/shared/SerialPortName'
+import {
+  filterSerialPortsByType,
+  serialPickerPorts
+} from '../../apps/superconnectx/src/shared/SerialPortType'
 import { portTab, connectionState, stateText } from '../../native/desktop/ui/connectionState.js'
 import {
   mergeRates,
@@ -116,6 +120,36 @@ it('macOS 和 Linux 的显示编号与设备路径分离，离线页也沿用原
   expect(serialLabel('/dev/tty.usbserial-Test', names)).toBe('COM1')
   expect(serialLabel('COM5', names)).toBe('COM5')
   expect(serialLabel('/dev/ttyACM1', names)).toBe('ttyACM1')
+})
+
+it('串口选择下拉沿用类型筛选，并保留当前已选设备', () => {
+  const ports = [
+    { path: '/dev/cu.Bluetooth-Incoming-Port', friendlyName: 'Bluetooth-Incoming-Port' },
+    { path: 'COM4', type: 'usb' as const, friendlyName: 'USB UART' },
+    { path: '/dev/ttyUSB0' },
+    { path: 'COM7', type: 'none' as const }
+  ]
+  expect(filterSerialPortsByType(ports, ['usb']).map((port) => port.path)).toEqual([
+    'COM4',
+    '/dev/ttyUSB0'
+  ])
+  expect(filterSerialPortsByType(ports, ['bluetooth', 'none']).map((port) => port.path)).toEqual([
+    '/dev/cu.Bluetooth-Incoming-Port',
+    'COM7'
+  ])
+  expect(filterSerialPortsByType(ports, [])).toEqual([])
+
+  const usb = ['COM4', '/dev/ttyUSB0']
+  expect(serialPickerPorts(ports, ['usb']).map((port) => port.path)).toEqual(usb)
+  // 当前选中的隐藏类型设备只保留一次，编辑旧连接或已打开会话时不会丢值。
+  expect(serialPickerPorts(ports, ['usb'], 'COM4').map((port) => port.path)).toEqual(usb)
+  expect(serialPickerPorts(ports, ['usb'], 'COM7').map((port) => port.path)).toEqual([
+    ...usb,
+    'COM7'
+  ])
+  expect(serialPickerPorts(ports, [], 'COM7').map((port) => port.path)).toEqual(['COM7'])
+  // 离线配置不在枚举列表里，由调用方使用离线选项展示。
+  expect(serialPickerPorts(ports, ['usb'], 'COM99').map((port) => port.path)).toEqual(usb)
 })
 
 it('自定义波特率只接受十进制正整数，去重并按数值排序', () => {
