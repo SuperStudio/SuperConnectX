@@ -902,11 +902,10 @@ input[type="number"] {
 
 /* ==============================
    Tooltip 统一样式
+   当前 Element Plus 通过 teleport 把提示挂到 body 下，实际类名是
+   .el-popper.is-dark，而不是旧版的 .el-tooltip__popper。
    ============================== */
-.el-tooltip__popper,
-.el-tooltip__popper.is-dark,
-.el-tooltip__popper.is-light,
-.el-popper.is-dark.el-tooltip__popper {
+.el-popper.is-dark {
   background-color: var(--bg-tooltip) !important;
   border: 1px solid var(--border-secondary) !important;
   border-radius: 6px !important;
@@ -918,8 +917,8 @@ input[type="number"] {
   word-break: break-word !important;
 }
 
-.el-tooltip__popper .el-popper__arrow,
-.el-tooltip__popper .el-popper__arrow::before {
+.el-popper.is-dark > .el-popper__arrow,
+.el-popper.is-dark > .el-popper__arrow::before {
   display: none !important;
 }
 

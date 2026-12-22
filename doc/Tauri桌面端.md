@@ -69,7 +69,15 @@ Windows 沿用系统 COM 号。macOS 和 Linux 为本机设备分配 COM 别名�
 
 普通、主操作、危险、选中和禁用状态的操作按钮统一使用半透明毛玻璃底色、细描边与背景模糊（`blur(14px) saturate(160%)`）。深色和浅色主题分别使用中性半透明底色；主操作保持蓝色、危险操作保持红色，并提高底色不透明度以维持白字对比度。悬停和按下只调整半透明底色，禁用时保留底色并降低整体透明度。菜单、标签、开关和文本链接仍使用各自语义，不套用操作按钮外观。
 
-系统启用「降低透明度」时，按钮背景回退为不透明纯色并关闭背景模糊，避免半透明和模糊影响文字辨认。
+底栏中的下拉框、单行输入框和命令输入区也复用同一组毛玻璃底色、描边、圆角与背景模糊。下拉框关闭系统原生外观并使用自绘箭头，避免原生控件在深色主题下显示为纯黑底或与按钮不一致的边框；禁用状态同样降低透明度并移除阴影。
+
+底栏的波特率、编码、数据位、校验位、停止位、串口、协议、回滚行数、语法高亮、预设命令组、CRC 算法、Telnet 编码、SSH 认证和凭据选择都使用同一套下拉列表。串口「更多」中的流控、DTR、RTS 和新建/编辑连接中的选择框也沿用此样式。三端共用 [choicePopup.js](../native/desktop/ui/choicePopup.js) 和 [buttons.css](../native/desktop/ui/buttons.css)，深色使用中性灰，浅色使用白色，底色不透明度均为 68%，背景模糊 24 px。开启降低透明度或 WebView 不支持背景模糊时使用主题实底。超过 8 项显示搜索框，按 Esc 取消并保留原值。右键行尾和日志操作菜单仍由系统绘制。
+
+设置页、快捷键页、语法规则页和设置 JSON 查看/编辑器沿用同一组毛玻璃令牌，颜色跟随主题而不是写死黑白：深色背景下使用深色半透明底，浅色背景下使用白色半透明底，避免在半透明控制区出现突兀的纯黑或纯白块。主操作、选中的开关/复选框/分段单选、启用标签和恢复按钮使用蓝色玻璃，危险操作和删除按钮使用红色玻璃。新建波特率、连接编辑、确认框和 `BaudRatePicker` 等对话框内的输入框、原生下拉框、数字调节、标签、开关、复选框、页签、错误提示和按钮也按当前主题使用同一组玻璃控件令牌；原生下拉框关闭系统外观并自绘箭头，`color-scheme` 只由根节点随 `data-theme` 切换，命令页、ASCII 表、FTP、凭据和连接弹窗等所有原生下拉框及其 `<option>` 共用主题底色和文字色，系统原生菜单和搜索清除按钮不会固定成浅色或深色。
+
+快捷键对话框、标题菜单和确认框共用高不透明度（94%）的弹出层表面、描边、圆角和背景模糊，不套用操作按钮底色；对话框和弹层内部输入框、下拉框、标签、开关、复选框、页签控件直接使用弹层控件令牌 `--popup-control-*`，只用贴近弹层底色的 7%（深色，白叠层）或 4%（浅色，黑叠层）薄玻璃，不能直接复用底栏的灰底 `--action-face`，否则深色弹层里的搜索框、标签和开关会像一块灰白控件。这里不重绑定 `--action-*`，对话框里的取消、确认等操作按钮继续遵守全局按钮外观契约。长列表搜索框复用对话框的 28 px 高、6 px 圆角和半透明表面，并关闭原生 `appearance`，避免系统搜索框装饰和聚焦外观叠加；选中行复用主操作色和实心文字令牌。`ElMessage` 的四种语义状态同样复用弹层表面，正文使用当前主题的高对比文字，图标保留主题语义色；tooltip 使用 Element Plus 实际的 `.el-popper.is-dark` 类名，通过 `--bg-tooltip`、`--text-primary` 和 `--border-secondary` 跟随深浅主题，不依赖失效的旧类名或写死浅色。对话框和搜索框聚焦时只绘制 2 px 外轮廓（偏移 2 px），不再同时改边框色或叠内阴影，长列表自动聚焦搜索框时不会出现多层亮蓝描边。这些控件共用 `native/desktop/ui/buttons.css` 中的令牌和 `:root body` 选择器，不额外包装 Vue 控件组件，因为 Element Plus 的实际 DOM 位于组件内部；设置页标签禁用 Element Plus 的进场底色过渡，切换深浅主题时不会短暂保留旧底色。首屏在模块脚本和样式挂载前由独立同步脚本 `native/desktop/ui/public/theme-init.js` 读取 `scx.theme` 并设置 `data-theme`，仅接受 `light`/`dark`，缺失、非法或存储不可读时回退深色；使用外部同源脚本以符合打包后的 CSP，避免保存浅色主题时首帧先按深色绘制。修改 28 px 高度、6 px 圆角或背景模糊契约时同步更新 `replay.js` 和 `desktopActionStyles.test.ts`。
+
+系统启用「降低透明度」时，操作按钮、对话框控件和设置/快捷键页的毛玻璃控件回退为不透明底色并关闭背景模糊，所有弹出层改用主题不透明底色并移除背景模糊；弹层薄玻璃同时改用与弹层接近的中性不透明色，避免把 7% 白叠层直接设为不透明后变成纯白控件。
 
 ## 终端与快捷键
 
@@ -207,3 +215,11 @@ SCX_USER_DATA_DIR="$HOME/scx-demo" superconnectx --instance-index=2 --mcp-port=3
 ```
 
 SCX_USER_DATA_DIR 须为绝对路径。实例编号为非负整数，可使用 SCX_INSTANCE_INDEX。相同配置目录下不同实例共享业务配置，WebView 布局和缓存按编号区分，macOS 独立数据存储需要系统 14 或更新版本。端口范围 1024–65535，也可使用 SCX_MCP_PORT。命令行优先。无覆盖时沿用设置，MCP 初始关闭。显式传入端口会启用 MCP，请保护访问令牌。
+
+## 兼容与维护边界
+
+旧 Electron 主进程、预加载入口和安装模板已移除，2.x 桌面从 Tauri 入口启动；`tests/reference` 只保留隔离的旧版行为样本，不能作为启动或打包入口。删除样本或旧兼容桥接、fallback 前，必须先用 2.x Rust 单测、桌面单测或隐藏窗口回归覆盖同一用户行为；读取旧配置、旧备份或旧版本地存储的迁移能力不能因删除样本丢失，除非产品明确放弃旧数据并同步写清迁移说明与提示。删除时在同一次变更中更新测试别名、ESLint 和检查允许列表、目录树、CI 及文档，不得靠跳过测试或删除检查来退出兼容。详见[兼容测试参照](../tests/reference/README.md)和[兼容样本与旧宿主退出](桌面开发与回归测试.md#兼容样本与旧宿主退出)。
+
+前端渲染层也按职责拆分：`App.vue`、`Workspace.vue`、`TerminalPanel.vue`、`SerialLog.vue`、连接侧栏/弹窗、`LogFilterPanel.vue` 和设置三页保留模板与样式，纯逻辑迁入相邻 `app*`/`workspace*`/`terminal*`/`serialLog*`/`connection*`/`logFilter*`/`use*` 模块；隐藏窗口回放继续从 [replay.js](../native/desktop/ui/replay.js) 这个稳定入口导入，通用等待在 [wait.js](../native/desktop/ui/wait.js)，通用 JSON 与串行队列工具在 [json.ts](../apps/superconnectx/src/shared/json.ts) 和 [async.ts](../apps/superconnectx/src/shared/async.ts)。模块边界、通用工具行为和回归清单见[前端模块拆分与通用工具](桌面开发与回归测试.md#前端模块拆分与通用工具)。
+
+会话层 [sessions.rs](../native/desktop/src/sessions.rs) 已成为模块根，实现拆分到 `sessions/` 下的 `state`、`screen`、`transport`、`open`、`ports`、`commands`、`files`、`lifecycle` 和 `tests`，并通过模块根统一重导出保持原路径和 Tauri 命令注册不变。`Sessions` 会话表锁、`Connection::order` 每连接写顺序、`SharedFiles` 的分卷/原始录制/目录登记、`Screen` 的 revision 与帧通知，以及 `Journal`、保存导出和 worker 关闭生命周期仍按原有锁顺序与生命周期约束集中管理。回归继续由 [desktopTerminalHistory.test.ts](../tests/unit/desktopTerminalHistory.test.ts)、`sessions/tests.rs` 会话单测和隐藏窗口回放/录制/查找回归验证；拆分边界见[会话层模块划分](桌面开发与回归测试.md#会话层模块划分)。

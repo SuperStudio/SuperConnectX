@@ -112,15 +112,19 @@ watch(() => props.readOnly, (value) => {
 </script>
 
 <style scoped>
+/* 外框沿用设置页控件的玻璃描边和圆角；Monaco 仍按自己的主题绘制编辑区。 */
 .settings-json-editor {
   position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
-  border: 1px solid var(--border-input, var(--border-primary));
-  border-radius: 4px;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha));
+  border-radius: 6px;
   overflow: hidden;
-  background: var(--bg-input, transparent);
+  background: rgb(var(--action-face) / var(--action-face-alpha));
+  box-shadow: var(--action-shadow);
+  -webkit-backdrop-filter: var(--action-glass);
+  backdrop-filter: var(--action-glass);
 }
 
 .settings-json-editor-host {
@@ -149,7 +153,9 @@ watch(() => props.readOnly, (value) => {
   align-items: center;
   justify-content: center;
   font-size: 13px;
-  color: var(--text-muted, #888);
-  background: var(--bg-secondary, transparent);
+  color: var(--action-text);
+  background: rgb(var(--action-face) / var(--action-face-alpha));
+  -webkit-backdrop-filter: var(--action-glass);
+  backdrop-filter: var(--action-glass);
 }
 </style>

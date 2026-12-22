@@ -39,6 +39,12 @@ export async function runDesktopUiSmoke({
   const options = { cwd, stdio: 'inherit' }
   const start = performance.now()
   const checks = []
+  // 阶段：准备回环/TCP/UDP/TELNET/SSH/FTP 夹具与伪串口
+  //     → 启动 --smoke 并并行跑 MCP 检查
+  //     → 若窗口写入 smoke-failure.json 先抛窗口断言错误，否则检查退出码与 MCP
+  //     → 校验日志回放数量 → 核对 SSH 认证和 FTP 临时文件
+  //     → --restore 冷启动读取持久化配置 → 写 report 并释放资源。
+  // finally 负责关闭端口和伪串口并清理临时目录；清理异常不得覆盖真正的回归错误。
   let phase = '准备回环环境'
   let since = start
   let tcp,
@@ -173,7 +179,7 @@ export async function runDesktopUiSmoke({
     finishPhase(null)
     console.log('重启并读取持久化配置通过，用时', checks.at(-1).durationMs, 'ms')
   } finally {
-    // 事件循环退出前关闭本轮所有临时端口、键和目录。
+    // 事件循环退出前关闭本轮所有临时端口、键和目录；清理失败不能覆盖 try 中的断言错误。
     closeQuietly(tcp)
     closeQuietly(telnet)
     closeQuietly(udp)

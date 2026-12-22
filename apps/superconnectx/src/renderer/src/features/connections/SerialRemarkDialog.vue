@@ -32,6 +32,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import type { InputInstance } from 'element-plus'
 
 defineProps<{
   visible: boolean
@@ -46,7 +47,7 @@ defineEmits<{
   'update:remark': [value: string]
 }>()
 
-const remarkInputRef = ref<any>(null)
+const remarkInputRef = ref<InputInstance | null>(null)
 defineExpose({ remarkInputRef })
 </script>
 

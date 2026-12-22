@@ -7,7 +7,8 @@
     "packages/shared/src/**/*",
     "packages/foundation/src/**/*",
     "native/desktop/ui/**/*.vue",
-    "native/desktop/ui/**/*.js"
+    "native/desktop/ui/**/*.js",
+    "native/desktop/ui/**/*.ts"
   ],
   "exclude": [
     "packages/foundation/src/main"

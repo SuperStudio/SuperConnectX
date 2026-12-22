@@ -1296,19 +1296,3 @@
   --el-bg-color-overlay: #ffffff;
   --el-text-color-primary: #333333;
 }
-
-/* ==============================
-   浅色模式 tooltip (el-popper.is-dark) 修复
-   Element Plus .el-popper.is-dark 用 --el-bg-color 做文字色，
-   但浅色模式 --el-bg-color=#fff，与浅色背景冲突导致白字白底
-   必须用 html[data-theme] 前缀因为 popper 通过 teleport 挂在 body 下
-   ============================== */
-html[data-theme='light'] .el-popper.is-dark {
-  background-color: #ffffff !important;
-  color: #333333 !important;
-  border-color: #d0d0d0 !important;
-}
-html[data-theme='light'] .el-popper.is-dark > .el-popper__arrow::before {
-  background: #ffffff !important;
-  border-color: #d0d0d0 !important;
-}

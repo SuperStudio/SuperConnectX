@@ -42,7 +42,7 @@ flowchart LR
 | MCP 核心 | `packages/superconnectx-mcp`（`@superx/mcp`） | 工具契约、权限、STDIO/HTTP、模板和写租约。桌面直接引用源码，Node CLI 使用编译后的入口 |
 | Node MCP 启动器 | `packages/superconnectx-mcp-cli`（`@superx/mcp-cli`） | 应用侧启动器，消费 `@superx/mcp` |
 | Skill | `packages/superconnectx-mcp-skill`（`@superx/mcp-skill`） | AI 调用说明，不含运行时 |
-| 桌面接入 | `native/desktop/src/mcp.rs`、`native/desktop/ui/mcpTools.js` | 复用 GUI 已有连接和日志 |
+| 桌面接入 | `native/desktop/src/mcp.rs`（模块根）、`mcp/` 子模块、`native/desktop/ui/mcpTools.js` | 复用 GUI 已有连接和日志；配置/令牌、HTTP 服务与 pending 请求、分析、模板导入和技能安装分模块维护，公开路径与 Tauri 命令不变 |
 
 ## 本地验证
 

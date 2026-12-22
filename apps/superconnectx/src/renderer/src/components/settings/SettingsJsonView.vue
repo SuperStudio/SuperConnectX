@@ -105,13 +105,6 @@ const tryLeave = () => {
   flex-wrap: wrap;
 }
 
-/* 复用全局 btn-primary 视觉，但保持内容宽度（main.css 的 .btn-primary 强制 100% 宽） */
-.settings-json-toolbar :deep(.el-button) {
-  width: auto !important;
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
 .settings-json-spacer {
   flex: 1;
 }
@@ -121,15 +114,22 @@ const tryLeave = () => {
   color: var(--color-success);
 }
 
+/* 错误提示是危险语义的状态条：沿用按钮的危险令牌生成半透明底，文字在深浅主题都保持可读。 */
 .settings-json-error {
+  --action-face: var(--action-danger);
+  --action-face-alpha: 0.18;
+  --action-edge: var(--action-danger);
+  --action-edge-alpha: 0.55;
   flex-shrink: 0;
   padding: 6px 10px;
-  border-radius: 4px;
+  border-radius: 6px;
   font-size: 12px;
   line-height: 1.5;
   word-break: break-all;
-  color: var(--btn-danger-text);
-  background: rgba(196, 86, 86, 0.15);
-  border: 1px solid var(--btn-danger-bg);
+  color: var(--session-error);
+  background: rgb(var(--action-face) / var(--action-face-alpha));
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha));
+  -webkit-backdrop-filter: var(--action-glass);
+  backdrop-filter: var(--action-glass);
 }
 </style>

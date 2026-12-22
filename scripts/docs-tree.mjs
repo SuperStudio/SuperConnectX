@@ -2,6 +2,145 @@
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
+// 每个列出的 Rust 源文件都写明职责，新增文件时不一致会让 docs:check 失败。
+const rustFileDescriptions = {
+  'native/cx/core/src/capture.rs': '原始字节分片、同步落盘与延迟建文件',
+  'native/cx/core/src/commands.rs': '命令组模型、校验与串口命令排序',
+  'native/cx/core/src/crc.rs': '桌面与 CLI 共用的 CRC 目录和查表规则',
+  'native/cx/core/src/lib.rs': '共享库入口，导出串口、配置、存储与更新规则',
+  'native/cx/core/src/port_aliases.rs': '旧版 COM 编号兼容与设备路径映射',
+  'native/cx/core/src/ports.rs': '设备列表去重、编号与枚举结果整理',
+  'native/cx/core/src/preferences.rs': '串口偏好锁内合并与目录隔离',
+  'native/cx/core/src/releases.rs': '升级通道与产物名匹配规则',
+  'native/cx/core/src/serial.rs': '串口参数、流式解码与 HEX 显示',
+  'native/cx/core/src/session.rs': '同步直连单所有者请求与短写处理',
+  'native/cx/core/src/storage.rs': '多进程受限读取、原子替换与目录锁',
+  'native/cx/core/src/telnet.rs': 'Telnet 选项协商与有限状态处理',
+  'native/cx/core/src/wire.rs': '编码、行尾与校验的发送封装',
+  'native/cx/core/src/serial/driver.rs': '系统串口句柄复用与参数校验',
+  'native/cx/cli/src/args.rs': '命令行参数与输出协议解析',
+  'native/cx/cli/src/background.rs': '后台会话模块根与公开入口',
+  'native/cx/cli/src/config.rs': '配置整条替换的确认、读取与原子提交',
+  'native/cx/cli/src/device.rs': '命令行设备宿主与设备子模块入口',
+  'native/cx/cli/src/discover.rs': '只读查询设备与环境，不初始化系统串口',
+  'native/cx/cli/src/editor.rs': '交互终端下的受限行编辑与历史',
+  'native/cx/cli/src/events.rs': '单命令事件流与输出协议切换',
+  'native/cx/cli/src/gui.rs': '桌面 MCP 鉴权、回环令牌与写租约复用',
+  'native/cx/cli/src/main.rs': '单文件 CLI 入口与离线优先分发',
+  'native/cx/cli/src/network.rs': '网络发送封装与 DNS 解析时机',
+  'native/cx/cli/src/request.rs': '请求帧预校验、校验和与应答条件',
+  'native/cx/cli/src/script.rs': '声明式步骤校验与变量替换',
+  'native/cx/cli/src/update.rs': '可信仓库更新验证与受签名文件读取',
+  'native/cx/cli/src/background/buffer.rs': '有界接收缓冲、偏移快照与录制写入',
+  'native/cx/cli/src/background/control.rs': '客户端会话列表、控制与日志跟随',
+  'native/cx/cli/src/background/ipc.rs': '本机会话长度前缀 JSON 协议',
+  'native/cx/cli/src/background/launch.rs': '启动后台所有者进程并等待会话信息',
+  'native/cx/cli/src/background/remote.rs': '远端会话 Link/Read 适配与等待命令',
+  'native/cx/cli/src/background/runtime.rs': '私有会话目录权限校验与套接字定位',
+  'native/cx/cli/src/background/server.rs': '后台所有者循环、独占串口与关闭释放',
+  'native/cx/cli/src/device/commands.rs': '读取命令组并在打开设备前校验整组帧',
+  'native/cx/cli/src/device/interactive.rs': '交互式串口会话、本地命令、录制与重连',
+  'native/cx/cli/src/device/paths.rs': '配置目录与用户数据目录解析',
+  'native/cx/cli/src/device/scan.rs': '在线串口与离线样本枚举',
+  'native/cx/cli/src/device/send.rs': '单次发送目标解析与执行',
+  'native/cx/cli/src/device/target.rs': '命令目标解析、偏好合并与设备打开',
+  'native/cx/cli/src/device/timing.rs': '可被中断信号提前结束的帧间延时',
+  'native/desktop/src/cli_path.rs': '将捆绑 cx 接入终端链接与 PATH',
+  'native/desktop/src/commands.rs': '命令组与命令共用的原子文件存储',
+  'native/desktop/src/config_zip.rs': '旧版配置 ZIP 固定条目读取与转换',
+  'native/desktop/src/credentials.rs': '按目标、账号和认证方式隔离的系统凭据',
+  'native/desktop/src/desktop_ui.rs': '旧版状态栏指标读取与显示参数复用',
+  'native/desktop/src/ftp.rs': 'Rust 侧 FTP 客户端、连接与文件句柄',
+  'native/desktop/src/ftp_access.rs': '存储层权限与被动/主动数据连接检查',
+  'native/desktop/src/ftp_server.rs': '独立 FTP 服务运行时与数据连接回收',
+  'native/desktop/src/journal.rs': '日志模块根与公开 API，导出拆分边界',
+  'native/desktop/src/legacy_import.rs': '外部配置转换为 ZIP 导入层数据',
+  'native/desktop/src/linux_serial.rs': '用户主动连接时的 Linux 串口授权',
+  'native/desktop/src/main.rs': 'Tauri 桌面入口、命令注册与状态初始化',
+  'native/desktop/src/maintenance.rs': '备份/恢复/清理模块根与命令导出',
+  'native/desktop/src/mcp.rs': 'MCP 模块根与鉴权/会话边界',
+  'native/desktop/src/migration.rs': '首次启动只读旧库迁移',
+  'native/desktop/src/profiles.rs': '连接配置持久化与导入字段重建',
+  'native/desktop/src/redaction.rs': '密码提示识别与发送日志脱敏',
+  'native/desktop/src/releases.rs': '帮助与更新远端说明文本读取',
+  'native/desktop/src/sessions.rs': '多协议会话模块根与跨模块不变量',
+  'native/desktop/src/settings.rs': '设置字段兼容与损坏文件保护',
+  'native/desktop/src/ssh.rs': 'SSH 握手、通道读写与连接线程',
+  'native/desktop/src/startup.rs': '启动参数兼容与测试模式隔离',
+  'native/desktop/src/syntax.rs': 'Rust 正则匹配当前视口批次',
+  'native/desktop/src/system.rs': '托盘等系统功能按需启动',
+  'native/desktop/src/terminal_log.rs': '交互模式日志副本行规整',
+  'native/desktop/src/transport.rs': '按连接持有串口/TCP/UDP 传输状态',
+  'native/desktop/src/upgrade.rs': '固定下载地址构造与更新验证',
+  'native/desktop/src/virtual_ports.rs': 'com0com 驱动管理（setupc.exe）',
+  'native/desktop/src/window_state.rs': '主窗口位置、尺寸与最大化状态持久化',
+  'native/desktop/src/journal/files.rs': '已登记日志分卷集合、导出与清理保护',
+  'native/desktop/src/journal/history.rs': '内存日志行缓冲、容量淘汰与增量搜索',
+  'native/desktop/src/journal/log.rs': '日志行缓冲、接收聚合与分卷写入组合',
+  'native/desktop/src/journal/naming.rs': '日志文件名模板与时间戳格式化',
+  'native/desktop/src/journal/options.rs': '日志参数默认值、serde 兼容与校验',
+  'native/desktop/src/journal/stream.rs': '接收字节分行、截断与终端行规整',
+  'native/desktop/src/journal/tests.rs': '日志模块回归测试',
+  'native/desktop/src/journal/writer.rs': '分卷创建、切卷、清理偏移与延迟刷盘',
+  'native/desktop/src/maintenance/backup.rs': '快照列表、周期计算、生成与白名单校验',
+  'native/desktop/src/maintenance/catalog.rs': 'journal-files.json 分卷目录读写与锁',
+  'native/desktop/src/maintenance/cleanup.rs': '登记日志按保留策略清理',
+  'native/desktop/src/maintenance/command.rs': 'maintenance Tauri 命令与导入/恢复互斥',
+  'native/desktop/src/maintenance/config.rs': '四份配置读取与日志目录解析',
+  'native/desktop/src/maintenance/restore.rs': '恢复暂存校验、写入与失败回滚',
+  'native/desktop/src/maintenance/tests.rs': '备份/恢复/清理回归测试',
+  'native/desktop/src/mcp/analyze.rs': 'MCP 日志规则分析',
+  'native/desktop/src/mcp/config.rs': 'MCP 设置、访问权限与启停/令牌编排',
+  'native/desktop/src/mcp/server.rs': 'MCP 本机 HTTP/1 服务与共享运行时状态',
+  'native/desktop/src/mcp/skill.rs': '内置技能安装且不覆盖用户技能',
+  'native/desktop/src/mcp/template.rs': '设备模板 JSON 导入',
+  'native/desktop/src/mcp/tests.rs': 'MCP 鉴权、端口与工具回归测试',
+  'native/desktop/src/mcp/token.rs': 'MCP 随机标识与系统凭据库固定令牌',
+  'native/desktop/src/sessions/commands.rs': '参数切换、发送、MCP 读取、帧、查找与视图命令',
+  'native/desktop/src/sessions/files.rs': '日志打开、终端保存导出与覆盖保护',
+  'native/desktop/src/sessions/lifecycle.rs': '会话关闭、失败查询、文件移除与关窗确认',
+  'native/desktop/src/sessions/open.rs': '会话建立、容量检查与 SharedFiles 登记',
+  'native/desktop/src/sessions/ports.rs': '串口枚举与隐藏回归伪串口限制',
+  'native/desktop/src/sessions/screen.rs': '屏幕、帧快照与显示唤醒',
+  'native/desktop/src/sessions/state.rs': '会话注册表、查找与锁顺序入口',
+  'native/desktop/src/sessions/tests.rs': '会话层回归测试',
+  'native/desktop/src/sessions/transport.rs': '单连接 worker、写队列与参数/发送串行'
+}
+// 子模块目录按存在的 .rs 递归展示；职责标签只用于需要说明边界的关键目录。
+const rustDirs = {
+  'native/cx/core/src/serial': '系统驱动',
+  'native/cx/cli/src/background': '后台会话、IPC 与录制',
+  'native/cx/cli/src/device': '设备目标、命令与交互会话',
+  'native/desktop/src/journal': '日志缓冲、文件与导出',
+  'native/desktop/src/maintenance': '备份、恢复与清理',
+  'native/desktop/src/mcp': 'MCP 服务、鉴权与工具',
+  'native/desktop/src/sessions': '会话注册、传输、帧和文件生命周期'
+}
+function rustFiles(path, label = path) {
+  const entries = readdirSync(path, { withFileTypes: true })
+  const files = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.rs'))
+    .map((entry) => {
+      const file = join(path, entry.name)
+      const description = rustFileDescriptions[label + '/' + entry.name]
+      assert.ok(description, '缺少 Rust 文件职责说明：' + file)
+      return [entry.name, description]
+    })
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const dirs = entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()
+    .flatMap((name) => {
+      const children = rustFiles(join(path, name), label + '/' + name)
+      if (!Object.keys(children).length) return []
+      const description = rustDirs[label + '/' + name]
+      return [[name, description ? [description, children] : children]]
+    })
+  return Object.fromEntries([...files, ...dirs])
+}
+for (const path of Object.keys(rustFileDescriptions))
+  assert.ok(existsSync(path), 'Rust 文件职责说明对应文件不存在：' + path)
 const project = {
   '.github': [
     'GitHub Actions',
@@ -132,15 +271,6 @@ const project = {
   'package.json': '统一版本和开发命令',
   'pnpm-workspace.yaml': '前端工作区边界'
 }
-function rustFiles(path) {
-  const entries = readdirSync(path)
-    .filter((f) => f.endsWith('.rs'))
-    .sort()
-    .map((f) => [f, ''])
-  if (existsSync(join(path, 'serial/driver.rs')))
-    entries.push(['serial', ['系统驱动', { 'driver.rs': '' }]])
-  return Object.fromEntries(entries)
-}
 for (const name of ['apps', 'native', 'packages']) {
   const dirs = readdirSync(name, { withFileTypes: true })
     .filter(
@@ -158,8 +288,9 @@ function walk(nodes, dir = '', prefix = '') {
     const path = join(dir, file)
     const folder = statSync(path).isDirectory()
     const [description, children] = Array.isArray(value) ? value : [value]
+    assert.ok(description, (folder ? '目录' : '文件') + '缺少职责说明：' + path)
     const base = prefix + (last ? '└── ' : '├── ') + file + (folder ? '/' : '')
-    lines.push(description ? base.padEnd(38) + '  ' + description : base)
+    lines.push(base.padEnd(38) + '  ' + description)
     if (children) walk(children, path, prefix + (last ? '    ' : '│   '))
   }
 }
@@ -168,7 +299,7 @@ const file = 'doc/目录架构.md'
 const page = [
   '# SuperConnectX 目录架构',
   '',
-  '桌面应用从 `native/desktop` 启动，独立命令行从 `native/cx/cli` 启动。两端直接链接共享库。目录树展示维护入口，省略构建结果、依赖、临时数据和资源明细。',
+  '桌面应用从 `native/desktop` 启动，独立命令行从 `native/cx/cli` 启动。两端直接链接共享库。目录树展示维护入口，每个列出的文件都标明职责；省略构建结果、依赖、临时数据和资源明细。',
   '',
   '```mermaid',
   'flowchart LR',
@@ -191,7 +322,7 @@ const page = [
   '',
   '- 串口协议、参数、设备别名和独占锁先改共享核心。桌面使用异步会话，CLI 支持前台直连和按需启动的后台会话。见 [cx 开发与测试](cx开发与测试.md)。',
   '- 更新源、签名和产物规则见[升级配置](应用内升级.md)。开发与回归命令见[测试与发版](自动测试与发版.md)。',
-  '- 新增工作区目录时更新 [生成脚本](../scripts/docs-tree.mjs) 的职责说明，执行 `npm run docs:tree`。CI 用 `npm run docs:check` 对照真实路径、源码清单和本地文档链接。',
+  '- 新增工作区目录或文件时同步更新 [生成脚本](../scripts/docs-tree.mjs) 的职责说明，执行 `npm run docs:tree`；缺少文件说明会直接报错。CI 用 `npm run docs:check` 对照真实路径、源码清单和本地文档链接。',
   ''
 ].join('\n')
 if (process.argv.includes('--check')) {

@@ -9,7 +9,7 @@
 | 要改的行为 | 入口与约束 |
 | --- | --- |
 | 命令、简写、时长 | [main.rs](../native/cx/cli/src/main.rs) 的 `parse` 识别全局选项和合法简写，再交给 [args.rs](../native/cx/cli/src/args.rs)。新增选项要核对 [discover.rs](../native/cx/cli/src/discover.rs) 输出的单位、条件必填和互斥项 |
-| 编号与串口配置 | [device.rs](../native/cx/cli/src/device.rs) 的 `Target::resolve` 按显式参数、已保存连接、端口偏好、默认值取值。[设备枚举](../native/cx/core/src/ports.rs) 和 [编号缓存](../native/cx/core/src/port_aliases.rs) 分开，预演不调用系统枚举 |
+| 编号与串口配置 | [device.rs](../native/cx/cli/src/device.rs)（模块根，`device/` 下分 `paths`/`scan`/`target`/`commands`/`send`/`interactive`/`timing`）的 `Target::resolve` 按显式参数、已保存连接、端口偏好、默认值取值。[设备枚举](../native/cx/core/src/ports.rs) 和 [编号缓存](../native/cx/core/src/port_aliases.rs) 分开，预演不调用系统枚举 |
 | 预设顺序和帧 | [commands.rs](../native/cx/core/src/commands.rs) 按组与序号取步骤。`preset_frames` 处理缺省值与显式关闭，[wire.rs](../native/cx/core/src/wire.rs) 生成最终字节。改变校验顺序时同时核对单发和桌面预设 |
 | 交互与录制 | [editor.rs](../native/cx/cli/src/editor.rs) 负责终端编辑与历史过滤，`interactive` 处理本地命令。独立录制走 [capture.rs](../native/cx/core/src/capture.rs)，分卷不得覆盖旧文件 |
 | JSON 与错误 | [events.rs](../native/cx/cli/src/events.rs) 封装 v2 事件。旧 `--json` 的列表和逐行输出要分别回归。错误不能泄漏发送正文，写入量未知时不可报告为零 |
@@ -57,7 +57,7 @@ flowchart TD
 
 前台与后台打开设备都经过[串口驱动](../native/cx/core/src/serial/driver.rs)。同一配置目录按设备路径加锁，跨配置目录仍依赖系统独占。打开前再次核对路径、序列号和厂商信息。退出时由句柄释放锁。
 
-[background.rs](../native/cx/cli/src/background.rs) 的 `launch` 按需启动所有者，`serve` 独占驱动。客户端通过本机套接字提交带版本和长度的消息。Unix 检查目录属主和 0700 权限，Windows 在 LocalAppData 下建目录并拒绝重解析点。同一用户的 CLI 进程可管理这些会话，GUI 和 MCP 会话仍独立。
+[background.rs](../native/cx/cli/src/background.rs) 作为模块根，实现位于 `background/` 下的 `runtime`、`ipc`、`buffer`、`server`、`launch`、`control`、`remote`，并保持原 `background::*` 路径兼容。其 `launch` 按需启动所有者，`serve` 独占驱动。客户端通过本机套接字提交带版本和长度的消息。Unix 检查目录属主和 0700 权限，Windows 在 LocalAppData 下建目录并拒绝重解析点。同一用户的 CLI 进程可管理这些会话，GUI 和 MCP 会话仍独立。
 
 - `Owner::handle` 串行处理请求。写租约绑定客户端连接，另一写入者收到退出码 4。连接过期后必须重新申请，不能降级成直连。
 - `Buffer` 保留最近 64 KiB 原始输入。读者通过 next 游标取数据，lost 报告遗漏字节。录制另写新文件，失败状态由 recordError 返回。

@@ -190,10 +190,9 @@
   </el-dialog>
 </template>
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue'
 import BaudRatePicker from './BaudRatePicker.vue'
-import { canonical, serialName, serialOption } from '../../../../shared/SerialPortName'
-import { serialPortTypes, serialPickerPorts, type SerialPortType } from '../../../../shared/SerialPortType'
+import { serialName, serialOption } from '../../../../shared/SerialPortName'
+import { serialPortTypes, type SerialPortType } from '../../../../shared/SerialPortType'
 import {
   DEFAULT_TERMINAL_HISTORY,
   TERMINAL_HISTORY_FIXED_TIERS
@@ -201,7 +200,6 @@ import {
 import {
   flowOptions,
   portFields,
-  serialParams,
   timeoutFields,
   controlLines,
   serialChoices
@@ -209,27 +207,22 @@ import {
 import { encodings } from './encodings'
 import { useI18n } from 'vue-i18n'
 import { ElTabs, ElTabPane } from 'element-plus'
+import {
+  ftpOps,
+  protocols,
+  type ConnectionSubmission,
+  type SerialConnectionParams
+} from './connectionDialogModel'
+import { useConnectionDialog } from './useConnectionDialog'
+
 const { t } = useI18n()
-const ftpMode = ref('client')
-const ftpOps = ['get', 'put', 'delete', 'rename']
-const permissions = ref([...ftpOps])
-const protocols = {
-  serial: '串口',
-  telnet: 'Telnet',
-  ssh: 'SSH',
-  ftp: 'FTP',
-  tcp: 'TCP',
-  udp: 'UDP',
-  loop: '回环'
-}
-type Kind = keyof typeof protocols
 const props = withDefaults(
   defineProps<{
     ports?: SerialPortInfo[]
     rates?: number[]
     saveRates?: (rates: number[]) => Promise<void>
     portLabel?: (path: string) => string
-    serialFor?: (path: string) => Partial<ReturnType<typeof serialParams>> & { baud?: number }
+    serialFor?: (path: string) => Partial<SerialConnectionParams> & { baud?: number }
     showFriendlyName?: boolean
     visiblePortTypes?: SerialPortType[]
     defaultHistory?: number
@@ -242,174 +235,46 @@ const props = withDefaults(
     defaultHistory: DEFAULT_TERMINAL_HISTORY
   }
 )
-const emit = defineEmits(['submit', 'refresh'])
-const connectionId = ref<number>()
-const animate = ref(true)
-const visible = ref(false),
-  busy = ref(false),
-  original = ref(''),
-  error = ref('')
-const kind = ref<Kind>('serial'),
-  label = ref(''),
-  name = ref(''),
-  host = ref(''),
-  encoding = ref('utf8'),
-  user = ref(''),
-  pin = ref(''),
-  useKey = ref(false)
-const port = ref<number | string>(23),
-  baud = ref<number | string>(9600),
-  history = ref(DEFAULT_TERMINAL_HISTORY)
-const visiblePorts = computed(() =>
-  serialPickerPorts(props.ports, props.visiblePortTypes, name.value)
-)
-watch(
-  () => props.ports,
-  (ports) => {
-    if (visible.value && kind.value === 'serial') name.value = canonical(name.value, ports)
-  }
-)
-function switchKind() {
-  if (!original.value)
-    port.value =
-      kind.value === 'ftp'
-        ? ftpMode.value === 'client'
-          ? 21
-          : 2121
-        : kind.value === 'ssh'
-          ? 22
-          : kind.value === 'telnet'
-            ? 23
-            : ''
-}
-const serialOptions = ref(serialParams())
-let suggested = ''
-// 只在主动选择设备时读取上次使用的参数。热插拔刷新不会覆盖用户正在编辑的值。
-function chooseSerial() {
-  const value = props.serialFor?.(name.value)
-  serialOptions.value = serialParams(value)
-  baud.value = value?.baud ?? 9600
-  if (!label.value.trim() || label.value === suggested) {
-    suggested = props.portLabel(name.value)
-    label.value = suggested
-  }
-}
-function open(protocol = 'serial') {
-  // 后台 WebView 可能暂停动画帧，关闭时必须同步释放遮罩，避免挡住下一次点击。
-  animate.value = !document.hidden
-  connectionId.value = undefined
-  suggested = ''
-  serialOptions.value = serialParams()
-  ftpMode.value = 'client'
-  permissions.value = [...ftpOps]
-  kind.value = Object.hasOwn(protocols, protocol) ? (protocol as Kind) : 'serial'
-  original.value = label.value = name.value = host.value = user.value = pin.value = error.value = ''
-  busy.value = useKey.value = false
-  encoding.value = 'utf8'
-  baud.value = 9600
-  history.value = props.defaultHistory
-  switchKind()
-  visible.value = true
-}
-function openEdit(value: unknown) {
-  if (!value || typeof value !== 'object' || !('endpoint' in value)) return
-  const profile = value as {
-    id?: number
-    label: string
-    history?: number
-    endpoint: Partial<ReturnType<typeof serialParams>> & {
-      kind: Kind
-      name?: string
-      baud?: number
-      encoding?: string
-      host?: string
-      port?: number
-      user?: string
-      pin?: string
-      ftpMode?: string
-      permissions?: string[]
-      useKey?: boolean
-    }
-  }
-  const e = profile.endpoint
-  open(e.kind)
-  connectionId.value = profile.id
-  if (e.kind === 'serial') serialOptions.value = serialParams(e)
-  original.value = label.value = profile.label
-  history.value = profile.history ?? props.defaultHistory
-  name.value = e.name ?? ''
-  baud.value = e.baud ?? 9600
-  encoding.value = e.kind === 'telnet' ? (e.encoding ?? 'utf8') : 'utf8'
-  host.value = e.host ?? ''
-  port.value = e.port ?? ''
-  ftpMode.value = e.ftpMode ?? 'client'
-  permissions.value = [...(e.permissions ?? ftpOps)]
-  user.value = e.user ?? ''
-  pin.value = e.pin ?? ''
-  useKey.value = !!e.useKey
-}
-// 按协议白名单构造参数，切换标签不会把其他协议的表单字段或凭据保存到磁盘。
-function submit() {
-  if (busy.value) return
-  if (!label.value.trim()) {
-    error.value = t('dialog.pleaseEnterName')
-    return
-  }
-  const endpoint: Record<string, unknown> = { kind: kind.value }
-  if (kind.value === 'serial') {
-    if (
-      !name.value ||
-      !Number.isInteger(+baud.value) ||
-      +baud.value < 1 ||
-      +baud.value > 4294967295
-    ) {
-      error.value = '请选择串口并填写有效波特率'
-      return
-    }
-    Object.assign(endpoint, serialOptions.value, { name: name.value, baud: +baud.value })
-  } else if (kind.value !== 'loop') {
-    if (
-      !host.value.trim() ||
-      !Number.isInteger(+port.value) ||
-      +port.value < 1 ||
-      +port.value > 65535
-    ) {
-      error.value = '请填写主机和有效端口'
-      return
-    }
-    Object.assign(endpoint, { host: host.value.trim(), port: +port.value })
-    if (kind.value === 'ftp')
-      Object.assign(endpoint, {
-        user: user.value.trim(),
-        ftpMode: ftpMode.value,
-        permissions: [...permissions.value]
-      })
-    if (kind.value === 'telnet') endpoint.encoding = encoding.value
-    if (kind.value === 'ssh') {
-      if (!user.value.trim()) {
-        error.value = t('dialog.pleaseEnterUsername')
-        return
-      }
-      Object.assign(endpoint, {
-        user: user.value.trim(),
-        pin: pin.value.trim(),
-        useKey: useKey.value
-      })
-    }
-  }
-  busy.value = true
-  emit('submit', {
-    original: original.value,
-    profile: { label: label.value.trim(), endpoint, history: history.value }
-  })
-}
-function closeOnSuccess() {
-  busy.value = visible.value = false
-}
-function onSaveError(message: string) {
-  busy.value = false
-  error.value = message
-}
+const emit = defineEmits<{
+  submit: [submission: ConnectionSubmission]
+  refresh: []
+}>()
+
+const {
+  connectionId,
+  animate,
+  visible,
+  busy,
+  original,
+  error,
+  kind,
+  label,
+  name,
+  host,
+  encoding,
+  user,
+  pin,
+  useKey,
+  port,
+  baud,
+  history,
+  serialOptions,
+  ftpMode,
+  permissions,
+  visiblePorts,
+  switchKind,
+  chooseSerial,
+  open,
+  openEdit,
+  submit,
+  closeOnSuccess,
+  onSaveError
+} = useConnectionDialog({
+  props,
+  t,
+  onSubmit: submission => emit('submit', submission)
+})
+
 defineExpose({ open, openEdit, closeOnSuccess, onSaveError })
 </script>
 <style scoped>

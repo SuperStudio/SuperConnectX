@@ -37,7 +37,7 @@ export default defineConfig(
     // 桌面界面只访问 Tauri 的命令接口，旧宿主仅允许在兼容测试中引用。
     files: [
       'apps/*/src/renderer/**/*.{ts,tsx,vue}',
-      'native/desktop/ui/**/*.{js,vue}',
+      'native/desktop/ui/**/*.{js,ts,vue}',
       'packages/foundation/src/**/*.{ts,vue}'
     ],
     ignores: ['**/*.d.ts'],

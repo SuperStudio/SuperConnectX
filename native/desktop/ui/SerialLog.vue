@@ -10,13 +10,32 @@ import {
   onMounted,
   onBeforeUnmount
 } from 'vue'
-import { editableLog, editRow } from './journalEdit'
+import { editableLog } from './journalEdit'
 import { ansiColor } from './terminalTheme'
-import { parseAnsiToSegments } from '@renderer/utils/AnsiParser'
 import { ElMessage } from 'element-plus'
 import { rulePainter, occurrencePainter } from './logHighlight'
 import { preferences } from './settings'
-import { findText, journalWindow, searchPattern } from './journalWindow'
+import { findText, searchPattern } from './journalWindow'
+import { createLogFilterStore } from './serialLogStore'
+import { rowPrefix, rowDisplayText, filteredLogLines, ansiRowParts } from './serialLogRows'
+import { commitRowEdit } from './serialLogEdit'
+import { applySelectAll, copySelectedText } from './serialLogSelection'
+import { createFrameScheduler, createLatestFrameScheduler } from './serialLogResources'
+import {
+  viewportRange,
+  viewportCapacity,
+  planViewportPatch,
+  placeholderOffsets,
+  clampPlaceSeq,
+  centerPlaceSeq,
+  placeScrollTop,
+  anchorAtLayout,
+  scrollNeedsReposition,
+  wheelFollowTarget,
+  planAppend,
+  isFocusEvicted
+} from './serialLogViewport'
+import { applySearchHighlight } from './serialLogHighlight'
 const LogFilterPanel = defineAsyncComponent(
   () => import('@renderer/features/diagnostics/LogFilterPanel.vue')
 )
@@ -37,43 +56,31 @@ let start = 0,
   end = -1,
   focused = null,
   match = null,
-  pattern = null,
-  scrollFrame = 0
-const store = {
-  getLogFilter: async () =>
-    props.testing ? {} : JSON.parse(localStorage.getItem('scx.logFilter') || '{}'),
-  saveLogFilter: async (value) => {
-    if (!props.testing) localStorage.setItem('scx.logFilter', JSON.stringify(value))
-  }
-}
+  pattern = null
+// 存储读取延时到调用时，保持测试模式不触碰 localStorage。
+const store = createLogFilterStore(() => globalThis.localStorage, () => props.testing)
 const prefix = (row) =>
-  row.tx ? preferences.value.sendDisplayText : preferences.value.recvDisplayText
+  rowPrefix(row, preferences.value.sendDisplayText, preferences.value.recvDisplayText)
+const displayOptions = () => ({
+  timestamp: props.timestamp,
+  sendLabel: preferences.value.sendDisplayText,
+  recvLabel: preferences.value.recvDisplayText
+})
 function display(row) {
-  if (row.edited != null) return row.edited
-  const label = prefix(row)
-  return (
-    (props.timestamp ? '[' + row.time + '] ' : '') +
-    (label ? label + ' ' : '') +
-    (row.text.includes('\x1b') ? parseAnsiToSegments(row.text).cleanText : row.text)
-  )
+  return rowDisplayText(row, displayOptions())
 }
 // 只有打开过滤面板时才生成过滤文本，平时跳过屏外 ANSI 解码。
 const filtered = computed(() =>
-  props.filter ? lines.value.map((row) => ({ lineNumber: row.seq, text: display(row) })) : []
+  props.filter ? filteredLogLines(lines.value, displayOptions()) : []
 )
 // 全选复制覆盖可回看的全部行，不能只复制视口内已挂载的节点。
 let selectedAll = false
 function selectAll(event) {
-  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return
-  event.preventDefault()
-  const selection = window.getSelection()
-  selection.selectAllChildren(output.value)
+  if (!applySelectAll(event, output.value, () => window.getSelection())) return
   selectedAll = true
 }
 function copy(event) {
-  if (!selectedAll || !event.clipboardData) return
-  event.preventDefault()
-  event.clipboardData.setData('text/plain', lines.value.map(display).join('\n'))
+  copySelectedText(event, selectedAll, () => lines.value.map(display).join('\n'))
 }
 function reset() {
   selectedAll = false
@@ -94,46 +101,12 @@ function discard() {
 function highlight(el, seq) {
   if (!pattern) return
   // 仅为当前渲染的行构造标记。同一个匹配跨 ANSI 样式节点时，各段都保留原样式。
-  const text = el.textContent
-  pattern.lastIndex = 0
-  let hit = pattern.exec(text)
-  if (!hit) return
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-  const nodes = []
-  for (let node; (node = walker.nextNode());) nodes.push(node)
-  let offset = 0
-  for (const node of nodes) {
-    const limit = offset + node.length
-    let start = 0
-    const pieces = document.createDocumentFragment()
-    while (hit && hit.index < limit) {
-      const from = Math.max(0, hit.index - offset)
-      const to = Math.min(node.length, pattern.lastIndex - offset)
-      if (from > start) pieces.append(node.data.slice(start, from))
-      const marker = document.createElement('mark')
-      if (match?.seq === seq && match.from === hit.index) marker.className = 'current'
-      marker.textContent = node.data.slice(from, to)
-      pieces.append(marker)
-      start = to
-      if (pattern.lastIndex > limit) break
-      hit = pattern.exec(text)
-    }
-    if (start) {
-      pieces.append(node.data.slice(start))
-      node.replaceWith(pieces)
-    }
-    offset = limit
-    if (!hit) break
-  }
+  applySearchHighlight(el, pattern, match?.seq === seq ? match.from : null)
 }
 const decorate = rulePainter((message) => ElMessage.error(message))
 function commitEdit(event) {
-  const node = event.target.closest('[data-seq]')
-  if (!node || !editableLog.value) return
-  const row = lines.value[Number(node.dataset.seq) - first()]
-  if (!row) return
-  editRow(row, node.textContent)
-  triggerRef(lines)
+  const row = commitRowEdit(event.target, editableLog.value, lines.value, first())
+  if (row) triggerRef(lines)
 }
 function render(row) {
   const el = document.createElement('div')
@@ -155,12 +128,13 @@ function render(row) {
   }
   const label = prefix(row)
   if (label && row.edited == null) el.append(label + ' ')
-  const { cleanText, segments } = parseAnsiToSegments(row.edited ?? row.text)
-  let last = 0
-  for (const part of segments) {
-    if (part.start > last) el.append(cleanText.slice(last, part.start))
-    const span = document.createElement('span'),
-      s = part.style
+  for (const part of ansiRowParts(row.edited ?? row.text)) {
+    if (!part.style) {
+      el.append(part.text)
+      continue
+    }
+    const span = document.createElement('span')
+    const s = part.style
     Object.assign(span.style, {
       color: ansiColor(s.fg),
       backgroundColor: ansiColor(s.bg),
@@ -168,11 +142,9 @@ function render(row) {
       fontStyle: s.italic ? 'italic' : '',
       textDecoration: s.underline ? 'underline' : ''
     })
-    span.textContent = cleanText.slice(part.start, part.end)
+    span.textContent = part.text
     el.append(span)
-    last = part.end
   }
-  if (last < cleanText.length) el.append(cleanText.slice(last))
   if (pattern) highlight(el, row.seq)
   if (props.rules?.length) decorate(el, props.rules)
   return el
@@ -184,34 +156,29 @@ function paint(center) {
   const el = output.value
   if (!el || !lines.value.length) return
   const step = lineHeight()
-  const capacity = Math.max(96, Math.ceil(el.clientHeight / step) + 64)
-  const range = journalWindow(first(), last(), center, capacity)
-  // 在连续收包时复用重合的行，整段跳转时才重建视口。
-  if (range.start > end || range.end < start) {
+  const capacity = viewportCapacity(el.clientHeight, props.fontSize)
+  const range = viewportRange(first(), last(), center, capacity)
+  const plan = planViewportPatch(start, end, range)
+  if (plan.clear) {
     el.replaceChildren()
     start = range.start
     end = start - 1
   }
-  while (start < range.start) {
-    el.firstElementChild.remove()
-    start++
-  }
-  while (end > range.end) {
-    el.lastElementChild.remove()
-    end--
-  }
+  for (let i = 0; i < plan.removeHead; i++) el.firstElementChild.remove()
+  for (let i = 0; i < plan.removeTail; i++) el.lastElementChild.remove()
   const fragment = (a, b) => {
     const nodes = document.createDocumentFragment()
     for (let i = a; i <= b; i++) nodes.append(render(lines.value[i - first()]))
     return nodes
   }
-  if (start > range.start) el.prepend(fragment(range.start, start - 1))
-  if (end < range.end) el.append(fragment(end + 1, range.end))
-  start = range.start
-  end = range.end
+  if (plan.prepend) el.prepend(fragment(plan.prepend.start, plan.prepend.end))
+  if (plan.append) el.append(fragment(plan.append.start, plan.append.end))
+  start = plan.nextStart
+  end = plan.nextEnd
   // 占位必须是可滚动内容。直接增大容器内边距会把 WebKit 的视口撑到数千行。
-  el.style.setProperty('--before', (start - first()) * step + 'px')
-  el.style.setProperty('--after', (last() - end) * step + 'px')
+  const offsets = placeholderOffsets(start, end, first(), last(), step)
+  el.style.setProperty('--before', offsets.before + 'px')
+  el.style.setProperty('--after', offsets.after + 'px')
 }
 function bottom() {
   const el = output.value
@@ -231,52 +198,60 @@ function anchor() {
   const y = el.scrollTop + 10
   const head = el.firstElementChild.offsetTop
   const tail = el.lastElementChild.offsetTop + el.lastElementChild.offsetHeight
-  if (y < head || y >= tail) {
-    const base = y < head ? start : end + 1
-    const delta = y - (y < head ? head : tail)
-    const steps = Math.floor(delta / lineHeight())
-    return { seq: base + steps, offset: delta - steps * lineHeight() }
-  }
-  let a = 0,
-    b = el.children.length
-  while (b - a > 1) {
-    const mid = (a + b) >> 1
-    if (el.children[mid].offsetTop <= y) a = mid
-    else b = mid
-  }
-  return { seq: start + a, offset: y - el.children[a].offsetTop }
+  const offsets = []
+  for (let i = 0; i < el.children.length; i++) offsets.push(el.children[i].offsetTop)
+  return anchorAtLayout({
+    y,
+    head,
+    tail,
+    offsets,
+    start,
+    end,
+    lineHeight: lineHeight()
+  })
 }
 function place(saved) {
   const el = output.value
   if (!el || !lines.value.length) return
-  const seq = Math.max(first(), Math.min(last(), saved?.seq ?? first()))
-  paint(seq + Math.ceil(el.clientHeight / lineHeight() / 2))
-  el.scrollTop = el.children[seq - start].offsetTop - 10 + (seq === saved?.seq ? saved.offset : 0)
+  const seq = clampPlaceSeq(saved?.seq, first(), last())
+  paint(centerPlaceSeq(seq, el.clientHeight, lineHeight()))
+  el.scrollTop = placeScrollTop(seq, start, el.children[seq - start].offsetTop, saved)
 }
-function scroll() {
-  if (scrollFrame) return
-  scrollFrame = requestAnimationFrame(() => {
-    scrollFrame = 0
+const scrollFrames = createFrameScheduler(
+  (callback) => requestAnimationFrame(callback),
+  (frame) => cancelAnimationFrame(frame),
+  () => {
     const el = output.value
     if (!el?.firstElementChild) return
-    const nearHead =
-      start > first() && el.scrollTop < el.firstElementChild.offsetTop + lineHeight() * 12
-    const nearTail =
-      end < last() &&
-      el.scrollTop + el.clientHeight > el.lastElementChild.offsetTop - lineHeight() * 12
-    if (nearHead || nearTail) place(anchor())
-  })
+    const step = lineHeight()
+    if (
+      scrollNeedsReposition({
+        scrollTop: el.scrollTop,
+        clientHeight: el.clientHeight,
+        firstChildTop: el.firstElementChild.offsetTop,
+        lastChildTop: el.lastElementChild.offsetTop,
+        start,
+        first: first(),
+        end,
+        last: last(),
+        lineHeight: step
+      })
+    ) {
+      place(anchor())
+    }
+  }
+)
+function scroll() {
+  scrollFrames.schedule()
 }
 function append(batch, oldest) {
   if (!batch.length || !output.value) return
-  if (lines.value.length && batch[0].seq !== last() + 1) reset()
+  const plan = planAppend(lines.value, batch, oldest)
+  if (plan.reset) reset()
   const saved = props.follow ? null : anchor()
-  const rows = lines.value
-  for (const row of batch) rows.push(row)
+  lines.value = plan.rows
   // Rust 同时按字节与行数淘汰。前端使用同一个起始序号，避免多字节文本导致两端分歧。
-  const remove = Math.max(0, rows.length - 10000, (oldest ?? first()) - first())
-  if (remove > 0) rows.splice(0, remove)
-  if (focused != null && focused < first()) focused = match = null
+  if (isFocusEvicted(focused, first())) focused = match = null
   triggerRef(lines)
   if (props.follow) bottom()
   else place(saved)
@@ -316,12 +291,15 @@ function find(query, sensitive, index) {
 }
 function wheel(e) {
   if (!preferences.value.autoScrollOnWheel) return
-  if (e.deltaY < 0) emit('follow', false)
-  else if (
-    e.deltaY > 0 &&
-    output.value.scrollHeight - output.value.scrollTop - output.value.clientHeight <= e.deltaY + 1
-  )
-    emit('follow', true)
+  const el = output.value
+  const target = wheelFollowTarget({
+    deltaY: e.deltaY,
+    autoScrollOnWheel: true,
+    scrollHeight: el.scrollHeight,
+    scrollTop: el.scrollTop,
+    clientHeight: el.clientHeight
+  })
+  if (target !== null) emit('follow', target)
 }
 function redraw() {
   const saved = anchor()
@@ -354,25 +332,27 @@ watch(
   }
 )
 // 拉动分隔条或从后台恢复时视口高度会变化。使用真实高度补齐行数。
-let observer, clearOccurrences, resizeFrame
+let observer, clearOccurrences
+const resizeFrames = createLatestFrameScheduler(
+  (callback) => requestAnimationFrame(callback),
+  (frame) => cancelAnimationFrame(frame),
+  () => {
+    // 等浏览器完成当前轮布局再修改日志占位，防止同一轮内再次触发 ResizeObserver。
+    if (!output.value?.clientHeight || !lines.value.length) return
+    if (props.follow) bottom()
+    else place(anchor())
+  }
+)
 onMounted(() => {
   clearOccurrences = occurrencePainter(output.value)
-  observer = new ResizeObserver(() => {
-    // 等浏览器完成当前轮布局再修改日志占位，防止同一轮内再次触发 ResizeObserver。
-    cancelAnimationFrame(resizeFrame)
-    resizeFrame = requestAnimationFrame(() => {
-      if (!output.value?.clientHeight || !lines.value.length) return
-      if (props.follow) bottom()
-      else place(anchor())
-    })
-  })
+  observer = new ResizeObserver(() => resizeFrames.schedule())
   observer.observe(output.value)
 })
 onBeforeUnmount(() => {
   clearOccurrences?.()
-  cancelAnimationFrame(resizeFrame)
+  resizeFrames.cancel()
   observer?.disconnect()
-  cancelAnimationFrame(scrollFrame)
+  scrollFrames.cancel()
 })
 let returningFromFind = false
 function restoreFocus() {

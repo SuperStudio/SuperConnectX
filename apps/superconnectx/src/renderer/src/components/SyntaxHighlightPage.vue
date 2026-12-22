@@ -8,7 +8,6 @@
           <el-button
             class="btn-primary"
             size="small"
-            style="width: auto !important"
             @click="addGroup"
           >
             <el-icon><Plus /></el-icon>
@@ -41,7 +40,6 @@
               <el-button
                 class="btn-primary"
                 size="small"
-                style="width: auto !important"
                 @click="addRule"
                 >{{ t('syntaxSettings.addRule') }}</el-button
               >
@@ -250,559 +248,57 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, ElMessageBox, ElColorPicker } from 'element-plus'
+import { ElColorPicker } from 'element-plus'
 import * as monaco from '../utils/MonacoJson'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import { getMonacoTheme } from '../utils/MonacoTheme'
 import { getDefaultTerminalFont } from '../utils/FontDetector'
 import { TOOLTIP_SHOW_AFTER } from '../utils/constants'
+import { useSyntaxHighlight } from '../features/settings/useSyntaxHighlight'
+import type { SyntaxRuleGroup } from '../features/settings/syntaxHighlightModel'
 
 const { t } = useI18n()
 
-interface SyntaxSubRuleLocal {
-  id: number
-  matchType: 'regex' | 'keyword'
-  pattern: string
-  caseSensitive: boolean
-  foreground: string
-  background: string
-  bold: boolean
-  italic: boolean
-  underline: boolean
-}
-
-interface SyntaxRuleGroupLocal {
-  id: number
-  name: string
-  subRules: SyntaxSubRuleLocal[]
-  previewText?: string
-}
-
 // 数据只通过设置页的串行保存队列落盘，避免切换分类时两个写入者互相覆盖。
 const props = defineProps<{
-  initial: SyntaxRuleGroupLocal[]
+  initial: SyntaxRuleGroup[]
   match: (rules: unknown[], lines: string[]) => Promise<number[][]>
 }>()
-const emit = defineEmits<{ save: [groups: SyntaxRuleGroupLocal[]] }>()
-const groups = ref<SyntaxRuleGroupLocal[]>([])
-const activeGroupId = ref<number | null>(null)
-const activeGroup = ref<SyntaxRuleGroupLocal | null>(null)
-let nextRuleId = 100
-let nextGroupId = 100
-let saveTimer: ReturnType<typeof setTimeout> | null = null
+const emit = defineEmits<{ save: [groups: SyntaxRuleGroup[]] }>()
 
-// 预览 Monaco Editor
+// 预览容器模板 ref 由组件持有，初始化时机仍由 useSyntaxHighlight 控制。
 const previewEditorContainer = ref<HTMLElement | null>(null)
-const previewFocused = ref(false)
-let previewEditor: monaco.editor.IStandaloneCodeEditor | null = null
-let previewModel: monaco.editor.ITextModel | null = null
-let themeObserver: MutationObserver | null = null
-let previewStyleEl: HTMLStyleElement | null = null
-let previewDecorationIds: string[] = []
-let previewApplyTimer: ReturnType<typeof setTimeout> | null = null
-let isSwitchingGroup = false
-let previewVersion = 0
-const syntaxClassMap = new Map<string, string>()
-
-// 颜色选择器预定义常用颜色
-const predefineColors = [
-  // 黑白灰
-  '#ffffff',
-  '#f0f0f0',
-  '#dcdcdc',
-  '#c0c0c0',
-  '#a9a9a9',
-  '#808080',
-  '#696969',
-  '#404040',
-  '#2d2d2d',
-  '#1a1a1a',
-  '#000000',
-  // 红色系
-  '#ff0000',
-  '#ff4500',
-  '#dc143c',
-  '#cd5c5c',
-  '#b22222',
-  '#8b0000',
-  '#800000',
-  // 橙色系
-  '#ffa500',
-  '#ff8c00',
-  '#ff7f50',
-  '#f4a460',
-  // 黄色系
-  '#ffff00',
-  '#ffd700',
-  '#f0e68c',
-  '#daa520',
-  // 绿色系
-  '#00ff00',
-  '#32cd32',
-  '#00fa9a',
-  '#90ee90',
-  '#3cb371',
-  '#2e8b57',
-  '#228b22',
-  '#006400',
-  // 青色系
-  '#00ffff',
-  '#00ced1',
-  '#20b2aa',
-  '#008b8b',
-  // 蓝色系
-  '#0000ff',
-  '#1e90ff',
-  '#4169e1',
-  '#6495ed',
-  '#4682b4',
-  '#00008b',
-  // 紫色系
-  '#800080',
-  '#8b008b',
-  '#9400d3',
-  '#c71585',
-  '#ff1493',
-  '#db7093',
-  '#ba55d3',
-  // 棕色系
-  '#8b4513',
-  '#a0522d',
-  '#d2691e',
-  '#cd853f',
-  // 补充
-  '#ff6347',
-  '#7fffd4',
-  '#ff69b4',
-  '#adff2f',
-  '#00bfff'
-]
-
-const loadGroups = () => {
-  const data: SyntaxRuleGroupLocal[] = JSON.parse(JSON.stringify(props.initial))
-  for (const group of data) {
-    nextGroupId = Math.max(nextGroupId, group.id + 1)
-    for (const r of group.subRules) nextRuleId = Math.max(nextRuleId, (r.id || 0) + 1)
-  }
-  for (const group of data) {
-    for (const r of group.subRules) if (r.id == null) r.id = nextRuleId++
-  }
-  groups.value = data
-  if (data.length) selectGroup(data[0])
-}
-
-const publish = () => {
-  saveTimer = null
-  emit('save', JSON.parse(JSON.stringify(groups.value)))
-}
-
-const saveGroups = () => {
-  if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(publish, 180)
-}
-
-const selectGroup = (group: SyntaxRuleGroupLocal) => {
-  activeGroupId.value = group.id
-  activeGroup.value = group
-}
-
-const addGroup = () => {
-  const newGroup: SyntaxRuleGroupLocal = {
-    id: nextGroupId++,
-    name: `${t('syntaxSettings.newGroup')} ${groups.value.length + 1}`,
-    subRules: [],
-    previewText: ''
-  }
-  groups.value.push(newGroup)
-  selectGroup(newGroup)
-  saveGroups()
-}
-
-const renameGroup = async () => {
-  if (!activeGroup.value) return
-  try {
-    const { value } = await ElMessageBox.prompt(
-      t('syntaxSettings.groupNamePlaceholder'),
-      t('syntaxSettings.editGroup'),
-      {
-        confirmButtonText: t('common.confirm'),
-        cancelButtonText: t('common.cancel'),
-        inputValue: activeGroup.value.name
-      }
-    )
-    if (value && value.trim()) {
-      activeGroup.value.name = value.trim()
-      saveGroups()
-    }
-  } catch {
-    // cancelled
-  }
-}
-
-const deleteGroup = async () => {
-  if (!activeGroup.value) return
-  try {
-    await ElMessageBox.confirm(
-      t('syntaxSettings.deleteGroupConfirm', { name: activeGroup.value.name }),
-      t('syntaxSettings.deleteGroup'),
-      {
-        confirmButtonText: t('common.confirm'),
-        cancelButtonText: t('common.cancel'),
-        type: 'warning',
-        center: true
-      }
-    )
-    const idx = groups.value.findIndex((g) => g.id === activeGroup.value!.id)
-    if (idx !== -1) {
-      groups.value.splice(idx, 1)
-      activeGroup.value = null
-      activeGroupId.value = null
-      if (groups.value.length > 0) {
-        selectGroup(groups.value[0])
-      }
-      saveGroups()
-    }
-  } catch {
-    // cancelled
-  }
-}
-
-// 右键菜单
-const contextMenuVisible = ref(false)
-const contextMenuLeft = ref(0)
-const contextMenuTop = ref(0)
-
-const showGroupContextMenu = (event: MouseEvent, group: SyntaxRuleGroupLocal) => {
-  event.preventDefault()
-  event.stopPropagation()
-  selectGroup(group)
-
-  const menuHeight = 108
-  const screenHeight = window.innerHeight
-
-  let left = event.clientX
-  let top = event.clientY
-
-  if (top + menuHeight > screenHeight) {
-    top = screenHeight - menuHeight - 10
-  }
-
-  if (left + 120 > window.innerWidth) {
-    left = window.innerWidth - 120 - 10
-  }
-
-  contextMenuLeft.value = left
-  contextMenuTop.value = top
-  contextMenuVisible.value = true
-}
-
-const closeContextMenuOnClickOutside = (event: MouseEvent) => {
-  const contextMenu = document.querySelector('.context-menu')
-  if (contextMenu && !contextMenu.contains(event.target as Node)) {
-    contextMenuVisible.value = false
-  }
-}
-
-const handleContextMenuEdit = () => {
-  contextMenuVisible.value = false
-  renameGroup()
-}
-
-const handleContextMenuDelete = () => {
-  contextMenuVisible.value = false
-  deleteGroup()
-}
-
-const handleContextMenuCopy = () => {
-  contextMenuVisible.value = false
-  if (!activeGroup.value) return
-  // 深拷贝整组数据，生成新的 id
-  const copied: SyntaxRuleGroupLocal = JSON.parse(JSON.stringify(activeGroup.value))
-  copied.id = nextGroupId++
-  copied.name = `${copied.name} - ${t('common.copy')}`
-  // 为子规则也生成新的 id
-  if (copied.subRules) {
-    copied.subRules.forEach((r) => {
-      r.id = nextRuleId++
-    })
-  }
-  groups.value.push(copied)
-  selectGroup(copied)
-  saveGroups()
-  ElMessage.success(t('common.success'))
-}
-
-const addRule = () => {
-  if (!activeGroup.value) return
-  const newRule: SyntaxSubRuleLocal = {
-    id: nextRuleId++,
-    matchType: 'regex',
-    pattern: '',
-    caseSensitive: false,
-    foreground: '#FF4444',
-    background: '',
-    bold: false,
-    italic: false,
-    underline: false
-  }
-  activeGroup.value.subRules.push(newRule)
-  saveGroups()
-  previewPending.value = true
-}
-
-const deleteRule = (idx: number) => {
-  if (!activeGroup.value) return
-  activeGroup.value.subRules.splice(idx, 1)
-  saveGroups()
-  schedulePreviewApply()
-}
-
-// 预览是否有待应用的更改
-const previewPending = ref(false)
-
-// 表达式/文本变化：标记待更新，需手动点击"立即预览"
-const onPatternChanged = () => {
-  if (isSwitchingGroup) return
-  previewVersion++
-  saveGroups()
-  previewPending.value = true
-}
-
-// 颜色/字体样式变化：立即应用预览
-const onStyleChanged = () => {
-  if (isSwitchingGroup) return
-  previewVersion++
-  saveGroups()
-  schedulePreviewApply()
-}
-
-// 手动点击"立即预览"按钮
-const applyPreviewNow = () => {
-  previewPending.value = false
-  applyPreviewSyntax()
-}
-
-// ---- 预览 Monaco Editor ----
-
-const initPreviewEditor = () => {
-  if (!previewEditorContainer.value || previewEditor) return
-
-  previewEditor = monaco.createTextEditor(previewEditorContainer.value, {
-    value: '',
-    language: 'plaintext',
-    readOnly: false,
-    lineNumbers: 'on',
-    minimap: { enabled: false },
-    scrollBeyondLastLine: false,
-    theme: getMonacoTheme(),
-    hover: { enabled: false },
-    occurrencesHighlight: 'off',
-    selectionHighlight: false,
-    codeLens: false,
-    links: false,
-    wordWrap: 'on',
-    fontSize: 13,
-    fontFamily: getDefaultTerminalFont()
-  })
-
-  previewModel = previewEditor.getModel()
-  if (!previewModel) return
-  // 监听文本变化，同步到 activeGroup.previewText
-  previewModel.onDidChangeContent(() => {
-    if (!activeGroup.value || !previewModel) return
-    activeGroup.value.previewText = previewModel.getValue()
-    // 切换组期间不保存，避免未修改就触发 saveGroups
-    if (isSwitchingGroup) return
-    saveGroups()
-    // 预览文本变化时也标记待更新
-    previewPending.value = true
-  })
-
-  // 监听焦点变化
-  previewEditor.onDidFocusEditorText(() => {
-    previewFocused.value = true
-  })
-  previewEditor.onDidBlurEditorText(() => {
-    previewFocused.value = false
-  })
-}
-
-const schedulePreviewApply = () => {
-  if (previewApplyTimer) clearTimeout(previewApplyTimer)
-  previewApplyTimer = setTimeout(() => {
-    previewApplyTimer = null
-    applyPreviewSyntax()
-  }, 150)
-}
-
-const applyPreviewSyntax = async () => {
-  const version = ++previewVersion
-  if (!previewEditor || !previewModel || !activeGroup.value) return
-
-  // 清除旧的装饰
-  if (previewDecorationIds.length > 0) {
-    previewDecorationIds = previewEditor.deltaDecorations(previewDecorationIds, [])
-  }
-
-  // 清除旧的样式元素
-  if (previewStyleEl) {
-    previewStyleEl.remove()
-    previewStyleEl = null
-  }
-  syntaxClassMap.clear()
-
-  const rules = activeGroup.value.subRules
-  if (!rules || rules.length === 0) return
-
-  // 与真实串口按行匹配，避免 WebView 直接执行可能长时间回溯的表达式。
-  const lines = previewModel.getLinesContent()
-  let hits: number[][]
-  try {
-    hits = await props.match(rules, lines)
-  } catch (e) {
-    if (version === previewVersion) ElMessage.error(String(e))
-    return
-  }
-  if (version !== previewVersion || !previewEditor || !previewModel) return
-  const decorations: monaco.editor.IModelDeltaDecoration[] = []
-  let classIndex = 0
-  for (const [line, i, from, to] of hits) {
-    const rule = rules[i]
-    if (!rule) continue
-    const styleKey = [
-      rule.foreground,
-      rule.background,
-      rule.bold,
-      rule.italic,
-      rule.underline
-    ].join('|')
-    let className = syntaxClassMap.get(styleKey)
-    if (!className) {
-      className = 'syntax-preview-hl-' + classIndex++
-      syntaxClassMap.set(styleKey, className)
-    }
-    decorations.push({
-      range: new monaco.Range(line + 1, from + 1, line + 1, to + 1),
-      options: { inlineClassName: className }
-    })
-  }
-
-  // 注入 CSS 样式
-  if (classIndex > 0) {
-    let cssText = ''
-    for (const [styleKey, className] of syntaxClassMap) {
-      const [foreground, background, bold, italic, underline] = styleKey.split('|')
-      const rules: string[] = []
-      if (foreground) rules.push(`color: ${foreground} !important`)
-      if (background) rules.push(`background-color: ${background} !important`)
-      if (bold === 'true') rules.push('font-weight: bold !important')
-      if (italic === 'true') rules.push('font-style: italic !important')
-      if (underline === 'true') rules.push('text-decoration: underline !important')
-      if (rules.length > 0) {
-        cssText += `.${className} { ${rules.join('; ')} }\n`
-      }
-    }
-    if (cssText) {
-      previewStyleEl = document.createElement('style')
-      previewStyleEl.textContent = cssText
-      document.head.appendChild(previewStyleEl)
-    }
-  }
-
-  // 应用装饰
-  if (decorations.length > 0) {
-    previewDecorationIds = previewEditor.deltaDecorations([], decorations)
-  }
-}
-
-const setPreviewText = (text: string) => {
-  if (!previewModel) return
-  // 避免循环触发 onDidChangeContent
-  if (previewModel.getValue() === text) return
-  previewModel.setValue(text)
-}
-
-// 当切换组时，更新预览文本并自动应用高亮
-watch(activeGroup, async (newGroup) => {
-  previewVersion++
-  if (!newGroup) {
-    previewEditor?.dispose()
-    previewModel?.dispose()
-    previewEditor = null
-    previewModel = null
-    return
-  }
-  await nextTick()
-  initPreviewEditor()
-  if (!previewModel) return
-  isSwitchingGroup = true
-  if (newGroup) {
-    setPreviewText(newGroup.previewText || '')
-    // 切换组时自动应用高亮（规则未变，只是换了组）
-    previewPending.value = false
-    schedulePreviewApply()
-  } else {
-    setPreviewText('')
-    previewPending.value = false
-  }
-  // 下一个 tick 后重置标记
-  nextTick(() => {
-    isSwitchingGroup = false
-  })
-})
-
-onMounted(async () => {
-  loadGroups()
-  // 初始化预览编辑器
-  await nextTick()
-  initPreviewEditor()
-  // 初始化后应用一次语法高亮
-  if (activeGroup.value && previewModel) {
-    setPreviewText(activeGroup.value.previewText || '')
-    schedulePreviewApply()
-  }
-  document.addEventListener('click', closeContextMenuOnClickOutside)
-  document.addEventListener('contextmenu', closeContextMenuOnClickOutside)
-
-  // 监听主题切换，动态更新 Monaco Editor 主题
-  themeObserver = new MutationObserver(() => {
-    if (previewEditor) {
-      monaco.editor.setTheme(getMonacoTheme())
-    }
-  })
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['data-theme']
-  })
-})
-
-onUnmounted(() => {
-  previewVersion++
-  if (saveTimer) {
-    clearTimeout(saveTimer)
-    publish()
-  }
-  // 清理预览编辑器
-  if (previewApplyTimer) clearTimeout(previewApplyTimer)
-  if (previewStyleEl) {
-    previewStyleEl.remove()
-    previewStyleEl = null
-  }
-  if (previewEditor) {
-    previewEditor.dispose()
-    previewEditor = null
-  }
-  previewModel?.dispose()
-  previewModel = null
-  syntaxClassMap.clear()
-  document.removeEventListener('click', closeContextMenuOnClickOutside)
-  document.removeEventListener('contextmenu', closeContextMenuOnClickOutside)
-  if (themeObserver) {
-    themeObserver.disconnect()
-    themeObserver = null
-  }
+const {
+  groups,
+  activeGroupId,
+  activeGroup,
+  previewFocused,
+  previewPending,
+  contextMenuVisible,
+  contextMenuLeft,
+  contextMenuTop,
+  predefineColors,
+  addGroup,
+  selectGroup,
+  showGroupContextMenu,
+  addRule,
+  deleteRule,
+  onPatternChanged,
+  onStyleChanged,
+  applyPreviewNow,
+  handleContextMenuEdit,
+  handleContextMenuCopy,
+  handleContextMenuDelete
+} = useSyntaxHighlight({
+  props,
+  onSave: (groups) => emit('save', groups),
+  monaco,
+  getMonacoTheme,
+  getDefaultTerminalFont,
+  t,
+  previewEditorContainer
 })
 </script>
 
@@ -963,12 +459,6 @@ onUnmounted(() => {
   text-align: center;
 }
 
-.col-del :deep(.el-button--danger.is-text:hover),
-.col-del :deep(.el-button--danger.is-text:focus) {
-  background-color: var(--syntax-rule-delete-bg);
-  color: var(--syntax-rule-delete-color);
-}
-
 .col-type {
   width: 110px;
 }
@@ -993,29 +483,8 @@ onUnmounted(() => {
 }
 
 .style-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--syntax-style-toggle-color);
-  background: var(--syntax-style-toggle-bg);
-  border-radius: 3px;
   cursor: pointer;
   user-select: none;
-  transition: all 0.15s;
-}
-
-.style-toggle:hover {
-  background: var(--syntax-style-toggle-hover-bg);
-  color: var(--syntax-style-toggle-hover-color);
-}
-
-.style-toggle.active {
-  background: var(--syntax-style-toggle-active-bg);
-  color: var(--syntax-style-toggle-active-color);
 }
 
 .empty-hint {
@@ -1064,25 +533,6 @@ onUnmounted(() => {
   letter-spacing: 0.5px;
 }
 
-.apply-preview-btn {
-  width: auto !important;
-  font-size: 11px;
-  height: 24px;
-  padding: 0 12px;
-}
-
-.apply-preview-btn.has-changes {
-  border-color: var(--syntax-preview-apply-border) !important;
-  color: var(--syntax-preview-apply-color) !important;
-  background-color: transparent !important;
-}
-
-.apply-preview-btn.has-changes:hover {
-  background: var(--syntax-preview-apply-hover-bg) !important;
-  border-color: var(--syntax-preview-apply-border) !important;
-  color: var(--syntax-preview-apply-color) !important;
-}
-
 .preview-editor {
   flex: 1;
   min-height: 0;
@@ -1109,70 +559,6 @@ onUnmounted(() => {
 .syntax-left-panel .left-panel-list::-webkit-scrollbar-thumb:hover,
 .rules-table-wrapper::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb);
-}
-
-/* 匹配类型下拉框：默认边框透明，悬浮/焦点时有边框 */
-.col-type :deep(.el-select .el-select__wrapper) {
-  min-height: 24px !important;
-  height: 24px !important;
-}
-
-.col-type :deep(.el-select .el-select__wrapper:not(:hover):not(:focus-within)) {
-  border-color: transparent !important;
-  box-shadow: none !important;
-}
-
-.col-type :deep(.el-select .el-select__wrapper:hover),
-.col-type :deep(.el-select.is-focused .el-select__wrapper) {
-  border-color: var(--focus-border-color) !important;
-  box-shadow: 0 0 0 1px var(--focus-border-color) inset !important;
-}
-
-/* Color picker size & border removal */
-:deep(.el-color-picker) {
-  --el-color-picker-size: 22px;
-}
-
-:deep(.el-color-picker__trigger) {
-  border: none !important;
-  padding: 0 !important;
-  margin: 0 !important;
-  box-shadow: none !important;
-  outline: none !important;
-  border-radius: 3px !important;
-  overflow: hidden !important;
-}
-
-:deep(.el-color-picker__trigger:hover),
-:deep(.el-color-picker.is-focus .el-color-picker__trigger) {
-  border: 2px solid var(--focus-border-color) !important;
-  box-shadow: none !important;
-}
-
-:deep(.el-color-picker__color) {
-  border: none !important;
-  box-shadow: none !important;
-  border-radius: 0 !important;
-}
-
-:deep(.el-color-picker__color-inner) {
-  border: none !important;
-  box-shadow: none !important;
-  border-radius: 0 !important;
-}
-
-:deep(.el-color-picker__icon) {
-  display: none !important;
-}
-
-/* 背景颜色选择器默认显示边框（避免与背景色融为一体） */
-:deep(.bg-color-picker .el-color-picker__trigger) {
-  border: 1px solid var(--scrollbar-thumb) !important;
-}
-
-:deep(.bg-color-picker .el-color-picker__trigger:hover),
-:deep(.bg-color-picker.el-color-picker.is-focus .el-color-picker__trigger) {
-  border: 2px solid var(--focus-border-color) !important;
 }
 
 /* 右键菜单定位（main.css 提供其余样式） */

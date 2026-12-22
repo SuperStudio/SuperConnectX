@@ -122,8 +122,8 @@ async function commit(value: string) {
       <div class="saved-rates">
         <el-tag
           v-for="rate in pending"
-          disable-transitions
           :key="rate"
+          disable-transitions
           :closable="!saving && pending.length > 1"
           @close="remove(rate)"
           >{{ rate }}</el-tag

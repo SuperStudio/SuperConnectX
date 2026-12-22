@@ -3,6 +3,7 @@
  *
  * Kept free of Vue / Electron dependencies so they can be unit tested and reused.
  */
+import { isRecord } from '../../../../shared/json'
 
 export interface SettingsJsonParseSuccess {
   ok: true
@@ -39,11 +40,11 @@ export function parseSettingsJson(text: string): SettingsJsonParseResult {
     return { ok: false, error: location.message, line: location.line, column: location.column }
   }
 
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return { ok: false, error: 'JSON root must be an object' }
   }
 
-  return { ok: true, value: { ...(value as Record<string, any>) } }
+  return { ok: true, value: { ...value } }
 }
 
 /** Merge editor content over defaults, mirroring how persisted settings are loaded. */

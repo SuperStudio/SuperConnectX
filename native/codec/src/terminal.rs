@@ -27,6 +27,8 @@ pub struct EmbeddedTerminal {
 impl EmbeddedTerminal {
     #[napi(constructor)]
     pub fn new(history: Option<u32>) -> Self {
+        // Node-API 对照模块保持显式 10,000 行默认，供基准和兼容回归使用；
+        // 不跟随桌面新安装的 3,000 行默认档位。
         Self {
             inner: vt::EmbeddedTerminal::with_history(history.unwrap_or(10000)),
         }

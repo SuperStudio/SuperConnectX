@@ -56,13 +56,13 @@
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.minimizeToTray') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.minimizeToTray" />
+              <el-switch v-model="settings.minimizeToTray" class="terminal-switch" />
             </SettingItem>
             <SettingItem v-if="!props.enabled || props.enabled('basic.preventSleep')" id="basic.preventSleep">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.preventSleep') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.preventSleep" />
+              <el-switch v-model="settings.preventSleep" class="terminal-switch" />
             </SettingItem>
             <SettingItem id="basic.terminalHistoryLines">
               <div class="setting-label">
@@ -100,7 +100,7 @@
                 <span class="label-text">{{ t('basicSettings.autoCheckUpdate') }}</span>
                 <span class="label-desc">{{ t('basicSettings.autoCheckUpdateDesc') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.autoCheckUpdate" />
+              <el-switch v-model="settings.autoCheckUpdate" class="terminal-switch" />
             </SettingItem>
           </SettingGroup>
 
@@ -110,7 +110,7 @@
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.autoScrollToast') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.autoScrollToast" />
+              <el-switch v-model="settings.autoScrollToast" class="terminal-switch" />
             </SettingItem>
             <SettingItem v-if="!props.enabled || props.enabled('basic.notificationDuration')" id="basic.notificationDuration">
               <div class="setting-label">
@@ -128,27 +128,27 @@
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.autoScrollOnFocus') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.autoScrollOnFocus" />
+              <el-switch v-model="settings.autoScrollOnFocus" class="terminal-switch" />
             </SettingItem>
             <SettingItem id="basic.autoScrollAfterSend">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.autoScrollAfterSend') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.autoScrollAfterSend" />
+              <el-switch v-model="settings.autoScrollAfterSend" class="terminal-switch" />
             </SettingItem>
             <SettingItem v-if="!props.enabled || props.enabled('basic.autoScrollOnWheel')" id="basic.autoScrollOnWheel">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.autoScrollOnWheel') }}</span>
                 <span class="label-desc">{{ t('basicSettings.autoScrollOnWheelDesc') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.autoScrollOnWheel" />
+              <el-switch v-model="settings.autoScrollOnWheel" class="terminal-switch" />
             </SettingItem>
             <SettingItem id="basic.clearInputAfterSend">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.clearInputAfterSend') }}</span>
                 <span class="label-desc">{{ t('basicSettings.clearInputAfterSendDesc') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.clearInputAfterSend" />
+              <el-switch v-model="settings.clearInputAfterSend" class="terminal-switch" />
             </SettingItem>
             <SettingItem v-if="!props.enabled || props.enabled('basic.sendDisplayText')" id="basic.sendDisplayText">
               <div class="setting-label">
@@ -186,8 +186,8 @@
                 }}</span>
               </div>
               <el-switch
-                class="terminal-switch"
                 v-model="settings.confirmCloseWithActiveConnections"
+                class="terminal-switch"
               />
             </SettingItem>
           </SettingGroup>
@@ -208,8 +208,8 @@
                   closable
                   size="small"
                   effect="dark"
-                  @close="removeBaudRate(rate)"
                   class="baudrate-tag"
+                  @close="removeBaudRate(rate)"
                 >
                   {{ rate }}
                 </el-tag>
@@ -242,21 +242,21 @@
                 <span class="label-text">{{ t('serialSettings.showPortType') }}</span>
                 <span class="label-desc">{{ t('serialSettings.showPortTypeDesc') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.showPortType" />
+              <el-switch v-model="settings.showPortType" class="terminal-switch" />
             </SettingItem>
             <SettingItem id="serial.showFriendlyName">
               <div class="setting-label">
                 <span class="label-text">{{ t('serialSettings.showFriendlyName') }}</span>
                 <span class="label-desc">{{ t('serialSettings.showFriendlyNameDesc') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.showSerialPortFriendlyName" />
+              <el-switch v-model="settings.showSerialPortFriendlyName" class="terminal-switch" />
             </SettingItem>
             <SettingItem id="serial.showPortDetails">
               <div class="setting-label">
                 <span class="label-text">{{ t('serialSettings.showPortDetails') }}</span>
                 <span class="label-desc">{{ t('serialSettings.showPortDetailsDesc') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.showSerialPortDetails" />
+              <el-switch v-model="settings.showSerialPortDetails" class="terminal-switch" />
             </SettingItem>
           </SettingGroup>
         </div>
@@ -269,7 +269,7 @@
               <div class="setting-label">
                 <span class="label-text">{{ t('logSettings.enableLogStorage') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.enableLogStorage" />
+              <el-switch v-model="settings.enableLogStorage" class="terminal-switch" />
             </SettingItem>
             <template v-if="settings.enableLogStorage">
             <SettingItem id="log.logSplit">
@@ -277,7 +277,7 @@
                 <span class="label-text">{{ t('logSettings.logSplit') }}</span>
                 <span class="label-desc">{{ t('logSettings.logSplitDesc') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.logSplit" />
+              <el-switch v-model="settings.logSplit" class="terminal-switch" />
             </SettingItem>
             <SettingItem id="log.logSplitSize">
               <div class="setting-label">
@@ -319,7 +319,7 @@
               <div class="path-input-wrapper">
                 <el-input v-model="settings.logPath" :readonly="!!props.store" size="small" :placeholder="t('logSettings.logPathPlaceholder')" class="path-input" :spellcheck="false" />
                 <el-button v-if="props.store && settings.logPath" size="small" @click="settings.logPath=''">默认</el-button>
-                <el-button size="small" @click="selectLogDir" class="btn-primary path-btn">{{ t('logSettings.selectDir') }}</el-button>
+                <el-button size="small" class="btn-primary path-btn" @click="selectLogDir">{{ t('logSettings.selectDir') }}</el-button>
               </div>
             </SettingItem>
             <div v-if="!props.store" class="setting-item filename-hint-item">
@@ -398,9 +398,9 @@
               <el-button
                 size="small"
                 class="btn-danger"
-                @click="handleCleanupLogs"
                 :loading="isCleaningUp || isSavingSettings"
                 :disabled="isCleaningUp || isSavingSettings"
+                @click="handleCleanupLogs"
               >
                 {{ t('logSettings.cleanupButton') }}
               </el-button>
@@ -431,7 +431,7 @@
                 <span class="label-text">{{ t('historySettings.showCommandHistory') }}</span>
                 <span class="label-desc">{{ t('historySettings.showCommandHistoryDesc') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.showCommandHistory" />
+              <el-switch v-model="settings.showCommandHistory" class="terminal-switch" />
             </SettingItem>
             <SettingItem id="history.commandHistoryMaxCount">
               <div class="setting-label">
@@ -465,7 +465,7 @@
                 <span class="label-text">{{ t('basicSettings.manualBackup') }}</span>
                 <span class="label-desc">{{ t('basicSettings.manualBackupDesc') }}</span>
               </div>
-              <el-button size="small" class="btn-primary" style="width: auto !important" @click="handleManualBackup">
+              <el-button size="small" class="btn-primary" @click="handleManualBackup">
                 {{ t('basicSettings.manualBackup') }}
               </el-button>
             </SettingItem>
@@ -473,9 +473,9 @@
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.autoBackup') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="settings.autoBackup" />
+              <el-switch v-model="settings.autoBackup" class="terminal-switch" />
             </SettingItem>
-            <SettingItem id="backup.backupInterval" v-if="settings.autoBackup">
+            <SettingItem v-if="settings.autoBackup" id="backup.backupInterval">
               <div class="setting-label">
                 <span class="label-text">{{ t('basicSettings.backupInterval') }}</span>
                 <span class="label-desc">
@@ -509,7 +509,7 @@
                 </span>
                 <span class="label-desc">{{ t('basicSettings.restoreListDesc') }}</span>
               </div>
-              <el-button class="scx-button" icon="Refresh" @click="refreshBackupList" size="small">
+              <el-button class="scx-button" icon="Refresh" size="small" @click="refreshBackupList">
                 {{ t('common.refresh') }}
               </el-button>
             </div>
@@ -532,8 +532,8 @@
               <el-button
                 size="small"
                 :disabled="!selectedBackup"
-                @click="handleRestoreBackup"
                 class="btn-primary"
+                @click="handleRestoreBackup"
               >
                 {{ t('basicSettings.restoreBtn') }}
               </el-button>
@@ -550,7 +550,7 @@
                 <span class="label-text">{{ t('mcpSettings.enable') }}</span>
                 <span class="label-desc">{{ t('mcpSettings.enableDesc') }}</span>
               </div>
-              <el-switch class="terminal-switch" v-model="mcpSettings.enabled" @change="saveMcpSettings" />
+              <el-switch v-model="mcpSettings.enabled" class="terminal-switch" @change="saveMcpSettings" />
             </SettingItem>
             <SettingItem id="mcp.port">
               <div class="setting-label">
@@ -564,7 +564,7 @@
                 <span class="label-text">{{ t('mcpSettings.accessMode') }}</span>
                 <span class="label-desc">{{ t('mcpSettings.accessModeDesc') }}</span>
               </div>
-              <el-radio-group class="mode-radio-group" v-model="mcpSettings.accessMode" size="small" @change="saveMcpSettings">
+              <el-radio-group v-model="mcpSettings.accessMode" class="mode-radio-group" size="small" @change="saveMcpSettings">
                 <el-radio-button label="read-only">{{ t('mcpSettings.modeReadOnly') }}</el-radio-button>
                 <el-radio-button label="read-write">{{ t('mcpSettings.modeReadWrite') }}</el-radio-button>
                 <el-radio-button label="full">{{ t('mcpSettings.modeFull') }}</el-radio-button>
@@ -576,8 +576,8 @@
                 <span class="label-desc">{{ t('mcpSettings.allowExportDesc') }}</span>
               </div>
               <el-switch
-                class="terminal-switch"
                 v-model="mcpSettings.allowExport"
+                class="terminal-switch"
                 :disabled="mcpSettings.accessMode !== 'full'"
                 @change="saveMcpSettings"
               />
@@ -603,7 +603,7 @@
                 <el-button size="small" class="btn-primary path-btn" :disabled="!mcpConfig.endpoint" @click="copyMcpConfig">{{ t('mcpSettings.copy') }}</el-button>
               </div>
             </SettingItem>
-            <SettingItem id="mcp.token" v-if="mcpConfig.token">
+            <SettingItem v-if="mcpConfig.token" id="mcp.token">
               <div class="setting-label">
                 <span class="label-text">{{ t('mcpSettings.token') }}</span>
                 <span class="label-desc">{{ t('mcpSettings.tokenDesc') }}</span>
@@ -618,7 +618,7 @@
                 <span class="label-text">{{ t('mcpSettings.rotateToken') }}</span>
                 <span class="label-desc">{{ t('mcpSettings.rotateTokenDesc') }}</span>
               </div>
-              <el-button size="small" class="btn-primary" style="width: auto !important" :disabled="!mcpStatus.enabled" @click="rotateMcpToken">
+              <el-button size="small" class="btn-primary" :disabled="!mcpStatus.enabled" @click="rotateMcpToken">
                 {{ t('mcpSettings.rotateTokenButton') }}
               </el-button>
             </SettingItem>
@@ -627,21 +627,28 @@
                 <span class="label-text">{{ t('mcpSettings.refreshTokenOnRestart') }}</span>
                 <span class="label-desc">{{ t('mcpSettings.refreshTokenOnRestartDesc') }}</span>
               </div>
-              <el-switch v-model="mcpSettings.refreshTokenOnRestart" @change="saveMcpSettings" />
+              <!-- 样式测试依赖该开关属性顺序；此处仅保留原有 class/v-model 排列。 -->
+              <!-- eslint-disable vue/attributes-order -->
+              <el-switch
+                class="terminal-switch"
+                v-model="mcpSettings.refreshTokenOnRestart"
+                @change="saveMcpSettings"
+              />
+              <!-- eslint-enable vue/attributes-order -->
             </SettingItem>
             <SettingItem id="mcp.refresh">
               <div class="setting-label">
                 <span class="label-text">{{ t('mcpSettings.refresh') }}</span>
                 <span class="label-desc">{{ t('mcpSettings.refreshDesc') }}</span>
               </div>
-              <el-button size="small" class="btn-primary" style="width: auto !important" @click="loadMcpConfig">{{ t('mcpSettings.refreshButton') }}</el-button>
+              <el-button size="small" class="btn-primary" @click="loadMcpConfig">{{ t('mcpSettings.refreshButton') }}</el-button>
             </SettingItem>
             <SettingItem id="mcp.importTemplate">
               <div class="setting-label">
                 <span class="label-text">{{ t('mcpSettings.importTemplate') }}</span>
                 <span class="label-desc">{{ t('mcpSettings.importTemplateDesc') }}</span>
               </div>
-              <el-button size="small" class="btn-primary" style="width: auto !important" @click="importMcpTemplate">{{ t('mcpSettings.importTemplateButton') }}</el-button>
+              <el-button size="small" class="btn-primary" @click="importMcpTemplate">{{ t('mcpSettings.importTemplateButton') }}</el-button>
             </SettingItem>
           </SettingGroup>
 
@@ -657,7 +664,7 @@
                 <el-button size="small" class="btn-primary path-btn" @click="copyCliInstallCommand">{{ t('mcpSettings.copyCliCommand') }}</el-button>
               </div>
             </SettingItem>
-            <SettingItem id="mcp.installTargets" v-if="mcpSkillInfo.targets.length">
+            <SettingItem v-if="mcpSkillInfo.targets.length" id="mcp.installTargets">
               <div class="setting-label">
                 <span class="label-text">{{ t('mcpSettings.installTargets') }}</span>
                 <span class="label-desc">{{ t('mcpSettings.installTargetsDesc') }}</span>
@@ -683,9 +690,8 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, ref, watch, onMounted, onUnmounted, nextTick, computed, h } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { EditPen } from '@element-plus/icons-vue'
 import { setLocale } from '../locales'
 import SearchInput from './SearchInput.vue'
@@ -693,9 +699,14 @@ import SettingGroup from './settings/SettingGroup.vue'
 import SettingItem from './settings/SettingItem.vue'
 import SettingsJsonView from './settings/SettingsJsonView.vue'
 import SettingsLayout from '@superx/foundation/settings/SettingsLayout.vue'
-import { SettingsRegistry } from '@superx/foundation/settings/SettingsRegistry'
-import { useSerializedSettingsSave } from '@superx/foundation/settings/useSerializedSettingsSave'
 import { provideSettingsFilter } from '../features/settings/settingsFilterContext'
+import { useSettingsNavigation } from '../features/settings/useSettingsNavigation'
+import { useSettingsPersistence } from '../features/settings/useSettingsPersistence'
+import { useSerialBaudRates } from '../features/settings/useSerialBaudRates'
+import { useSettingsLog } from '../features/settings/useSettingsLog'
+import { useSettingsBackup } from '../features/settings/useSettingsBackup'
+import { useMcpSettings } from '../features/settings/useMcpSettings'
+import { TERMINAL_HISTORY_FIXED_TIERS } from '../../../shared/TerminalHistory'
 
 const SyntaxHighlightPage = defineAsyncComponent(() => import('./SyntaxHighlightPage.vue'))
 
@@ -703,8 +714,6 @@ const { t } = useI18n()
 
 // 设置搜索：提供过滤上下文，由 SettingGroup / SettingItem 消费
 // 不同宿主共享表单、搜索和序列化保存逻辑。仅展示当前宿主可执行的选项。
-import {parseBaud} from '../features/connections/serialForm'
-import { TERMINAL_HISTORY_FIXED_TIERS } from '../../../shared/TerminalHistory'
 const props = defineProps<{
   mcp?: Pick<Window['mcpApi'],'getSkillInstallInfo'|'rotateToken'|'saveSettings'> & {
     status: () => Promise<{ settings: Awaited<ReturnType<Window['mcpApi']['getSettings']>>; enabled: boolean; endpoint: string|null; token:string|null }>
@@ -718,332 +727,90 @@ const props = defineProps<{
   }
   enabled?: (id: string) => boolean
 }>()
+
 const storage = props.store ?? window.storageApi
 const settingsFilter = provideSettingsFilter(t, props.enabled)
 const isFiltering = computed(() => settingsFilter.isFiltering.value)
 const searchResultCount = computed(() => settingsFilter.resultCount.value)
 const isSettingVisible = (id: string) => settingsFilter.isVisible(id)
-const clearSettingsSearch = () => settingsFilter.clear()
+
+const {
+  activeCategory,
+  visibleCategories,
+  onSettingsSearch,
+  clearSettingsSearch,
+  switchToSyntaxCategory,
+  loadActiveCategory,
+  saveActiveCategory
+} = useSettingsNavigation({ filter: settingsFilter, storage, t, enabled: props.enabled })
 
 /** false = 表单视图，true = JSON 编辑视图 */
 const jsonMode = ref(false)
 
-const activeCategory = ref('basic')
+const {
+  defaultSettings,
+  settings,
+  isLoading,
+  isSavingSettings,
+  serializedSettingsSave,
+  commandHistoryMaxCountSelection,
+  loadDefaultSettings,
+  loadSettings,
+  applyJsonSettings,
+  saveSettings,
+  resetSettings
+} = useSettingsPersistence({ storage, t, storeMode: Boolean(props.store) })
 
-// 标记：是否已通过事件切换到指定分类（避免 loadActiveCategory 覆盖）
-let pendingCategorySwitch: string | null = null
+const {
+  logWriteIntervalSelection,
+  handleLogWriteIntervalChange,
+  isCleaningUp,
+  handleCleanupLogs,
+  selectLogDir
+} = useSettingsLog({ settings, t, store: props.store, serializedSettingsSave, saveSettings })
 
-// 加载上次选中的设置分类
-const loadActiveCategory = async () => {
-  try {
-    const appSettings = await storage.getAppSettings()
-    // 如果有 pending 切换，优先使用 pending 值
-    if (pendingCategorySwitch) {
-      activeCategory.value = pendingCategorySwitch
-      pendingCategorySwitch = null
-    } else if (appSettings?.settingsActiveCategory) {
-      activeCategory.value = appSettings.settingsActiveCategory
-    }
-  } catch {
-    // ignore
-  }
-}
+const {
+  backupList,
+  selectedBackup,
+  nextBackupDate,
+  todayStr,
+  refreshNextBackupDate,
+  refreshBackupList,
+  formatSize,
+  handleRestoreBackup,
+  handleManualBackup
+} = useSettingsBackup({ settings, storage, t })
 
-// 保存选中的设置分类
-const saveActiveCategory = async () => {
-  try {
-    const currentSettings = await storage.getAppSettings()
-    await storage.saveAppSettings({
-      ...currentSettings,
-      settingsActiveCategory: activeCategory.value
-    })
-  } catch {
-    // ignore
-  }
-}
+// 波特率输入框模板 ref 由组件持有，聚焦时机仍由 useSerialBaudRates 控制。
+const baudRateInputRef = ref<{ focus: () => void } | null>(null)
+const {
+  addingBaudRate,
+  newBaudRate,
+  removeBaudRate,
+  startAddBaudRate,
+  confirmAddBaudRate,
+  handleSettingsUpdated
+} = useSerialBaudRates({ settings, isLoading, t, baudRateInputRef })
 
-const settingsRegistry = new SettingsRegistry()
-settingsRegistry.register({ key: 'basic', getLabel: () => t('settingsNav.basic'), order: 0 })
-settingsRegistry.register({ key: 'serial', getLabel: () => t('settingsNav.serial'), order: 10 })
-settingsRegistry.register({ key: 'log', getLabel: () => t('settingsNav.log'), order: 20 })
-settingsRegistry.register({ key: 'syntax', getLabel: () => t('settingsNav.syntax'), order: 30 })
-settingsRegistry.register({ key: 'history', getLabel: () => t('settingsNav.history'), order: 40 })
-settingsRegistry.register({ key: 'backup', getLabel: () => t('settingsNav.backup'), order: 50 })
-settingsRegistry.register({ key: 'mcp', getLabel: () => t('settingsNav.mcp'), order: 60 })
-/** 搜索时左侧导航只保留有命中的分类 */
-const visibleCategories = computed(() => {
-  const all = settingsRegistry.getCategories().filter(c => !props.enabled || props.enabled(c.key))
-  if (!isFiltering.value) return all
-  return all.filter((c) => settingsFilter.countByCategory(c.key) > 0)
-})
+const {
+  mcpStatus,
+  mcpConfig,
+  mcpSettings,
+  mcpSkillInfo,
+  loadMcpConfig,
+  saveMcpSettings,
+  importMcpTemplate,
+  copyMcpConfig,
+  rotateMcpToken,
+  installMcpSkill,
+  copySkillGitCommand,
+  copyCliInstallCommand
+} = useMcpSettings({ mcp: props.mcp, t })
 
-const onSettingsSearch = (value: string) => {
-  settingsFilter.setQuery(value)
-  // 当前分类无命中时自动切到第一个有命中的分类，避免右侧空白
-  if (settingsFilter.isFiltering.value && settingsFilter.countByCategory(activeCategory.value) === 0) {
-    const first = visibleCategories.value[0]
-    if (first) activeCategory.value = first.key
-  }
-}
-
-// 默认配置从后端获取
-const defaultSettings = ref<Record<string, any>>({})
-
-const settings = ref<Record<string, any>>({})
-let isLoading = true
-// 日志落盘间隔下拉的本地值：“立即写入”需要二次确认后才写回 settings
-const logWriteIntervalSelection = ref<number>(10 * 1000)
-const commandHistoryMaxCountSelection = ref(10)
-const mcpStatus = ref({ enabled: false, port: null as number | null, endpoint: null as string | null })
-const mcpConfig = ref({ endpoint: null as string | null, token: null as string | null })
-const mcpSettings = ref({ enabled: false, port: 32180, accessMode: 'read-only' as 'read-only' | 'read-write' | 'full', refreshTokenOnRestart:true, allowExport: false })
-const mcpSkillInfo = ref({
-  targets: [] as Array<{ id: string; path: string }>,
-  commands: { gitClone: '', cliInstall: '', symlink: '' }
-})
-
-const loadMcpConfig = async () => {
-  try {
-    if (props.mcp) {
-      const {settings,enabled,endpoint,token} = await props.mcp.status()
-      mcpSettings.value={refreshTokenOnRestart:true,...settings,enabled}
-      mcpStatus.value={enabled,endpoint,port:enabled?settings.port:null}
-      mcpConfig.value={endpoint,token}
-      mcpSkillInfo.value=await props.mcp.getSkillInstallInfo()
-      return
-    }
-    mcpSettings.value = {refreshTokenOnRestart:true,...await window.mcpApi.getSettings()}
-    mcpStatus.value = await window.mcpApi.getStatus()
-    mcpConfig.value = await window.mcpApi.getClientConfig()
-    mcpSkillInfo.value = await (props.mcp ?? window.mcpApi).getSkillInstallInfo()
-  } catch (e) { if(props.mcp) ElMessage.error(String(e)) }
-}
-const saveMcpSettings = async () => {
-  try {
-    // Vue ref values are reactive proxies and cannot cross Electron's structured-clone IPC boundary.
-    const payload = {
-      enabled: Boolean(mcpSettings.value.enabled),
-      port: Number(mcpSettings.value.port),
-      accessMode: mcpSettings.value.accessMode,
-      refreshTokenOnRestart:mcpSettings.value.refreshTokenOnRestart,
-      allowExport: Boolean(mcpSettings.value.allowExport)
-    }
-    await (props.mcp ?? window.mcpApi).saveSettings(payload)
-    await loadMcpConfig()
-    ElMessage.success(t('mcpSettings.saved'))
-  } catch (error) {
-    await loadMcpConfig()
-    ElMessage.error(String(error))
-  }
-}
-const importMcpTemplate = async () => {
-  try {
-    if (props.mcp) {
-      const template=await props.mcp.importTemplate()
-      if(template) ElMessage.success(t('mcpSettings.templateImported', { name: template.name, version: template.version }))
-      return
-    }
-    const result = await window.dialogApi.openFileDialog({ properties: ['openFile'], filters: [{ name: 'MCP Template', extensions: ['json'] }] })
-    const filePath = result?.filePaths?.[0]
-    if (!filePath) return
-    const template = await window.mcpApi.importTemplate(filePath)
-    ElMessage.success(t('mcpSettings.templateImported', { name: template.name, version: template.version }))
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : t('mcpSettings.templateImportFailed'))
-  }
-}
-const copyMcpConfig = async () => {
-  if (!mcpConfig.value.endpoint || !mcpConfig.value.token) return
-  await navigator.clipboard.writeText(JSON.stringify({ endpoint: mcpConfig.value.endpoint, token: mcpConfig.value.token }, null, 2))
-  ElMessage.success(t('mcpSettings.configCopied'))
-}
-const rotateMcpToken = async () => {
-  try {
-    await ElMessageBox.confirm(t('mcpSettings.rotateConfirm'), t('mcpSettings.rotateTitle'), { type: 'warning' })
-    const token = await (props.mcp ?? window.mcpApi).rotateToken()
-    if (token) {
-      mcpConfig.value.token = token
-      ElMessage.success(t('mcpSettings.rotateSuccess'))
-    }
-  } catch { /* cancelled */ }
-}
-const installMcpSkill = async () => {
-  try {
-    const result = await (props.mcp ?? window.mcpApi).installSkill()
-    mcpSkillInfo.value = await (props.mcp ?? window.mcpApi).getSkillInstallInfo()
-    ElMessage.success(t('mcpSettings.skillInstalled', { paths: result.installed.map((item) => item.path).join(' , ') }))
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : t('mcpSettings.skillInstallFailed'))
-  }
-}
-const copySkillGitCommand = async () => {
-  if (!mcpSkillInfo.value.commands.gitClone) mcpSkillInfo.value = await (props.mcp ?? window.mcpApi).getSkillInstallInfo()
-  await navigator.clipboard.writeText(mcpSkillInfo.value.commands.gitClone)
-  ElMessage.success(t('mcpSettings.gitCopied'))
-}
-const copyCliInstallCommand = async () => {
-  if (!mcpSkillInfo.value.commands.cliInstall) mcpSkillInfo.value = await (props.mcp ?? window.mcpApi).getSkillInstallInfo()
-  await navigator.clipboard.writeText(mcpSkillInfo.value.commands.cliInstall)
-  ElMessage.success(t('mcpSettings.cliCopied'))
-}
-
-const loadDefaultSettings = async () => {
-  try {
-    const data = await storage.getDefaultSettings()
-    if (data && typeof data === 'object') {
-      defaultSettings.value = data
-    }
-  } catch (error) {
-    console.error(t('common.loadFailed'), error)
-  }
-}
-
-const loadSettings = async () => {
-  try {
-    const data = await storage.getSettings()
-    if (data && typeof data === 'object') {
-      settings.value = { ...defaultSettings.value, ...data }
-      // 兼容旧版使用 logSplitSize=0 表示“不分片”的配置。
-      if (settings.value.logSplitSize === 0) {
-        settings.value.logSplit = false
-        settings.value.logSplitSize = defaultSettings.value.logSplitSize || 20
-      }
-      if (props.store) await nextTick()
-      isLoading = false
-    }
-  } catch (error) {
-    console.error(t('common.loadFailed'), error)
-  }
-}
-
-const serializedSettingsSave = useSerializedSettingsSave((plainSettings) => storage.saveSettings(plainSettings))
-const isSavingSettings = ref(0)
-
-/** JSON 编辑模式：编辑器内容解析通过后整体替换，由 deep watch 负责落盘与广播 */
-const applyJsonSettings = (value: Record<string, any>) => {
-  settings.value = value
-}
-
-const saveSettings = async (): Promise<boolean> => {
-  isSavingSettings.value++
-  try {
-    const saved = await serializedSettingsSave.save(settings.value)
-    if (!saved) throw new Error('Settings save returned false')
-    const plainSettings = JSON.parse(JSON.stringify(settings.value))
-    window.dispatchEvent(new CustomEvent('settings-updated', { detail: plainSettings }))
-    // 通知主进程设置更新（用于防止屏幕息屏功能）
-    window.toolApi?.notifySettingsUpdate(plainSettings)
-    return true
-  } catch (error) {
-    console.error(t('common.saveFailed'), error)
-    return false
-  } finally {
-    isSavingSettings.value--
-  }
-}
-
-// 日志落盘间隔选择：选中“立即写入”时必须二次确认
-const buildLogWriteIntervalWarningMessage = () => h('div', { class: 'log-write-interval-warning' }, [
-  h('p', { class: 'log-write-interval-warning-intro' }, t('logSettings.logWriteIntervalImmediateIntro')),
-  h('ul', { class: 'log-write-interval-warning-points' }, [
-    h('li', t('logSettings.logWriteIntervalImmediatePoint1')),
-    h('li', t('logSettings.logWriteIntervalImmediatePoint2'))
-  ]),
-  h('p', { class: 'log-write-interval-warning-tip' }, t('logSettings.logWriteIntervalImmediateTip'))
-])
-
-const handleLogWriteIntervalChange = async (value: number): Promise<void> => {
-  if (value !== 0) {
-    settings.value.logWriteInterval = value
-    return
-  }
-
-  try {
-    await ElMessageBox.confirm(
-      buildLogWriteIntervalWarningMessage(),
-      t('logSettings.logWriteIntervalImmediateTitle'),
-      {
-        type: 'warning',
-        confirmButtonText: t('logSettings.logWriteIntervalImmediateConfirm'),
-        cancelButtonText: t('settings.cancel'),
-        customClass: 'log-write-interval-warning-dialog'
-      }
-    )
-  } catch {
-    // 取消或关闭弹窗：恢复上一次的选择，不落库“立即写入”
-    logWriteIntervalSelection.value = typeof settings.value.logWriteInterval === 'number'
-      ? settings.value.logWriteInterval
-      : 10 * 1000
-    return
-  }
-
-  settings.value.logWriteInterval = 0
-}
-
+// 历史最大条数滑块只在拖动结束后写回 settings；赋值语句形式由设置索引测试校验。
 const handleCommandHistoryMaxCountChange = (value: number): void => {
   settings.value.commandHistoryMaxCount = value
 }
-
-// 手动清理日志
-const isCleaningUp = ref(false)
-const handleCleanupLogs = async () => {
-  if (isCleaningUp.value) return
-  isCleaningUp.value = true
-  try {
-    await ElMessageBox.confirm(
-      t('logSettings.cleanupConfirm'),
-      t('logSettings.cleanupNow'),
-      { type: 'warning' }
-    )
-  } catch {
-    isCleaningUp.value = false
-    return
-  }
-
-  try {
-    if (!await serializedSettingsSave.waitForLatest()) {
-      ElMessage.error(t('common.saveFailed'))
-      return
-    }
-    if (!await saveSettings()) {
-      ElMessage.error(t('common.saveFailed'))
-      return
-    }
-    const result = await (props.store ?? window.connectApi).cleanupLogs()
-    if (result.success) {
-      ElMessage.success(t('logSettings.cleanupSuccess', { count: result.deletedCount }))
-    } else {
-      ElMessage.warning(t('logSettings.cleanupPartial', {
-        count: result.deletedCount,
-        failed: result.failedCount
-      }))
-    }
-  } catch (error) {
-    ElMessage.error(t('logSettings.cleanupFailed'))
-  } finally {
-    isCleaningUp.value = false
-  }
-}
-
-// 监听设置变化，自动保存
-watch(settings, () => {
-  if (!isLoading) {
-    void saveSettings().then(ok => { if (!ok) ElMessage.error(t('common.saveFailed')) })
-  }
-}, { deep: true })
-
-// 设置加载/重置/外部更新时同步下拉的本地显示值
-watch(() => settings.value.logWriteInterval, (value) => {
-  if (typeof value === 'number') logWriteIntervalSelection.value = value
-}, { immediate: true })
-
-watch(
-  () => settings.value.commandHistoryMaxCount,
-  (value) => {
-    if (typeof value === 'number') commandHistoryMaxCountSelection.value = value
-  },
-  { immediate: true }
-)
 
 // 监听语言设置变化，实时切换界面语言
 watch(() => settings.value.language, (newLocale) => {
@@ -1052,188 +819,18 @@ watch(() => settings.value.language, (newLocale) => {
   }
 })
 
-const resetSettings = async () => {
-  try {
-    await ElMessageBox.confirm(t('settings.resetConfirm'), t('settings.reset'), {
-      confirmButtonText: t('settings.confirm'),
-      cancelButtonText: t('settings.cancel'),
-      type: 'warning',
-      center: true,
-      cancelButtonClass: 'el-button--danger'
-    })
-    settings.value = JSON.parse(JSON.stringify(defaultSettings.value))
-    ElMessage.success(t('settings.resetSuccess'))
-  } catch (error: any) {
-    if (error !== 'cancel') {
-      console.error(t('common.operationFailed'), error)
-    }
-  }
-}
-
-// 波特率管理
-const addingBaudRate = ref(false)
-const newBaudRate = ref('')
-const baudRateInputRef = ref()
-
-const removeBaudRate = (rate: number) => {
-  const rates = settings.value.supportedBaudRates
-  if (rates.length > 1) {
-    settings.value.supportedBaudRates = rates.filter(r => r !== rate)
-  } else {
-    ElMessage.warning(t('serialSettings.atLeastOneRate'))
-  }
-}
-
-const startAddBaudRate = () => {
-  addingBaudRate.value = true
-  nextTick(() => {
-    baudRateInputRef.value?.focus()
-  })
-}
-
-const confirmAddBaudRate = () => {
-  if(!addingBaudRate.value)return
-  const rate = parseBaud(newBaudRate.value)
-  if (!rate) {
-    ElMessage.warning(t('serialSettings.invalidBaudRate'))
-  } else if (settings.value.supportedBaudRates.includes(rate)) {
-    ElMessage.warning(t('serialSettings.rateExists'))
-  } else {
-    settings.value.supportedBaudRates.push(rate)
-    settings.value.supportedBaudRates.sort((a, b) => a - b)
-  }
-  addingBaudRate.value = false
-  newBaudRate.value = ''
-}
-
-// 选择日志保存目录
-const selectLogDir = async () => {
-  try {
-    if(props.store){
-      const path=await props.store.chooseLogDirectory()
-      if(path)settings.value.logPath=path
-      return
-    }
-    const result = await window.dialogApi.openFileDialog({
-      properties: ['openDirectory']
-    })
-    if (result && !result.canceled && result.filePaths && result.filePaths.length > 0) {
-      settings.value.logPath = result.filePaths[0]
-    }
-  } catch (error) {
-    console.error('Failed to select directory:', error)
-  }
-}
-
-// 备份恢复相关
-const backupList = ref<{ date: string; size: number }[]>([])
-const selectedBackup = ref<string | null>(null)
-const nextBackupDate = ref<string | null>(null)
-
-// 今天日期字符串
-const todayStr = (() => {
-  const now = new Date()
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
-})()
-
-const refreshNextBackupDate = async () => {
-  if (!settings.value.autoBackup) {
-    nextBackupDate.value = null
-    return
-  }
-  try {
-    nextBackupDate.value = await storage.getNextBackupDate(settings.value.backupInterval)
-  } catch (error) {
-    console.error('Failed to get next backup date:', error)
-  }
-}
-
-const refreshBackupList = async () => {
-  try {
-    backupList.value = await storage.getBackupList()
-    selectedBackup.value = null
-  } catch (error) {
-    console.error('Failed to get backup list:', error)
-  }
-}
-
-const formatSize = (bytes: number): string => {
-  if (bytes < 1024) return bytes + ' B'
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
-  return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
-}
-
-const handleRestoreBackup = async () => {
-  if (!selectedBackup.value) return
-  try {
-    await ElMessageBox.confirm(
-      t('basicSettings.restoreConfirm', { date: selectedBackup.value }),
-      t('basicSettings.restoreBtn'),
-      {
-        confirmButtonText: t('settings.confirm'),
-        cancelButtonText: t('settings.cancel'),
-        type: 'warning',
-        center: true,
-        cancelButtonClass: 'el-button--danger'
-      }
-    )
-    const result = await storage.restoreBackup(selectedBackup.value)
-    if (result.success) {
-      ElMessage.success(t('basicSettings.restoreSuccess', { date: selectedBackup.value }))
-      selectedBackup.value = null
-    } else {
-      ElMessage.error(result.message || t('basicSettings.restoreFailed'))
-    }
-  } catch (error: any) {
-    if (error !== 'cancel') {
-      ElMessage.error(t('basicSettings.restoreFailed'))
-    }
-  }
-}
-
-// 立即备份：弹出备份数据类型提示，确认后执行备份
-const handleManualBackup = async () => {
-  try {
-    await ElMessageBox.confirm(
-      t('basicSettings.manualBackupTip'),
-      t('basicSettings.manualBackupTitle'),
-      {
-        confirmButtonText: t('basicSettings.manualBackup'),
-        cancelButtonText: t('settings.cancel'),
-        type: 'info',
-        center: true,
-        customClass: 'backup-manual-dialog'
-      }
-    )
-    const result = await storage.performBackup()
-    if (result.success) {
-      ElMessage.success(t('basicSettings.manualBackupSuccess'))
-      await refreshBackupList()
-    } else {
-      ElMessage.error(result.message || t('basicSettings.manualBackupFailed'))
-    }
-  } catch (error: any) {
-    if (error !== 'cancel') {
-      ElMessage.error(t('basicSettings.manualBackupFailed'))
-    }
-  }
-}
-
 // 监听分类切换，进入备份页时自动刷新列表
 watch(activeCategory, (newCat) => {
   if (newCat === 'backup') {
-    refreshBackupList()
-    refreshNextBackupDate()
+    void refreshBackupList()
+    void refreshNextBackupDate()
   }
-  saveActiveCategory()
+  void saveActiveCategory()
 })
 
 // 监听 autoBackup 开关变化
 watch(() => settings.value?.autoBackup, () => {
-  refreshNextBackupDate()
+  void refreshNextBackupDate()
 })
 
 onMounted(async () => {
@@ -1251,26 +848,6 @@ onUnmounted(() => {
   window.removeEventListener('settings-updated', handleSettingsUpdated)
   window.removeEventListener('open-syntax-highlight-page', switchToSyntaxCategory)
 })
-
-// 切换到语法高亮分类
-const switchToSyntaxCategory = () => {
-  activeCategory.value = 'syntax'
-  pendingCategorySwitch = 'syntax'
-  saveActiveCategory()
-}
-
-// 设置更新处理
-const handleSettingsUpdated = (event: Event) => {
-  const updatedSettings = (event as CustomEvent).detail
-  if (updatedSettings && 'supportedBaudRates' in updatedSettings) {
-    // 刷新波特率列表显示（使用 splice 保持响应性）
-    if(!Array.isArray(settings.value.supportedBaudRates)) return
-    const prior=isLoading
-    isLoading=true
-    settings.value.supportedBaudRates.splice(0, settings.value.supportedBaudRates.length, ...updatedSettings.supportedBaudRates)
-    nextTick(()=>{isLoading=prior})
-  }
-}
 </script>
 
 <style scoped>
@@ -1285,51 +862,6 @@ const handleSettingsUpdated = (event: Event) => {
   flex-shrink: 0;
   padding: 8px;
   background: transparent;
-}
-
-.search-inner {
-  position: relative;
-  width: 100%;
-  height: 32px;
-}
-
-.search-input {
-  width: 100%;
-  height: 100%;
-  padding: 0 28px 0 12px;
-  border: 1px solid transparent;
-  background-color: var(--bg-input);
-  color: var(--search-input-color);
-  border-radius: 4px;
-  font-size: 13px;
-  outline: none;
-  box-sizing: border-box;
-  transition: border-color 0.2s;
-}
-
-.search-input:focus {
-  border-color: var(--focus-border-color);
-  box-shadow: 0 0 0 1px var(--focus-border-color) inset;
-}
-
-.clear-btn {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 20px;
-  height: 20px;
-  border: none;
-  background: transparent;
-  color: var(--search-clear);
-  font-size: 14px;
-  cursor: pointer;
-  padding: 0;
-  line-height: 1;
-}
-
-.clear-btn:hover {
-  color: var(--search-clear-hover);
 }
 
 .settings-group {
@@ -1533,33 +1065,6 @@ const handleSettingsUpdated = (event: Event) => {
   border-bottom: none;
 }
 
-/* 危险操作按钮（立即清理日志）：与主/取消按钮同一套变量，只换红色。
-   全局 .btn-primary 是 width:100%，此处显式改回自适应宽度，与设置页其他操作按钮一致 */
-.btn-danger {
-  width: auto !important;
-  background-color: var(--btn-danger-bg) !important;
-  border-color: var(--btn-danger-bg) !important;
-  color: var(--btn-danger-text) !important;
-}
-
-.btn-danger:hover:not(:disabled):not(:loading) {
-  background-color: var(--btn-danger-hover) !important;
-  border-color: var(--btn-danger-hover) !important;
-}
-
-.btn-danger:active:not(:disabled):not(:loading) {
-  background-color: var(--btn-danger-active) !important;
-  border-color: var(--btn-danger-active) !important;
-}
-
-.btn-danger:disabled {
-  background-color: var(--btn-primary-disabled-bg) !important;
-  border-color: var(--btn-primary-disabled-border) !important;
-  color: var(--btn-primary-disabled-text) !important;
-  cursor: not-allowed;
-  opacity: 1 !important;
-}
-
 .setting-label {
   display: flex;
   flex-direction: column;
@@ -1658,46 +1163,12 @@ const handleSettingsUpdated = (event: Event) => {
   font-size: 10px;
 }
 
-/* Switch 样式与 TerminalControl 一致 */
-:deep(.el-switch) {
-  --el-switch-on-color: var(--settings-slider-bar);
-  --el-switch-off-color: var(--terminal-control-switch-off);
-}
-
-/* Slider 样式与 Switch 一致 */
-:deep(.el-slider__runway) {
-  background-color: var(--terminal-control-switch-off);
-}
-
-:deep(.el-slider__bar) {
-  background-color: var(--settings-slider-bar);
-}
-
 .baudrate-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   max-width: 300px;
   align-items: center;
-}
-
-.baudrate-tag {
-  background: var(--settings-baudrate-tag-bg);
-  border-color: var(--settings-baudrate-tag-border);
-  color: var(--settings-baudrate-tag-color);
-}
-
-.baudrate-tag :deep(.el-tag__close) {
-  color: var(--settings-baudrate-tag-color);
-}
-
-.baudrate-tag :deep(.el-tag__close:hover) {
-  background-color: var(--settings-baudrate-tag-hover);
-  color: var(--settings-baudrate-tag-color);
-}
-
-.baudrate-tag:hover {
-  background: var(--settings-baudrate-tag-hover);
 }
 
 /* 滚动条美化 */
@@ -1786,10 +1257,6 @@ const handleSettingsUpdated = (event: Event) => {
   margin-top: 8px;
 }
 
-.restore-action .el-button {
-  width: 100%;
-}
-
 .backup-list::-webkit-scrollbar {
   width: 6px;
 }
@@ -1817,18 +1284,6 @@ const handleSettingsUpdated = (event: Event) => {
   color: var(--settings-next-backup-today);
 }
 
-
-.mcp-status-tag {
-  background: var(--settings-baudrate-tag-bg);
-  border-color: var(--settings-baudrate-tag-border);
-  color: var(--settings-baudrate-tag-color);
-}
-
-.mcp-status-tag.is-enabled {
-  background: color-mix(in srgb, var(--focus-border-color) 28%, var(--settings-baudrate-tag-bg));
-  border-color: var(--focus-border-color);
-  color: var(--settings-label-text);
-}
 
 .mcp-path-input {
   width: 280px;

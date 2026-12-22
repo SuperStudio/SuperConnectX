@@ -15,7 +15,7 @@ export default defineConfig({
       enabled: true,
       all: true,
       include: [
-        'native/desktop/ui/**/*.{js,vue}',
+        'native/desktop/ui/**/*.{js,ts,vue}',
         'tests/reference/apps/superconnectx/src/main/**/*.ts',
         'apps/superconnectx/src/**/*.{ts,vue}',
         'packages/*/src/**/*.ts'

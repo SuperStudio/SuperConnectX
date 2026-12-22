@@ -156,24 +156,19 @@
 </template>
 
 <script setup lang="ts">
-import { inject, ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { inject, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search as SearchIcon } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
-import Sortable from 'sortablejs'
 import eventBus from '../../utils/EventBus'
 import { TOOLTIP_SHOW_AFTER } from '../../utils/constants'
+import type { CommandTableRef } from './commandEditorTypes'
+import { useCommandEditor } from './useCommandEditor'
 
 // 只从当前工作区取得存储，禁止回退到旧宿主的全局 API。
 const storage = inject<Window['storageApi']>('scxCommandStorage')!
 if (!storage) throw new Error('未注册命令存储')
 const { t } = useI18n()
-
-interface CommandGroup {
-  groupId: number
-  name: string
-  connectionType: string
-}
 
 const props = withDefaults(defineProps<{
   connectionType?: string
@@ -183,35 +178,47 @@ const props = withDefaults(defineProps<{
   isActive: false
 })
 
-interface PresetCommand {
-  id: number
-  groupId: number
-  name: string
-  command: string
-  delay: number
-  seqNum: number
-  hexMode?: boolean
-  appendNewline?: boolean
-  appendCrc?: boolean
-}
-
-const searchKeyword = ref('')
-const groups = ref<CommandGroup[]>([])
-const commands = ref<PresetCommand[]>([])
-const selectedGroupId = ref<number | null>(null)
-const showGroupDialog = ref(false)
-const isEditingGroup = ref(false)
-const editingGroupId = ref<number | null>(null)
-const currentRow = ref<PresetCommand | null>(null)
-const groupNameInputRef = ref<HTMLInputElement | null>(null)
-const sortableInstance = ref<Sortable | null>(null)
 const commandTableContainerRef = ref<HTMLElement | null>(null)
-const commandTableRef = ref<{ setCurrentRow: (row?: PresetCommand) => void } | null>(null)
+const commandTableRef = ref<CommandTableRef | null>(null)
 
-const openGroupDialog = () => {
-  resetGroupForm()
-  showGroupDialog.value = true
-}
+const editor = useCommandEditor({
+  connectionType: () => props.connectionType,
+  isActive: () => props.isActive,
+  storage,
+  t: (key, params) => (params ? t(key, params) : t(key)),
+  message: {
+    warning: (message) => ElMessage.warning(message),
+    error: (message) => ElMessage.error(message)
+  },
+  confirm: (message, title, options) => ElMessageBox.confirm(message, title, options),
+  eventBus,
+  getTableContainer: () => commandTableContainerRef.value,
+  getTableRef: () => commandTableRef.value
+})
+
+const {
+  searchKeyword,
+  filteredGroups,
+  selectedGroupId,
+  selectGroup,
+  editGroup,
+  deleteGroup,
+  openGroupDialog,
+  showGroupDialog,
+  isEditingGroup,
+  groupNameInputRef,
+  groupForm,
+  saveGroup,
+  commands,
+  currentRow,
+  tableRowClassName,
+  handleRowClick,
+  updateCommand,
+  changeOption,
+  addCommand,
+  insertCommandAbove,
+  deleteCommand
+} = editor
 
 const onGroupDialogOpened = () => {
   // 弹窗打开时，选中输入框内容
@@ -221,383 +228,8 @@ const onGroupDialogOpened = () => {
   })
 }
 
-const groupForm = reactive({
-  name: '',
-  connectionType: 'telnet'
-})
-
-const filteredGroups = computed(() => {
-  // 先按协议类型过滤
-  let filtered = groups.value.filter(g => g.connectionType === props.connectionType)
-  // 再按搜索关键词过滤
-  if (!searchKeyword.value) return filtered
-  const keyword = searchKeyword.value.toLowerCase()
-  return filtered.filter(g => g.name.toLowerCase().includes(keyword))
-})
-
-// 辅助函数：从 AppSettings 中获取按协议存储的值，兼容旧格式
-const getProtocolValue = (settings: any, key: string, connectionType: string): number | null | undefined => {
-  const val = settings?.[key]
-  if (val == null) return undefined
-  // 新格式：Record<string, number | null>，如 { telnet: 3 }
-  if (typeof val === 'object' && !Array.isArray(val)) {
-    return val[connectionType] ?? undefined
-  }
-  // 旧格式兼容：直接是 number 值
-  if (typeof val === 'number') {
-    return val
-  }
-  return undefined
-}
-
-// 辅助函数：构建按协议存储的 map 并保存
-const saveProtocolValue = async (key: string, connectionType: string, value: number | null) => {
-  try {
-    const currentSettings = await storage.getAppSettings()
-    const map = (currentSettings?.[key] && typeof currentSettings[key] === 'object' && !Array.isArray(currentSettings[key]))
-      ? { ...currentSettings[key] }
-      : {}
-    map[connectionType] = value
-    await storage.saveAppSettings({
-      ...currentSettings,
-      [key]: map
-    })
-  } catch {
-    // ignore
-  }
-}
-
-const loadGroups = async () => {
-  try {
-    groups.value = await storage.getCommandGroups()
-    // 尝试恢复上次选中的分组（按协议类型）
-    let restored = false
-    try {
-      const appSettings = await storage.getAppSettings()
-      const savedId = getProtocolValue(appSettings, 'commandEditorSelectedGroupId', props.connectionType)
-      if (savedId != null && filteredGroups.value.some(g => g.groupId === savedId)) {
-        selectedGroupId.value = savedId
-        restored = true
-        await loadCommands()
-      }
-    } catch {
-      // ignore
-    }
-    // 如果没有恢复成功，选中第一个分组
-    if (!restored && !selectedGroupId.value && filteredGroups.value.length > 0) {
-      selectedGroupId.value = filteredGroups.value[0].groupId
-      await loadCommands()
-      saveSelectedGroupId()
-    }
-  } catch (error) {
-    console.error('Failed to load groups:', error)
-  }
-}
-
-const loadCommands = async () => {
-  if (!selectedGroupId.value) {
-    commands.value = []
-    currentRow.value = null
-    return
-  }
-  try {
-    const allCommands = await storage.getPresetCommands()
-    commands.value = allCommands
-      .filter((cmd: any) => cmd.groupId === selectedGroupId.value)
-      .sort((a: any, b: any) => (a.seqNum ?? 999) - (b.seqNum ?? 999))
-
-    // 尝试恢复上次选中的命令（按协议类型）
-    try {
-      const appSettings = await storage.getAppSettings()
-      const savedCmdId = getProtocolValue(appSettings, 'commandEditorCurrentCommandId', props.connectionType)
-      if (savedCmdId != null) {
-        const found = commands.value.find((cmd: any) => cmd.id === savedCmdId)
-        if (found) {
-          currentRow.value = found
-        }
-      }
-    } catch {
-      // ignore
-    }
-
-    // 初始化拖拽排序（等待 DOM 更新）
-    await nextTick()
-    initSortable()
-  } catch (error) {
-    console.error('Failed to load commands:', error)
-  }
-}
-
-// 组件自身保存后已刷新。仅处理其它页面发出的同协议更新，防止重复加载覆盖当前选区。
-const handlePresetCommandsChanged = (kind?: string, source?: HTMLElement) => {
-  if (source && source === commandTableContainerRef.value) return
-  if (!kind || kind === props.connectionType) void loadCommands()
-}
-
-watch(
-  () => props.isActive,
-  (isActive) => {
-    if (isActive) loadCommands()
-  }
-)
-const scrollToCommand = async (commandId: number): Promise<void> => {
-  await nextTick()
-  const commandIndex = commands.value.findIndex((command) => command.id === commandId)
-  const command = commands.value[commandIndex]
-  if (!command) return
-
-  currentRow.value = command
-  commandTableRef.value?.setCurrentRow(command)
-  saveCurrentCommandId()
-
-  const table = commandTableContainerRef.value
-  const scrollContainer =
-    table?.querySelector<HTMLElement>('.el-table__body-wrapper .el-scrollbar__wrap') ??
-    table?.querySelector<HTMLElement>('.el-table__body-wrapper')
-  const row = table?.querySelectorAll<HTMLElement>('.el-table__body-wrapper tbody > tr')[
-    commandIndex
-  ]
-  if (!scrollContainer || !row) return
-
-  const rowRect = row.getBoundingClientRect()
-  const containerRect = scrollContainer.getBoundingClientRect()
-  if (rowRect.top < containerRect.top) {
-    scrollContainer.scrollTop -= containerRect.top - rowRect.top
-  } else if (rowRect.bottom > containerRect.bottom) {
-    scrollContainer.scrollTop += rowRect.bottom - containerRect.bottom
-  }
-}
-
-const tableRowClassName = ({ rowIndex }: { rowIndex: number }) => {
-  return rowIndex % 2 === 1 ? 'stripe-row' : ''
-}
-
-const saveCurrentCommandId = () => {
-  saveProtocolValue('commandEditorCurrentCommandId', props.connectionType, currentRow.value?.id ?? null)
-}
-
-const handleRowClick = (row: PresetCommand) => {
-  currentRow.value = row
-  saveCurrentCommandId()
-}
-
-// SortableJS 拖拽排序
-const initSortable = () => {
-  const tableEl = commandTableContainerRef.value?.querySelector('.el-table__body-wrapper tbody')
-  if (!tableEl) return
-
-  // 销毁旧实例
-  if (sortableInstance.value) {
-    sortableInstance.value.destroy()
-  }
-
-  sortableInstance.value = Sortable.create(tableEl as HTMLElement, {
-    handle: '.drag-handle',
-    animation: 200,
-    easing: 'cubic-bezier(0.25, 0.46, 0.45, 0.94)',
-    ghostClass: 'sortable-ghost',
-    dragClass: 'sortable-drag',
-    onEnd: async (evt) => {
-      const { oldIndex, newIndex } = evt
-      if (oldIndex === undefined || newIndex === undefined || oldIndex === newIndex) return
-
-      const list = [...commands.value]
-      const [movedItem] = list.splice(oldIndex, 1)
-      list.splice(newIndex, 0, movedItem)
-
-      // 重新分配 seqNum
-      const updates = list.map((cmd, i) => ({ ...cmd, seqNum: i + 1 }))
-      for (const update of updates) await storage.updatePresetCommand(update)
-      commands.value = updates
-      eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
-    }
-  })
-}
-
-const changeOption = (row: PresetCommand, key: 'hexMode' | 'appendNewline' | 'appendCrc', event: Event) => {
-  row[key] = (event.target as HTMLInputElement).checked
-  row.hexMode ??= false
-  if (key === 'hexMode') row.appendNewline = !row.hexMode
-  if (!row.hexMode) row.appendCrc = false
-  void updateCommand(row)
-}
-
-const updateCommand = async (row: PresetCommand) => {
-  try {
-    await storage.updatePresetCommand({ ...row })
-    // 通知其他组件刷新命令列表
-    eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
-  } catch (error) {
-    console.error('Failed to update command:', error)
-  }
-}
-
-const saveSelectedGroupId = () => {
-  saveProtocolValue('commandEditorSelectedGroupId', props.connectionType, selectedGroupId.value)
-}
-
-const selectGroup = (groupId: number) => {
-  selectedGroupId.value = groupId
-  loadCommands()
-  saveSelectedGroupId()
-}
-
-const saveGroup = async () => {
-  if (!groupForm.name) {
-    ElMessage.warning(t('commandEditor.pleaseFillGroupName'))
-    return
-  }
-  try {
-    if (isEditingGroup.value && editingGroupId.value) {
-      await storage.updateCommandGroup({
-        groupId: editingGroupId.value,
-        name: groupForm.name,
-        connectionType: groupForm.connectionType
-      })
-    } else {
-      await storage.addCommandGroup({
-        name: groupForm.name,
-        connectionType: groupForm.connectionType
-      })
-    }
-    showGroupDialog.value = false
-    resetGroupForm()
-    await loadGroups()
-    // 通知其他组件刷新分组列表
-    eventBus.emit('commandGroupsChanged', props.connectionType)
-  } catch (error) {
-    ElMessage.error(t('commandEditor.groupSaveFailed'))
-  }
-}
-
-const editGroup = (group: CommandGroup) => {
-  isEditingGroup.value = true
-  editingGroupId.value = group.groupId
-  groupForm.name = group.name
-  groupForm.connectionType = group.connectionType
-  showGroupDialog.value = true
-}
-
-const deleteGroup = async (group: CommandGroup) => {
-  try {
-    await ElMessageBox.confirm(t('commandEditor.confirmDeleteGroup', { name: group.name }), t('common.warning'), {
-      confirmButtonText: t('common.confirm'),
-      cancelButtonText: t('common.cancel'),
-      type: 'warning',
-      cancelButtonClass: 'el-button--danger'
-    })
-    await storage.deleteCommandGroup(group.groupId)
-    if (selectedGroupId.value === group.groupId) {
-      selectedGroupId.value = null
-      commands.value = []
-    }
-    await loadGroups()
-    // 通知其他组件刷新分组列表
-    eventBus.emit('commandGroupsChanged', props.connectionType)
-  } catch (error) {
-    if (error !== 'cancel') {
-      ElMessage.error(t('commandEditor.groupDeleteFailed'))
-    }
-  }
-}
-
-const addCommand = async () => {
-  if (!selectedGroupId.value) return
-
-  try {
-    const seqNum = commands.value.length + 1
-    const newCommand = await storage.addPresetCommand({
-      name: '',
-      command: '',
-      hexMode: false,
-      appendNewline: true,
-      appendCrc: false,
-      delay: 0,
-      seqNum: seqNum,
-      groupId: selectedGroupId.value
-    })
-    // 立即刷新表格，获取数据库中的真实数据
-    await loadCommands()
-    if (newCommand?.id != null) await scrollToCommand(newCommand.id)
-    // 通知其他组件刷新命令列表
-    eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
-  } catch (error) {
-    console.error('Failed to add command:', error)
-  }
-}
-
-const insertCommandAbove = async () => {
-  if (!currentRow.value || !selectedGroupId.value) return
-
-  try {
-    const insertSeq = currentRow.value.seqNum
-
-    // 把被插入位置及之后的命令序号+1
-    for (const cmd of commands.value) {
-      if ((cmd.seqNum ?? 999) >= insertSeq) {
-        await storage.updatePresetCommand({ ...cmd, seqNum: (cmd.seqNum ?? 999) + 1 })
-      }
-    }
-
-    const newCommand = await storage.addPresetCommand({
-      name: '',
-      command: '',
-      hexMode: false,
-      appendNewline: true,
-      appendCrc: false,
-      delay: 0,
-      seqNum: insertSeq,
-      groupId: selectedGroupId.value
-    })
-
-    // 重新加载命令列表
-    await loadCommands()
-    if (newCommand?.id != null) await scrollToCommand(newCommand.id)
-    // 通知其他组件刷新命令列表
-    eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
-  } catch (error) {
-    console.error('Failed to insert command:', error)
-  }
-}
-
-const deleteCommand = async (command: PresetCommand) => {
-  try {
-    await ElMessageBox.confirm(t('commandEditor.confirmDeleteCommand', { name: command.name }), t('common.warning'), {
-      confirmButtonText: t('common.confirm'),
-      cancelButtonText: t('common.cancel'),
-      type: 'warning',
-      cancelButtonClass: 'el-button--danger'
-    })
-    await storage.deletePresetCommand(command.id)
-    await loadCommands()
-    // 通知其他组件刷新命令列表
-    eventBus.emit('presetCommandsChanged', props.connectionType, commandTableContainerRef.value)
-  } catch (error) {
-    if (error !== 'cancel') {
-      ElMessage.error(t('commandEditor.commandDeleteFailed'))
-    }
-  }
-}
-
-const resetGroupForm = () => {
-  groupForm.name = ''
-  groupForm.connectionType = props.connectionType
-  isEditingGroup.value = false
-  editingGroupId.value = null
-}
-
-onMounted(() => {
-  loadGroups()
-  eventBus.on('presetCommandsChanged', handlePresetCommandsChanged)
-})
-
-onBeforeUnmount(() => {
-  eventBus.off('presetCommandsChanged', handlePresetCommandsChanged)
-  if (sortableInstance.value) {
-    sortableInstance.value.destroy()
-    sortableInstance.value = null
-  }
-})
+onMounted(editor.mount)
+onBeforeUnmount(editor.dispose)
 </script>
 
 <style scoped>

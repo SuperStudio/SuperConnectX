@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { setTimeout } from 'node:timers/promises'
+import { assertSoakRss } from './soakGate.mjs'
 
 const require = createRequire(import.meta.url)
 const [mode, count, duration] = process.argv.slice(2)
@@ -70,17 +71,20 @@ if (!mode || mode === '--seconds') {
     content.forEach((value, i) => assert.equal(value, line((lines - retained + i) % 100000)))
     term.dispose()
   }
-  console.log(
-    JSON.stringify({
-      engine: 'rust',
-      tabs,
-      lines,
-      retained,
-      elapsedMs: Math.round(elapsed),
-      cpuMs: Math.round((used.user + used.system) / 1000),
-      baseMiB: mib(base),
-      peakDeltaMiB: mib(peak - base),
-      samplesMiB: samples
-    })
-  )
+  const metrics = {
+    engine: 'rust',
+    tabs,
+    lines,
+    retained,
+    elapsedMs: Math.round(elapsed),
+    cpuMs: Math.round((used.user + used.system) / 1000),
+    baseMiB: mib(base),
+    peakDeltaMiB: mib(peak - base),
+    samplesMiB: samples
+  }
+  // 先过门禁再输出成功 JSON：超限时抛错使 worker 非零退出，父进程 execFileSync 直接失败，
+  // 不会把超预算的组记为成功，也不会继续输出该 worker 的 JSON 掩盖失败。
+  // 阈值按 tabs 线性扩展并覆盖默认 10,000 行回滚的最坏情况，细节见 soakGate.mjs。
+  assertSoakRss(metrics)
+  console.log(JSON.stringify(metrics))
 }

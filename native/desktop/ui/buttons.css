@@ -1,5 +1,7 @@
 /* 三端统一采用桌面毛玻璃操作按钮：半透明底色加背景模糊。菜单、标签、开关和文本链接保留各自的交互语义。 */
 :root {
+  /* 让原生 select 菜单、搜索取消按钮、滚动条和复选框跟随应用主题，而不是系统外观。 */
+  color-scheme: dark;
   --action-face: 85 86 90;
   --action-face-alpha: 0.72;
   --action-edge: 255 255 255;
@@ -10,6 +12,16 @@
   --action-hover-alpha: 0.8;
   --action-down: 70 71 75;
   --action-down-alpha: 0.86;
+  /* 主操作和危险操作共用固定语义色；设置页的选中态、开关和徽标复用同一组令牌。 */
+  --action-primary: 11 86 204;
+  --action-primary-hover: 20 101 212;
+  --action-primary-down: 9 72 176;
+  --action-danger: 184 48 44;
+  --action-danger-hover: 196 56 50;
+  --action-danger-down: 160 40 34;
+  --action-solid-edge: 255 255 255;
+  --action-solid-edge-alpha: 0.34;
+  --action-solid-text: #ffffff;
   /* 主按钮和危险按钮需要更高不透明度，浅色背景下白字仍保持可读。 */
   --action-solid-alpha: 0.86;
   --action-solid-hover-alpha: 0.88;
@@ -18,6 +30,7 @@
   --action-focus: #79b8ff;
 }
 :root[data-theme='light'] {
+  color-scheme: light;
   --action-face: 247 247 248;
   --action-face-alpha: 0.76;
   --action-edge: 0 0 0;
@@ -77,27 +90,27 @@
     [aria-pressed='true'],
     .serial-port-btn
   ) {
-  --action-face: 11 86 204;
+  --action-face: var(--action-primary);
   --action-face-alpha: var(--action-solid-alpha);
-  --action-edge: 255 255 255;
-  --action-edge-alpha: 0.34;
+  --action-edge: var(--action-solid-edge);
+  --action-edge-alpha: var(--action-solid-edge-alpha);
   --action-text: white;
-  --action-hover: 20 101 212;
+  --action-hover: var(--action-primary-hover);
   --action-hover-alpha: var(--action-solid-hover-alpha);
-  --action-down: 9 72 176;
+  --action-down: var(--action-primary-down);
   --action-down-alpha: var(--action-solid-down-alpha);
 }
 :root
   body
-  button[class]:is(.scx-button, .el-button):is(.danger, .el-button--danger, .disconnect-btn) {
-  --action-face: 184 48 44;
+  button[class]:is(.scx-button, .el-button):is(.danger, .btn-danger, .btn-cancel, .el-button--danger, .disconnect-btn) {
+  --action-face: var(--action-danger);
   --action-face-alpha: var(--action-solid-alpha);
-  --action-edge: 255 255 255;
-  --action-edge-alpha: 0.34;
+  --action-edge: var(--action-solid-edge);
+  --action-edge-alpha: var(--action-solid-edge-alpha);
   --action-text: white;
-  --action-hover: 196 56 50;
+  --action-hover: var(--action-danger-hover);
   --action-hover-alpha: var(--action-solid-hover-alpha);
-  --action-down: 160 40 34;
+  --action-down: var(--action-danger-down);
   --action-down-alpha: var(--action-solid-down-alpha);
 }
 :root
@@ -140,6 +153,82 @@
   box-shadow: none !important;
   cursor: default !important;
 }
+/*
+ * 底栏的原生下拉框、输入框和文本域与操作按钮共用同一组毛玻璃表面。
+ * 系统原生 select 会忽略背景并画成纯黑控件，必须关闭原生外观并自绘箭头，才能和按钮连成同一视觉语言。
+ * 选择器统一带 :root body 与 !important，用于压过 Element Plus、旧主题和媒体查询的表单默认样式。
+ * 28px 高度、6px 圆角、blur(14px) 是按钮与底栏控件共用的回归契约；
+ * 修改时同步 replay.js 和 desktopActionStyles.test.ts。
+ */
+:root body .bottom-controls :is(select, input:not([type='checkbox'], [type='radio']), textarea) {
+  box-sizing: border-box;
+  border-radius: 6px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  box-shadow: var(--action-shadow) !important;
+  color: var(--action-text) !important;
+  background-color: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  font:
+    500 12px/1.2 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif !important;
+  transition: none !important;
+}
+:root body .bottom-controls :is(select, input:not([type='checkbox'], [type='radio'])) {
+  height: 28px !important;
+  padding: 0 8px !important;
+}
+:root body .bottom-controls select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  padding: 0 26px 0 8px !important;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--action-text) 50%),
+    linear-gradient(135deg, var(--action-text) 50%, transparent 50%) !important;
+  background-position:
+    calc(100% - 15px) 11px,
+    calc(100% - 10px) 11px !important;
+  background-size:
+    5px 5px,
+    5px 5px !important;
+  background-repeat: no-repeat !important;
+  cursor: pointer;
+}
+:root body .bottom-controls textarea {
+  line-height: 1.5 !important;
+}
+:root
+  body
+  .bottom-controls
+  :is(select, input:not([type='checkbox'], [type='radio']), textarea):enabled:hover {
+  background-color: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+}
+:root
+  body
+  .bottom-controls
+  :is(select, input:not([type='checkbox'], [type='radio']), textarea):disabled {
+  opacity: 0.55 !important;
+  box-shadow: none !important;
+  cursor: default !important;
+}
+:root
+  body
+  .bottom-controls
+  :is(select, input:not([type='checkbox'], [type='radio']), textarea):focus-visible {
+  outline: 2px solid var(--action-focus) !important;
+  outline-offset: 2px;
+}
+:root body .bottom-controls select option {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+:root body .bottom-controls input::placeholder,
+:root body .bottom-controls textarea::placeholder {
+  color: rgb(var(--action-text) / 0.55);
+}
 :root
   body
   button[class]:is(
@@ -159,21 +248,59 @@
   --session-online: #6fdb94;
   --session-error: #ff938b;
   --session-tx: #89bdff;
+  --session-warning: #eac67b;
 }
 :root[data-theme='light'] {
   --session-online: #126939;
   --session-error: #b42318;
   --session-tx: #1959a5;
+  --session-warning: #885500;
 }
 
-/* 输入历史需要边输入边筛选，与表单和确认框共用同一套半透明背景。 */
+/* 对话框保持较高的不透明度，避免遮罩透过。选择列表单独调低底色遮盖度，
+   让向上展开的波特率、编码和向下展开的短列表都能透出模糊后的内容。 */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  :root {
+    --choice-surface: rgb(78 80 86 / 68%);
+  }
+  :root[data-theme='light'] {
+    --choice-surface: rgb(255 255 255 / 68%);
+  }
+}
+/* data-side 由 choicePopup 布局时设置，区分同名的标题菜单。旧 WebView 无模糊时改用实底。 */
+:root body .scx-choice[data-side] {
+  --popup-surface: var(--choice-surface, var(--bg-secondary));
+}
 :root {
-  --popup-surface: rgb(48 49 53 / 79%);
+  --popup-surface: rgb(48 49 53 / 94%);
   --popup-rim: rgb(255 255 255 / 17%);
+  /*
+   * 弹层内控件使用只比弹层底色略亮/略暗的薄玻璃。
+   * 不能复用底栏按钮的 --action-face：深色主题的 85 86 90 叠在 48 49 53 的弹层上
+   * 会形成明显灰白块，搜索框、标签和开关在黑色弹层里看起来像白色控件。
+   */
+  --popup-control: 255 255 255;
+  --popup-control-alpha: 0.07;
+  --popup-control-edge: 255 255 255;
+  --popup-control-edge-alpha: 0.16;
+  --popup-control-hover: 255 255 255;
+  --popup-control-hover-alpha: 0.12;
+  --popup-control-down: 255 255 255;
+  --popup-control-down-alpha: 0.18;
+  --popup-control-shadow: inset 0 1px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 16%);
 }
 :root[data-theme='light'] {
-  --popup-surface: rgb(249 249 250 / 82%);
+  --popup-surface: rgb(249 249 250 / 94%);
   --popup-rim: rgb(0 0 0 / 14%);
+  --popup-control: 0 0 0;
+  --popup-control-alpha: 0.04;
+  --popup-control-edge: 0 0 0;
+  --popup-control-edge-alpha: 0.14;
+  --popup-control-hover: 0 0 0;
+  --popup-control-hover-alpha: 0.075;
+  --popup-control-down: 0 0 0;
+  --popup-control-down-alpha: 0.11;
+  --popup-control-shadow: inset 0 1px rgb(255 255 255 / 85%), 0 1px 2px rgb(0 0 0 / 6%);
 }
 :root
   body
@@ -185,7 +312,10 @@
     .el-select__popper,
     .el-dropdown__popper,
     .el-dialog,
-    .el-message-box
+    .shortcut-dialog,
+    .el-message-box,
+    .el-message,
+    .scx-choice
   ) {
   background: var(--popup-surface) !important;
   border: 1px solid var(--popup-rim) !important;
@@ -210,7 +340,64 @@
 @media (prefers-reduced-transparency: reduce) {
   :root body {
     --popup-surface: var(--bg-secondary);
+    --choice-surface: var(--bg-secondary);
+    /* 降低透明度时不能把白色 7% 叠层直接设为不透明（会变成纯白控件），改回与弹层接近的中性不透明色。 */
+    --popup-control: 58 59 63;
+    --popup-control-alpha: 1;
+    --popup-control-hover: 70 71 75;
+    --popup-control-hover-alpha: 1;
+    --popup-control-down: 49 50 54;
+    --popup-control-down-alpha: 1;
   }
+  :root[data-theme='light'] body {
+    --popup-control: 220 221 224;
+    --popup-control-alpha: 1;
+    --popup-control-hover: 212 213 216;
+    --popup-control-hover-alpha: 1;
+    --popup-control-down: 204 205 209;
+    --popup-control-down-alpha: 1;
+  }
+  :root body :is(
+      .dropdown-menu,
+      .context-menu,
+      .theme-switcher-panel,
+      .history-popup,
+      .el-select__popper,
+      .el-dropdown__popper,
+      .el-dialog,
+      .shortcut-dialog,
+      .el-message-box,
+      .el-message,
+      .scx-choice
+    ) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* ElMessage 的四种语义状态在 Element Plus 里通过浅色变量换底色；表面已统一到弹层令牌，
+   正文使用当前主题的高对比文字，图标和关闭按钮沿用主题语义色，避免深色界面出现浅色消息块。 */
+:root body .el-message .el-message__content {
+  color: var(--action-text) !important;
+  overflow-wrap: break-word;
+}
+:root body .el-message .el-message__closeBtn {
+  color: rgb(var(--action-text) / 0.75) !important;
+}
+:root body .el-message .el-message__closeBtn:hover {
+  color: var(--action-text) !important;
+}
+:root body .el-message .el-message-icon--success {
+  color: var(--session-online) !important;
+}
+:root body .el-message .el-message-icon--error {
+  color: var(--session-error) !important;
+}
+:root body .el-message .el-message-icon--warning {
+  color: var(--session-warning) !important;
+}
+:root body .el-message :is(.el-message-icon--primary, .el-message-icon--info) {
+  color: var(--session-tx) !important;
 }
 
 /* 长列表与确认弹窗随窗口缩放。底部操作区常驻，滚动只发生在内容区域。 */
@@ -236,6 +423,10 @@
   flex-wrap: wrap;
   padding: 12px 20px !important;
   gap: 8px;
+  border-top: 1px solid var(--popup-rim) !important;
+}
+:root body .el-message-box > .el-message-box__header {
+  border-bottom: 1px solid var(--popup-rim) !important;
 }
 :root body .el-dialog .el-dialog__footer button.el-button,
 :root body .el-message-box__btns button.el-button {
@@ -261,24 +452,11 @@
   overflow: hidden;
   font: 13px/28px system-ui;
   color: var(--text-primary);
-  background: var(--popup-surface);
-  border: 1px solid var(--popup-rim);
-  box-shadow: 0 6px 24px #0003;
-  border-radius: 9px;
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
 }
 :root body .scx-choice > input {
   flex: none;
   width: calc(100% - 8px);
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--border-input);
-  border-radius: 6px;
-  background: var(--bg-input);
-  color: inherit;
   margin: 4px 4px 8px;
-  font: inherit;
 }
 .scx-choice [role='listbox'] {
   overflow: auto;
@@ -305,11 +483,301 @@
   opacity: 0.55;
 }
 .scx-choice .pointed {
-  color: white;
-  background: #176bd8;
+  color: var(--action-solid-text);
+  background: rgb(var(--action-primary) / var(--action-solid-alpha));
 }
 
-:root body .settings-page button.el-button:not(.is-text, .is-link) {
+/* 原生 option 由系统菜单绘制；覆盖所有选择器，避免命令页、ASCII 表等非设置区域在深色主题下仍是浅色选项。 */
+:root body select option {
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+/*
+ * 对话框、确认框和自定义选择弹层内的表单控件直接使用弹层控件令牌（--popup-control-*）。
+ * 不重绑定 --action-*，否则同一弹窗里的取消等次要按钮会偏离全局操作按钮回归契约。
+ * Element Plus 默认按浅色主题提供 el-tag、el-switch、el-checkbox 和 el-tabs 底色，
+ * 旧 main.css 又把这些弹窗里的输入框固定成纯白 --bg-input，与深色弹层混成黑白块。
+ * 这里统一改为贴近弹层底色的中性毛玻璃，并关闭原生外观（含 search 输入框）避免系统聚焦环和样式叠加，
+ * 原生 select 使用自绘箭头，与设置页、底栏保持 28px 高、6px 圆角、blur(14px) 的同一回归契约。
+ * 选择器带 :root body 以压过 Element Plus 和旧主题的 !important 规则。
+ */
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) :is(
+    select,
+    input:not([type='checkbox'], [type='radio'], [type='hidden'], [type='file'], .el-input__inner),
+    textarea:not(.el-textarea__inner),
+    .el-input__wrapper,
+    .el-textarea__inner
+  ),
+:root body .scx-choice > input {
+  box-sizing: border-box !important;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  border-radius: 6px !important;
+  border: 1px solid rgb(var(--popup-control-edge) / var(--popup-control-edge-alpha)) !important;
+  box-shadow: var(--popup-control-shadow) !important;
+  color: var(--action-text) !important;
+  background-color: rgb(var(--popup-control) / var(--popup-control-alpha)) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  font:
+    500 12px/1.2 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif !important;
+  transition: none !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) :is(
+    select,
+    input:not([type='checkbox'], [type='radio'], [type='hidden'], [type='file'], .el-input__inner),
+    .el-input__wrapper
+  ) {
+  height: 28px !important;
+  padding: 0 8px !important;
+}
+:root body .scx-choice > input {
+  height: 28px !important;
+  padding: 0 8px !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) :is(
+    textarea:not(.el-textarea__inner),
+    .el-textarea__inner
+  ) {
+  min-height: 28px;
+  padding: 6px 8px !important;
+  line-height: 1.5 !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) select {
+  padding: 0 26px 0 8px !important;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--action-text) 50%),
+    linear-gradient(135deg, var(--action-text) 50%, transparent 50%) !important;
+  background-position:
+    calc(100% - 15px) 11px,
+    calc(100% - 10px) 11px !important;
+  background-size:
+    5px 5px,
+    5px 5px !important;
+  background-repeat: no-repeat !important;
+  cursor: pointer;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) select option {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) :is(
+    select,
+    input:not([type='checkbox'], [type='radio'], [type='hidden'], [type='file'], .el-input__inner),
+    textarea:not(.el-textarea__inner),
+    .el-textarea__inner
+  ):enabled:hover,
+:root body .scx-choice > input:hover:enabled {
+  background-color: rgb(var(--popup-control-hover) / var(--popup-control-hover-alpha)) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-input:not(.is-disabled) .el-input__wrapper:hover {
+  background-color: rgb(var(--popup-control-hover) / var(--popup-control-hover-alpha)) !important;
+}
+/*
+ * 聚焦提示只画一圈外轮廓：输入框自身保持中性描边，不再同时改边框色或叠内阴影。
+ * 焦点自动落在长列表搜索框上，边框色 + 内阴影 + outline 会叠成三圈亮蓝边，像输入框自带双边框。
+ */
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-input__wrapper:focus-within,
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-input.is-focused .el-input__wrapper,
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) :is(
+    select,
+    input:not([type='checkbox'], [type='radio'], [type='hidden'], [type='file'], .el-input__inner),
+    textarea:not(.el-textarea__inner)
+  ):is(:focus, :focus-visible),
+:root body .scx-choice > input:is(:focus, :focus-visible) {
+  outline: 2px solid var(--action-focus) !important;
+  outline-offset: 2px;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) :is(
+    select,
+    input:not([type='checkbox'], [type='radio'], [type='hidden'], [type='file'], .el-input__inner),
+    textarea:not(.el-textarea__inner),
+    .el-textarea__inner
+  ):disabled,
+:root body .scx-choice > input:disabled,
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-input.is-disabled .el-input__wrapper,
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-textarea.is-disabled .el-textarea__inner {
+  opacity: 0.55 !important;
+  box-shadow: none !important;
+  cursor: default !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) :is(input:not(.el-input__inner), textarea)::placeholder,
+:root body .scx-choice > input::placeholder {
+  color: rgb(var(--action-text) / 0.55) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-input__inner {
+  height: 26px !important;
+  line-height: 26px !important;
+  color: var(--action-text) !important;
+  background: transparent !important;
+  font: inherit !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) :is(.el-input__prefix, .el-input__suffix, .el-input__clear) {
+  color: rgb(var(--action-text) / 0.75) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-input-number .el-input__wrapper {
+  padding: 0 8px !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-input-number__decrease,
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-input-number__increase {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: rgb(var(--action-text) / 0.8) !important;
+  transition: none !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-input-number__decrease:hover,
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-input-number__increase:hover {
+  background: rgb(var(--popup-control-hover) / var(--popup-control-hover-alpha)) !important;
+  color: var(--action-text) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) input:is([type='checkbox'], [type='radio']) {
+  accent-color: rgb(var(--action-primary));
+}
+
+/* 标签沿用设置页的紧凑玻璃徽标，避免 Element Plus 默认浅色标签在深色弹窗里发白。 */
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-tag {
+  box-sizing: border-box !important;
+  height: 24px !important;
+  padding: 0 7px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgb(var(--popup-control-edge) / var(--popup-control-edge-alpha)) !important;
+  background: rgb(var(--popup-control) / var(--popup-control-alpha)) !important;
+  color: var(--action-text) !important;
+  box-shadow: var(--popup-control-shadow) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  font:
+    500 12px/1 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif !important;
+  transition: none !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-tag .el-tag__close {
+  color: rgb(var(--action-text) / 0.75) !important;
+  background: transparent !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-tag .el-tag__close:hover {
+  background: rgb(var(--popup-control-hover) / var(--popup-control-hover-alpha)) !important;
+  color: var(--action-text) !important;
+}
+
+/* 开关复用设置页的玻璃轨道与蓝色选中态，修复深色主题下默认浅灰/白色开关。 */
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-switch {
+  height: 28px !important;
+  line-height: 28px !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-switch .el-switch__core {
+  box-sizing: border-box !important;
+  width: 36px !important;
+  min-width: 36px !important;
+  height: 18px !important;
+  min-height: 18px !important;
+  border-radius: 9px !important;
+  border: 1px solid rgb(var(--popup-control-edge) / var(--popup-control-edge-alpha)) !important;
+  background: rgb(var(--popup-control) / var(--popup-control-alpha)) !important;
+  box-shadow: var(--popup-control-shadow) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  transition: none !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-switch:not(.is-checked):not(.is-disabled) .el-switch__core:hover {
+  background: rgb(var(--popup-control-hover) / var(--popup-control-hover-alpha)) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-switch.is-checked .el-switch__core {
+  border-color: rgb(var(--action-solid-edge) / var(--action-solid-edge-alpha)) !important;
+  background: rgb(var(--action-primary) / var(--action-solid-alpha)) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-switch.is-checked:not(.is-disabled) .el-switch__core:hover {
+  background: rgb(var(--action-primary-hover) / var(--action-solid-hover-alpha)) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-switch .el-switch__core .el-switch__action {
+  width: 14px !important;
+  height: 14px !important;
+  top: 1px !important;
+  left: 1px !important;
+  background: white !important;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 28%) !important;
+  transition: none !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-switch.is-checked .el-switch__core .el-switch__action {
+  left: calc(100% - 15px) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-switch.is-disabled {
+  opacity: 0.55 !important;
+}
+
+/* 复选框继续保留勾选语义；旧主题只给关闭提示框覆盖了变量，这里统一到弹窗控件令牌。 */
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-checkbox {
+  --el-checkbox-text-color: var(--action-text);
+  --el-checkbox-checked-text-color: var(--action-text);
+  --el-checkbox-bg-color: rgb(var(--popup-control) / var(--popup-control-alpha));
+  --el-checkbox-checked-bg-color: rgb(var(--action-primary));
+  --el-checkbox-checked-input-border-color: rgb(var(--action-primary));
+  --el-checkbox-checked-icon-color: white;
+  --el-checkbox-input-border: 1px solid rgb(var(--popup-control-edge) / var(--popup-control-edge-alpha));
+  --el-checkbox-input-border-color-hover: var(--action-focus);
+  color: var(--action-text) !important;
+  transition: none !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-checkbox__inner {
+  box-sizing: border-box !important;
+  border-radius: 4px !important;
+  border: 1px solid rgb(var(--popup-control-edge) / var(--popup-control-edge-alpha)) !important;
+  background: rgb(var(--popup-control) / var(--popup-control-alpha)) !important;
+  box-shadow: var(--popup-control-shadow) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  transition: none !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-checkbox__input.is-checked .el-checkbox__inner {
+  background: rgb(var(--action-primary) / var(--action-solid-alpha)) !important;
+  border-color: rgb(var(--action-solid-edge) / var(--action-solid-edge-alpha)) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-checkbox__input.is-checked .el-checkbox__inner::after {
+  border-color: white !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-checkbox__label {
+  color: var(--action-text) !important;
+}
+
+/* 协议页签的浅色默认底线、文字和指示条也跟随主题，避免深色弹窗里露出亮线。 */
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-tabs__nav-wrap::after {
+  background-color: var(--popup-rim) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-tabs__item {
+  color: rgb(var(--action-text) / 0.62) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-tabs__item:hover {
+  color: var(--action-text) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-tabs__item.is-active {
+  color: var(--action-focus) !important;
+}
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) .el-tabs__active-bar {
+  background-color: var(--action-focus) !important;
+}
+
+/* 错误提示沿用弹窗表面并只叠加轻量危险色，不再使用固定的浅粉底色或裸露红色文字块。 */
+:root body :is(.el-dialog, .shortcut-dialog, .el-message-box) [role='alert'] {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid rgb(var(--action-danger) / 0.45) !important;
+  background: rgb(var(--action-danger) / 0.14) !important;
+  color: var(--session-error) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  transition: none !important;
+}
+
+:root body :is(.settings-page, .shortcuts-page) button.el-button:not(.is-text, .is-link) {
   width: auto !important;
   max-width: 100%;
   margin: 0 !important;
@@ -365,4 +833,583 @@
   max-height: calc(100vh - 24px);
   max-width: calc(100vw - 24px);
   overflow: auto;
+}
+
+/*
+ * 设置页、快捷键页、语法规则页、JSON 编辑器和设置弹窗沿用底栏的毛玻璃表面：
+ * 深色主题使用中性深色半透明底，浅色主题使用中性白色半透明底；主操作和选中态用蓝色玻璃，危险操作用红色玻璃。
+ * 不另做 Vue 包装组件：Element Plus 的实际 DOM 位于控件内部，统一由本文件的令牌和 :root body 选择器覆盖，
+ * 模板只负责复用语义类名，避免每个调用点重复实现颜色、描边与模糊。
+ * 旧 main.css 对 .el-input、.el-switch、.el-radio-button、.btn-primary 使用 !important，
+ * 因此这里统一加 :root body 前缀，只作用于设置相关界面并压过旧规则。
+ * 修改 28px 高度、6px 圆角、blur(14px) 等契约时同步 replay.js 和 desktopActionStyles.test.ts。
+ */
+:root body .settings-page select,
+:root body .settings-page .search-input,
+:root body .shortcuts-page .search-input,
+:root body .shortcut-dialog .key-input {
+  box-sizing: border-box !important;
+  height: 28px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  box-shadow: var(--action-shadow) !important;
+  color: var(--action-text) !important;
+  background-color: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  font:
+    500 12px/1.2 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif !important;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  transition: none !important;
+}
+:root body .settings-page .search-inner,
+:root body .shortcuts-page .search-inner {
+  height: 28px !important;
+}
+:root body .settings-page select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 26px 0 8px !important;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--action-text) 50%),
+    linear-gradient(135deg, var(--action-text) 50%, transparent 50%) !important;
+  background-position:
+    calc(100% - 15px) 11px,
+    calc(100% - 10px) 11px !important;
+  background-size:
+    5px 5px,
+    5px 5px !important;
+  background-repeat: no-repeat !important;
+  cursor: pointer;
+}
+:root body .settings-page select option {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+:root body .settings-page .search-input,
+:root body .shortcuts-page .search-input {
+  width: 100%;
+  padding: 0 28px 0 8px !important;
+}
+:root body .shortcut-dialog .key-input {
+  width: 100%;
+  padding: 0 8px !important;
+}
+:root body .settings-page select:hover:enabled,
+:root body .settings-page .search-input:hover:enabled,
+:root body .shortcuts-page .search-input:hover:enabled,
+:root body .shortcut-dialog .key-input:hover:enabled {
+  background-color: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+}
+:root body .settings-page select:focus-visible,
+:root body .settings-page .search-input:is(:focus, :focus-visible),
+:root body .shortcuts-page .search-input:is(:focus, :focus-visible),
+:root body .shortcut-dialog .key-input:is(:focus, :focus-visible) {
+  outline: 2px solid var(--action-focus) !important;
+  outline-offset: 2px;
+}
+:root body .settings-page select:disabled,
+:root body .settings-page .search-input:disabled,
+:root body .shortcuts-page .search-input:disabled,
+:root body .shortcut-dialog .key-input:disabled {
+  opacity: 0.55 !important;
+  box-shadow: none !important;
+  cursor: default !important;
+}
+:root body :is(.settings-page, .shortcuts-page) .search-input::placeholder,
+:root body .shortcut-dialog .key-input::placeholder {
+  color: rgb(var(--action-text) / 0.55) !important;
+}
+:root body .settings-page .syntax-page .rules-table .col-type select {
+  width: 100%;
+  min-width: 0;
+  padding: 0 22px 0 6px !important;
+  background-position:
+    calc(100% - 12px) 11px,
+    calc(100% - 7px) 11px !important;
+}
+
+/* Element Plus 输入控件用 wrapper 的阴影描边，必须同时覆盖 wrapper 和内部输入。 */
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-input__wrapper {
+  box-sizing: border-box !important;
+  min-height: 28px !important;
+  height: 28px !important;
+  padding: 0 8px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  box-shadow: var(--action-shadow) !important;
+  color: var(--action-text) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  transition: none !important;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-input:not(.is-disabled) .el-input__wrapper:hover {
+  background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-input__wrapper:focus-within,
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-input.is-focused .el-input__wrapper {
+  outline: 2px solid var(--action-focus) !important;
+  outline-offset: 2px;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-input.is-disabled .el-input__wrapper,
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-textarea.is-disabled .el-textarea__inner {
+  opacity: 0.55 !important;
+  box-shadow: none !important;
+  cursor: default !important;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-input__inner {
+  font: inherit !important;
+  height: 26px !important;
+  line-height: 26px !important;
+  color: var(--action-text) !important;
+  background: transparent !important;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-input__prefix,
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-input__suffix,
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-input__clear {
+  color: rgb(var(--action-text) / 0.75) !important;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) :is(.el-select__wrapper, .el-select__selected-item) {
+  color: var(--action-text) !important;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-select__wrapper {
+  box-sizing: border-box !important;
+  min-height: 28px !important;
+  height: 28px !important;
+  padding: 0 8px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  box-shadow: var(--action-shadow) !important;
+  color: var(--action-text) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  font:
+    500 12px/1.2 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif !important;
+  transition: none !important;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-select__wrapper:hover,
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-select__wrapper:focus-within {
+  background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-select__placeholder {
+  color: rgb(var(--action-text) / 0.55) !important;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-textarea__inner {
+  box-sizing: border-box !important;
+  padding: 6px 8px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  box-shadow: var(--action-shadow) !important;
+  color: var(--action-text) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  font:
+    500 12px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif !important;
+  transition: none !important;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-textarea__inner:hover {
+  background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-textarea__inner:focus {
+  outline: 2px solid var(--action-focus) !important;
+  outline-offset: 2px;
+}
+:root body :is(.settings-page, .shortcuts-page, .shortcut-dialog, .el-message-box) .el-textarea__inner::placeholder {
+  color: rgb(var(--action-text) / 0.55) !important;
+}
+
+/* 数字输入框收窄到设置页可用宽度，增减按钮保留在 wrapper 内并沿用玻璃底色。 */
+:root body .settings-page .el-input-number {
+  width: 120px !important;
+  max-width: 100%;
+  height: 28px !important;
+  line-height: 28px !important;
+}
+:root body .settings-page .el-input-number .el-input__wrapper {
+  padding: 0 24px !important;
+}
+:root body .settings-page .el-input-number .el-input-number__decrease,
+:root body .settings-page .el-input-number .el-input-number__increase {
+  box-sizing: border-box !important;
+  width: 24px !important;
+  top: 1px !important;
+  bottom: 1px !important;
+  border: none !important;
+  border-radius: 5px !important;
+  background: transparent !important;
+  color: rgb(var(--action-text) / 0.8) !important;
+  transition: none !important;
+}
+:root body .settings-page .el-input-number .el-input-number__decrease:hover,
+:root body .settings-page .el-input-number .el-input-number__increase:hover {
+  background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+  color: var(--action-text) !important;
+}
+:root body .settings-page .el-input-number.is-disabled .el-input-number__decrease,
+:root body .settings-page .el-input-number.is-disabled .el-input-number__increase {
+  background: transparent !important;
+  color: rgb(var(--action-text) / 0.35) !important;
+}
+
+/* 权限分段单选：未选中为中性玻璃，选中项沿用主操作蓝色玻璃。 */
+:root body .settings-page .mode-radio-group {
+  display: inline-flex;
+  gap: 4px !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+:root body .settings-page .mode-radio-group .el-radio-button {
+  border: none !important;
+  box-shadow: none !important;
+}
+:root body .settings-page .mode-radio-group .el-radio-button .el-radio-button__inner {
+  box-sizing: border-box !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  height: 28px !important;
+  line-height: 1 !important;
+  padding: 0 10px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  box-shadow: var(--action-shadow) !important;
+  color: var(--action-text) !important;
+  font:
+    500 12px/1.2 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  transition: none !important;
+}
+:root body .settings-page .mode-radio-group .el-radio-button:first-child .el-radio-button__inner,
+:root body .settings-page .mode-radio-group .el-radio-button:last-child .el-radio-button__inner {
+  border-radius: 6px !important;
+}
+:root body .settings-page .mode-radio-group .el-radio-button:not(.is-active) .el-radio-button__inner:hover {
+  background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+  color: var(--action-text) !important;
+}
+:root body .settings-page .mode-radio-group .el-radio-button.is-active .el-radio-button__inner {
+  background: rgb(var(--action-primary) / var(--action-solid-alpha)) !important;
+  border-color: rgb(var(--action-solid-edge) / var(--action-solid-edge-alpha)) !important;
+  color: white !important;
+  box-shadow: var(--action-shadow) !important;
+}
+:root body .settings-page .mode-radio-group .el-radio-button.is-active .el-radio-button__inner:hover {
+  background: rgb(var(--action-primary-hover) / var(--action-solid-hover-alpha)) !important;
+  color: white !important;
+}
+:root body .settings-page .mode-radio-group .el-radio-button__original-radio:focus-visible + .el-radio-button__inner {
+  outline: 2px solid var(--action-focus) !important;
+  outline-offset: 2px;
+}
+:root body .settings-page .mode-radio-group .el-radio-button.is-disabled {
+  opacity: 0.55 !important;
+}
+
+/* 开关沿用底栏高度与玻璃表面，选中态用蓝色玻璃区分。 */
+:root body .settings-page .el-switch {
+  height: 28px !important;
+  line-height: 28px !important;
+}
+:root body .settings-page .el-switch .el-switch__core {
+  box-sizing: border-box !important;
+  width: 36px !important;
+  min-width: 36px !important;
+  height: 18px !important;
+  min-height: 18px !important;
+  border-radius: 9px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  box-shadow: var(--action-shadow) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  transition: none !important;
+}
+:root body .settings-page .el-switch:not(.is-checked):not(.is-disabled) .el-switch__core:hover {
+  background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+}
+:root body .settings-page .el-switch.is-checked .el-switch__core {
+  border-color: rgb(var(--action-solid-edge) / var(--action-solid-edge-alpha)) !important;
+  background: rgb(var(--action-primary) / var(--action-solid-alpha)) !important;
+}
+:root body .settings-page .el-switch.is-checked:not(.is-disabled) .el-switch__core:hover {
+  background: rgb(var(--action-primary-hover) / var(--action-solid-hover-alpha)) !important;
+}
+:root body .settings-page .el-switch .el-switch__core .el-switch__action {
+  width: 14px !important;
+  height: 14px !important;
+  top: 1px !important;
+  left: 1px !important;
+  background: white !important;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 28%) !important;
+  transition: none !important;
+}
+:root body .settings-page .el-switch.is-checked .el-switch__core .el-switch__action {
+  left: calc(100% - 15px) !important;
+}
+:root body .settings-page .el-switch.is-disabled {
+  opacity: 0.55 !important;
+}
+
+/* 复选框保留勾选语义，未选中为中性玻璃、选中为主操作蓝色玻璃。 */
+:root body .settings-page .el-checkbox-group {
+  display: flex;
+  gap: 4px 12px !important;
+}
+:root body .settings-page .el-checkbox {
+  height: 28px !important;
+  --el-checkbox-text-color: var(--action-text);
+  --el-checkbox-checked-text-color: var(--action-text);
+  --el-checkbox-bg-color: rgb(var(--action-face) / var(--action-face-alpha));
+  --el-checkbox-checked-bg-color: rgb(var(--action-primary));
+  --el-checkbox-checked-input-border-color: rgb(var(--action-primary));
+  --el-checkbox-checked-icon-color: white;
+  --el-checkbox-input-border-color-hover: var(--action-focus);
+  color: var(--action-text) !important;
+  font-weight: 500 !important;
+  transition: none !important;
+}
+:root body .settings-page .el-checkbox__inner {
+  width: 14px !important;
+  height: 14px !important;
+  border-radius: 4px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  box-shadow: var(--action-shadow) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  transition: none !important;
+}
+:root body .settings-page .el-checkbox:not(.is-disabled):hover .el-checkbox__inner {
+  background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+}
+:root body .settings-page .el-checkbox__input.is-checked .el-checkbox__inner {
+  background: rgb(var(--action-primary) / var(--action-solid-alpha)) !important;
+  border-color: rgb(var(--action-solid-edge) / var(--action-solid-edge-alpha)) !important;
+}
+:root body .settings-page .el-checkbox__input.is-checked .el-checkbox__inner::after {
+  border-color: white !important;
+}
+:root body .settings-page .el-checkbox:not(.is-disabled):hover .el-checkbox__input.is-checked .el-checkbox__inner {
+  background: rgb(var(--action-primary-hover) / var(--action-solid-hover-alpha)) !important;
+}
+:root body .settings-page .el-checkbox__input.is-focus .el-checkbox__inner {
+  border-color: var(--action-focus) !important;
+  box-shadow:
+    var(--action-shadow),
+    0 0 0 1px var(--action-focus) inset !important;
+}
+:root body .settings-page .el-checkbox__label {
+  color: var(--action-text) !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+}
+:root body .settings-page .el-checkbox.is-disabled {
+  opacity: 0.55 !important;
+}
+
+/* 滑块轨道、已选范围和滑块按钮与开关/主操作使用同一组颜色与圆角。 */
+:root body .settings-page .slider-control .el-slider {
+  --el-slider-main-bg-color: rgb(var(--action-primary));
+  --el-slider-button-size: 14px;
+  --el-slider-button-wrapper-size: 28px;
+  --el-slider-button-wrapper-offset: -11px;
+  width: 120px !important;
+  max-width: 100%;
+  height: 28px !important;
+  flex: none;
+}
+:root body .settings-page .slider-control .el-slider__runway {
+  height: 6px !important;
+  border-radius: 999px !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  box-shadow: inset 0 0 0 1px rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+}
+:root body .settings-page .slider-control .el-slider__bar {
+  height: 6px !important;
+  border-radius: 999px !important;
+  background: rgb(var(--action-primary) / var(--action-solid-alpha)) !important;
+}
+:root body .settings-page .slider-control .el-slider__button {
+  width: 14px !important;
+  height: 14px !important;
+  border: 2px solid rgb(var(--action-primary)) !important;
+  background: white !important;
+  box-shadow: var(--action-shadow) !important;
+  transition: none !important;
+}
+:root body .settings-page .slider-control .el-slider.is-disabled .el-slider__runway,
+:root body .settings-page .slider-control .el-slider.is-disabled .el-slider__bar,
+:root body .settings-page .slider-control .el-slider.is-disabled .el-slider__button {
+  opacity: 0.55 !important;
+}
+
+/* 标签（波特率、MCP 状态）作为紧凑玻璃徽标，保留开启/关闭语义。 */
+:root body .settings-page .el-tag {
+  box-sizing: border-box !important;
+  height: 24px !important;
+  padding: 0 7px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  color: var(--action-text) !important;
+  box-shadow: var(--action-shadow) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  font:
+    500 12px/1 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif !important;
+  /* 标签带有 Element Plus 的缩放进出场过渡；隐藏窗口检查主题切换时不能停留在旧底色。 */
+  transition: none !important;
+}
+:root body .settings-page .el-tag.mcp-status-tag.is-enabled {
+  border-color: rgb(var(--action-solid-edge) / var(--action-solid-edge-alpha)) !important;
+  background: rgb(var(--action-primary) / var(--action-solid-alpha)) !important;
+  color: white !important;
+}
+:root body .settings-page .el-tag .el-tag__close {
+  color: rgb(var(--action-text) / 0.75) !important;
+  background: transparent !important;
+}
+:root body .settings-page .el-tag .el-tag__close:hover {
+  background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+  color: var(--action-text) !important;
+}
+:root body .settings-page .el-tag.mcp-status-tag.is-enabled .el-tag__close {
+  color: white !important;
+}
+
+/* 语法规则页的小尺寸切换按钮和删除按钮不属于普通 el-button，需要显式接入同一表面。 */
+:root body .settings-page .syntax-page .style-toggle {
+  box-sizing: border-box !important;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 22px !important;
+  height: 22px !important;
+  padding: 0 !important;
+  border-radius: 5px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  color: var(--action-text) !important;
+  box-shadow: var(--action-shadow) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  font:
+    700 11px/1 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif !important;
+  transition: none !important;
+}
+:root body .settings-page .syntax-page .style-toggle:hover {
+  background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
+  color: var(--action-text) !important;
+}
+:root body .settings-page .syntax-page .style-toggle.active,
+:root body .settings-page .syntax-page .style-toggle[aria-pressed='true'] {
+  border-color: rgb(var(--action-solid-edge) / var(--action-solid-edge-alpha)) !important;
+  background: rgb(var(--action-primary) / var(--action-solid-alpha)) !important;
+  color: white !important;
+}
+/* 颜色选择器触发器是设置页的小尺寸控件，外框沿用同一组描边与玻璃底，内层仍显示用户选择的颜色。 */
+:root body .settings-page .el-color-picker__trigger {
+  box-sizing: border-box !important;
+  width: 22px !important;
+  height: 22px !important;
+  padding: 2px !important;
+  border-radius: 5px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  box-shadow: var(--action-shadow) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  transition: none !important;
+}
+:root body .settings-page .el-color-picker__trigger:hover,
+:root body .settings-page .el-color-picker.is-focus .el-color-picker__trigger {
+  border-color: var(--action-focus) !important;
+  box-shadow:
+    var(--action-shadow),
+    0 0 0 1px var(--action-focus) inset !important;
+}
+:root body .settings-page .el-color-picker__color,
+:root body .settings-page .el-color-picker__color-inner {
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 3px !important;
+}
+:root body .settings-page .el-color-picker__icon {
+  display: none !important;
+}
+:root body .settings-page .syntax-page .rules-table .col-del .el-button {
+  box-sizing: border-box !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+  border: 1px solid rgb(var(--action-edge) / var(--action-edge-alpha)) !important;
+  background: rgb(var(--action-face) / var(--action-face-alpha)) !important;
+  box-shadow: var(--action-shadow) !important;
+  /* 删除按钮带 el-button--danger，--action-face/--action-text 已是红色玻璃与白字语义变量。 */
+  color: var(--action-text) !important;
+  -webkit-backdrop-filter: var(--action-glass) !important;
+  backdrop-filter: var(--action-glass) !important;
+  font:
+    500 12px/1.2 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif !important;
+  transition: none !important;
+}
+:root body .settings-page .syntax-page .rules-table .col-del .el-button:hover:enabled {
+  border-color: rgb(var(--action-solid-edge) / var(--action-solid-edge-alpha)) !important;
+  background: rgb(var(--action-danger) / var(--action-solid-alpha)) !important;
+  color: white !important;
+}
+:root body .settings-page .syntax-page .rules-table .col-del .el-button:active:enabled {
+  background: rgb(var(--action-danger-down) / var(--action-solid-down-alpha)) !important;
+}
+:root body .settings-page .syntax-page .rules-table .col-del .el-button:focus-visible {
+  outline: 2px solid var(--action-focus) !important;
+  outline-offset: 2px;
+}
+:root body .settings-page .syntax-page .rules-table .col-del .el-button:disabled {
+  opacity: 0.55 !important;
+  box-shadow: none !important;
 }
