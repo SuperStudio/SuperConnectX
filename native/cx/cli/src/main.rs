@@ -14,7 +14,7 @@ mod script;
 mod update;
 
 use anyhow::{Context, Result};
-use args::{Action, Cli};
+use args::{Action, BenchCommand, Cli, CoreCommand};
 use clap::{CommandFactory, Parser};
 use scx_core::{capture, wire};
 use serde_json::{json, Value};
@@ -176,34 +176,25 @@ fn parse() -> Result<Cli> {
         Err(e) => e.exit(),
     }
 }
-fn run(cli: Cli) -> Result<u8> {
-    let json = cli.json || cli.json_v2;
-    if cli.version || matches!(cli.command, Some(Action::Version)) {
-        output(json, version(), version_text())?;
-        return Ok(0);
-    }
-    match cli.command {
-        Some(Action::Version) => unreachable!(),
-        Some(Action::Instruments(command)) => {
-            return instruments::run(command, cli.config_dir, json)
-        }
-        Some(Action::Mock { file, port }) => bench::mock(file, port, json)?,
-        Some(Action::Replay {
+fn run_bench(command: BenchCommand, config_dir: Option<PathBuf>, json: bool) -> Result<u8> {
+    match command {
+        BenchCommand::Mock { file, port } => bench::mock(file, port, json)?,
+        BenchCommand::Replay {
             file,
             script,
             speed,
-        }) => bench::replay(file, script, speed, json)?,
-        Some(Action::Capture {
+        } => bench::replay(file, script, speed, json)?,
+        BenchCommand::Capture {
             port,
             output,
             script: source,
             var,
             duration,
-        }) => {
+        } => {
             bench::check_target(&port)?;
             if let Some(file) = source {
                 return script::execute(
-                    cli.config_dir,
+                    config_dir,
                     port,
                     file,
                     var,
@@ -215,9 +206,9 @@ fn run(cli: Cli) -> Result<u8> {
                     },
                 );
             }
-            return bench::listen(cli.config_dir, port, output, duration, json);
+            return bench::listen(config_dir, port, output, duration, json);
         }
-        Some(Action::Stress {
+        BenchCommand::Stress {
             port,
             file,
             var,
@@ -226,7 +217,7 @@ fn run(cli: Cli) -> Result<u8> {
             report_every,
             continue_on_error,
             dry_run,
-        }) => {
+        } => {
             let mode = bench::Mode::Stress(bench::Stress::new(
                 duration,
                 interval,
@@ -234,7 +225,7 @@ fn run(cli: Cli) -> Result<u8> {
                 continue_on_error,
             )?);
             return script::execute(
-                cli.config_dir,
+                config_dir,
                 port,
                 file,
                 var,
@@ -246,25 +237,25 @@ fn run(cli: Cli) -> Result<u8> {
                 },
             );
         }
-        Some(Action::Script {
+        BenchCommand::Script {
             port,
             file,
             var,
             count,
             dry_run,
-        }) => return script::run(cli.config_dir, port, file, var, count.get(), dry_run, json),
-        Some(Action::SendFile {
+        } => return script::run(config_dir, port, file, var, count.get(), dry_run, json),
+        BenchCommand::SendFile {
             port,
             file,
             chunk,
             delay_ms,
             dry_run,
-        }) => return script::send_file(cli.config_dir, port, file, chunk, delay_ms, dry_run, json),
-        Some(Action::Trace {
+        } => return script::send_file(config_dir, port, file, chunk, delay_ms, dry_run, json),
+        BenchCommand::Trace {
             files,
             compare,
             ignore_time,
-        }) => {
+        } => {
             if files.len() > 32 {
                 return Err(invalid("最多 32 份日志"));
             }
@@ -284,35 +275,68 @@ fn run(cli: Cli) -> Result<u8> {
             let result = scx_core::lab::trace(&contents, compare, ignore_time).map_err(invalid)?;
             output(json, result.clone(), serde_json::to_string_pretty(&result)?)?;
         }
-        Some(Action::Frame {
+        BenchCommand::Frame {
             hex,
             header,
             length_at,
             little,
             crc,
-        }) => {
+        } => {
             let result = scx_core::lab::frame(&hex, &header, length_at, little, crc.as_deref())
                 .map_err(invalid)?;
             output(json, result.clone(), serde_json::to_string_pretty(&result)?)?;
         }
-        Some(Action::Modbus {
+        BenchCommand::Modbus {
             address,
             function,
             start,
             count,
             reply,
-        }) => {
+        } => {
             let result = scx_core::lab::modbus(address, function, start, count, reply.as_deref())
                 .map_err(invalid)?;
             output(json, result.clone(), serde_json::to_string_pretty(&result)?)?;
         }
-        Some(Action::Config {
+    }
+    Ok(0)
+}
+
+fn run(cli: Cli) -> Result<u8> {
+    let json = cli.json || cli.json_v2;
+    if cli.version || matches!(cli.command, Some(Action::Version)) {
+        output(json, version(), version_text())?;
+        return Ok(0);
+    }
+    let command = match cli.command {
+        Some(Action::Version) => unreachable!(),
+        Some(Action::Instruments(command)) => {
+            return instruments::run(command, cli.config_dir, json)
+        }
+        Some(Action::Bench(command)) => return run_bench(command, cli.config_dir, json),
+        Some(Action::Core(command)) => command,
+        None => {
+            if cli.json_v2 {
+                discover::describe(None, true)?;
+            } else if io::stdin().is_terminal()
+                && io::stdout().is_terminal()
+                && !json
+                && !cli.non_interactive
+            {
+                device::list(cli.config_dir, None, true, false, true)?;
+            } else {
+                Cli::command().print_help().context("打印帮助失败")?;
+            }
+            return Ok(0);
+        }
+    };
+    match command {
+        CoreCommand::Config {
             kind,
             action,
             name,
             yes,
-        }) => config::run(cli.config_dir, kind, action, name, yes, json)?,
-        Some(Action::Completion { shell }) => {
+        } => config::run(cli.config_dir, kind, action, name, yes, json)?,
+        CoreCommand::Completion { shell } => {
             let mut buf = Vec::new();
             clap_complete::generate(shell, &mut Cli::command(), "cx", &mut buf);
             let script = String::from_utf8(buf)?;
@@ -322,36 +346,36 @@ fn run(cli: Cli) -> Result<u8> {
                 io::stdout().write_all(script.as_bytes())?;
             }
         }
-        Some(Action::Ssh { destination, port }) => {
+        CoreCommand::Ssh { destination, port } => {
             if json {
                 return Err(invalid("交互 SSH 不支持 JSON 输出"));
             }
             return network::ssh(&destination, port, cli.non_interactive);
         }
-        Some(Action::Guide { topic }) => discover::guide(&topic, json)?,
-        Some(Action::Capabilities) => discover::describe(None, json)?,
-        Some(Action::Schema { command }) => discover::describe(Some(command), json)?,
-        Some(Action::Profile { action, name }) => {
+        CoreCommand::Guide { topic } => discover::guide(&topic, json)?,
+        CoreCommand::Capabilities => discover::describe(None, json)?,
+        CoreCommand::Schema { command } => discover::describe(Some(command), json)?,
+        CoreCommand::Profile { action, name } => {
             discover::profiles(cli.config_dir, action, name, json)?
         }
-        Some(Action::Update { check, yes }) => {
+        CoreCommand::Update { check, yes } => {
             if cli.non_interactive && !check && !yes {
                 return Err(invalid("非交互安装需要 --yes"));
             }
             update::run(check, yes, json)?
         }
-        Some(Action::Crc { algorithm, hex }) => {
+        CoreCommand::Crc { algorithm, hex } => {
             let data = wire::parse_hex(&hex).map_err(invalid)?;
             let value = wire::hex(&wire::checksum(&algorithm, &data).map_err(invalid)?);
             output(json, json!({"algorithm":algorithm,"hex":value}), &value)?;
         }
-        Some(Action::Search {
+        CoreCommand::Search {
             query,
             file,
             index,
             from_line,
             limit,
-        }) => {
+        } => {
             let mut hits = 0u64;
             let mut out = io::stdout().lock();
             scx_log_engine::search(
@@ -382,7 +406,7 @@ fn run(cli: Cli) -> Result<u8> {
                 events::emit("summary", json!({"completed":hits}), 0, "")?;
             }
         }
-        Some(Action::Index { file, output: path }) => {
+        CoreCommand::Index { file, output: path } => {
             let stats = scx_log_engine::build(&file, &path)?;
             output(
                 json,
@@ -390,21 +414,21 @@ fn run(cli: Cli) -> Result<u8> {
                 format!("{} 行，{} 字节", stats.lines, stats.bytes),
             )?;
         }
-        Some(Action::Ps) => background::list(cli.config_dir, json)?,
-        Some(Action::Close { id }) => {
+        CoreCommand::Ps => background::list(cli.config_dir, json)?,
+        CoreCommand::Close { id } => {
             background::control(cli.config_dir, &id, json!("close"), json)?
         }
-        Some(Action::Attach { id }) => background::logs(cli.config_dir, &id, 0, true, json)?,
-        Some(Action::Logs { id, tail, follow }) => {
+        CoreCommand::Attach { id } => background::logs(cli.config_dir, &id, 0, true, json)?,
+        CoreCommand::Logs { id, tail, follow } => {
             background::logs(cli.config_dir, &id, tail, follow, json)?
         }
-        Some(Action::Wait {
+        CoreCommand::Wait {
             session,
             expect,
             expect_regex,
             fail_on,
             timeout,
-        }) => {
+        } => {
             let request = args::Request {
                 expect,
                 expect_regex,
@@ -414,14 +438,14 @@ fn run(cli: Cli) -> Result<u8> {
             };
             return background::wait(cli.config_dir, &session, request, json);
         }
-        Some(Action::Rec {
+        CoreCommand::Rec {
             session,
             port,
             output: path,
             duration,
             split,
             max_bytes,
-        }) => {
+        } => {
             if let Some(id) = session {
                 let cmd = match (port.target.as_str(), path) {
                     ("start", Some(p)) => json!({"record":std::path::absolute(p)?}),
@@ -464,7 +488,7 @@ fn run(cli: Cli) -> Result<u8> {
                 format!("{} · {bytes} 字节，{files} 个文件", path.display()),
             )?;
         }
-        Some(Action::Doctor) => {
+        CoreCommand::Doctor => {
             let config = device::paths(cli.config_dir)?.0;
             let exe = std::env::current_exe()?;
             let mut v = version();
@@ -476,16 +500,14 @@ fn run(cli: Cli) -> Result<u8> {
             v["backgroundSessions"] = json!(true);
             output(json,v,format!("{}\n程序  {}\n配置  {}\n更新  https://github.com/{REPO}/releases\n签名  {}\n会话  直连、CLI 后台与桌面串口复用（cx ps --json）",version_text(),exe.display(),config.display(),update::enabled()))?;
         }
-        Some(Action::Ls { long, fixture, .. }) => {
+        CoreCommand::Ls { long, fixture, .. } => {
             device::list(cli.config_dir, fixture, long, json, false)?
         }
-        Some(Action::Info(port)) => {
+        CoreCommand::Info(port) => {
             device::Target::resolve(cli.config_dir, &port, false)?.info(json)?
         }
-        Some(Action::Cmd { action, name }) => {
-            device::commands(cli.config_dir, json, &action, name)?
-        }
-        Some(Action::Open(mut args)) => {
+        CoreCommand::Cmd { action, name } => device::commands(cli.config_dir, json, &action, name)?,
+        CoreCommand::Open(mut args) => {
             if args.speed.is_some() {
                 args.port.baud = args.speed
             }
@@ -494,14 +516,14 @@ fn run(cli: Cli) -> Result<u8> {
             }
             device::interactive(cli.config_dir, args.port, json)?;
         }
-        Some(Action::Send(args)) => return device::send(cli.config_dir, args, json),
-        Some(Action::Run {
+        CoreCommand::Send(args) => return device::send(cli.config_dir, args, json),
+        CoreCommand::Run {
             port,
             group,
             count,
             dry_run,
             request,
-        }) => {
+        } => {
             return device::group(
                 cli.config_dir,
                 port,
@@ -511,17 +533,6 @@ fn run(cli: Cli) -> Result<u8> {
                 request,
                 json,
             )
-        }
-        None if cli.json_v2 => discover::describe(None, true)?,
-        None if io::stdin().is_terminal()
-            && io::stdout().is_terminal()
-            && !json
-            && !cli.non_interactive =>
-        {
-            device::list(cli.config_dir, None, true, false, true)?
-        }
-        None => {
-            Cli::command().print_help().context("打印帮助失败")?;
         }
     }
     Ok(0)

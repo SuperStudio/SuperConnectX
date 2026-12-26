@@ -15,6 +15,21 @@
 | JSON 与错误 | [events.rs](../native/cx/cli/src/events.rs) 封装 v2 事件。旧 `--json` 的列表和逐行输出要分别回归。错误不能泄漏发送正文，写入量未知时不可报告为零 |
 | 交付与更新 | [版本筛选](../native/cx/core/src/releases.rs) 按版本和目标筛选附件，[update.rs](../native/cx/cli/src/update.rs) 检查托管状态和签名。[cx_release.py](../scripts/python/cx_release.py) 比较独立归档和桌面内置程序的字节 |
 
+## 命令解析与 Windows 启动回归
+
+在 Windows 调试构建中运行 `cx ps --json` 或 `cx guide agent --json`，旧实现会在进入命令处理前报主线程栈溢出。原因是 clap 构建父级和仪器命令时，两组大量的临时值同时占用栈空间。
+
+[args.rs](../native/cx/cli/src/args.rs) 的 `Action` 将仪器、调试台和常规命令作为同级分组逐组展开，上一组构造完成后即可释放栈帧。[main.rs](../native/cx/cli/src/main.rs) 的 `run` 分别交给 `instruments::run`、`run_bench` 和常规命令分支。用户仍直接输入 `cx script`、`cx dashboard` 等，帮助、补全、简写和参数说明沿用原有格式。
+
+给定 1 MiB 测试线程栈 → 构造全部命令并解析各组代表参数 → 有效调用成功，缺少必填模板的仪表盘命令返回参数错误。测试不执行命令，不访问设备。以下命令在仓库根目录运行，预期全部通过。
+
+```sh
+cargo test --locked --manifest-path native/cx/Cargo.toml -p scx-cli --bin cx top_level_commands_fit_one_mib_stack
+cargo test --locked --manifest-path native/cx/Cargo.toml -p scx-cli --test sharing
+```
+
+[sharing.rs](../native/cx/cli/tests/sharing.rs) 的 `desktop_session_can_preview_and_send_exact_bytes_without_reopening` 和 `agent_examples_parse_and_offline_samples_run_without_a_profile` 另起真实调试版进程，检验会话发现、预演和离线指南。两套测试均由 [CI](../.github/workflows/ci.yml) 的 `cx_release.py verify` 通过 `cargo test --workspace` 收集，本地可运行 `npm run verify:cx`。
+
 ## 共享仪器
 
 [仪器命令](../native/cx/cli/src/instruments.rs) 通过 `Action::Instruments` 展开到顶层。与桌面共用 Rust 解析、测量、任务和报告。默认启用 `scx-core/instruments`，只用录制模块的 [scx-capture](../native/capture/Cargo.toml) 关闭默认特性，以保持原锁文件和依赖边界。更改依赖后都要验证 `cargo check --locked --manifest-path native/capture/Cargo.toml` 和 `npm run verify:cx`。新套件包含 [test_cx.py](../scripts/python/test_cx.py) 的 `check_bench → check_instruments`，通过真实子进程和回环测试。见[调用链、场景和 CI 对照](示波与设备任务.md#实现与验收)。

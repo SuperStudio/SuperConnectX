@@ -27,12 +27,23 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Action>,
 }
+// clap 在调试构建中为各选项保留临时值。将仪器、调试台和常规命令放在同级，
+// 构造完一组即可释放其栈帧，避免父子命令同时占满 Windows 主线程栈。
+// flatten 保持命令行只有一层，帮助、补全和 schema 仍使用原命令名称及顺序。
 #[derive(Subcommand)]
 pub enum Action {
     #[command(flatten)]
     Instruments(crate::instruments::Command),
     /// 显示版本、架构、编译时间、提交及编译器
     Version,
+    #[command(flatten)]
+    Bench(BenchCommand),
+    #[command(flatten)]
+    Core(CoreCommand),
+}
+
+#[derive(Subcommand)]
+pub enum BenchCommand {
     /// 校验并执行 JSON 步骤，失败即停。--json-v2 输出逐步记录和汇总
     Script {
         #[command(flatten)]
@@ -134,6 +145,10 @@ pub enum Action {
         #[arg(long)]
         dry_run: bool,
     },
+}
+
+#[derive(Subcommand)]
+pub enum CoreCommand {
     /// 从标准输入 JSON 创建或替换串口连接、命令组。替换和删除需要 --yes
     Config {
         #[arg(value_parser=["profile","group"])]
@@ -441,6 +456,32 @@ fn size(s: &str) -> Result<u64, String> {
         ],
         false,
     )
+}
+
+#[test]
+fn top_level_commands_fit_one_mib_stack() {
+    use clap::CommandFactory;
+    // 在所有平台复现 Windows 调试版的启动栈预算。只解析参数，不读取配置或打开串口。
+    std::thread::Builder::new()
+        .name("cx-parse".into())
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let definition = Cli::command();
+            for args in [
+                &["ps", "--json"][..],
+                &["guide", "agent", "--json"],
+                &["script", "1", "steps.json", "--dry-run"],
+                &["dashboard", "sample.log", "--template", "rules.json"],
+            ] {
+                assert!(definition.find_subcommand(args[0]).is_some());
+                let parsed = Cli::try_parse_from(["cx"].iter().chain(args)).unwrap();
+                assert!(parsed.command.is_some());
+            }
+            assert!(Cli::try_parse_from(["cx", "dashboard", "sample.log"]).is_err());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 #[test]
