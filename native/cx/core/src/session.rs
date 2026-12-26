@@ -13,9 +13,27 @@ use std::{
 pub trait Link: Read {
     fn send_part(&mut self, data: &[u8]) -> io::Result<usize>;
     fn pending(&self) -> io::Result<u32>;
+    // 请求前仅调用一次。桌面端在此更换 RX 队列，短写后的检查不能再次清空队列。
+    fn begin_request(&mut self) -> io::Result<u32> {
+        self.pending()
+    }
     // 远端所有者可能已经写入，但在返回字节计数前结束。
     fn uncertain(&self) -> bool {
         false
+    }
+}
+impl<T: Link + ?Sized> Link for Box<T> {
+    fn send_part(&mut self, data: &[u8]) -> io::Result<usize> {
+        (**self).send_part(data)
+    }
+    fn pending(&self) -> io::Result<u32> {
+        (**self).pending()
+    }
+    fn begin_request(&mut self) -> io::Result<u32> {
+        (**self).begin_request()
+    }
+    fn uncertain(&self) -> bool {
+        (**self).uncertain()
     }
 }
 impl Link for Device {
@@ -93,7 +111,7 @@ fn transfer(
     mut wait: Wait<'_>,
 ) -> io::Result<Reply> {
     let mut buffer = [0; 4096];
-    let mut pending = port.pending()? as usize;
+    let mut pending = port.begin_request()? as usize;
     // 只排除本次发送之前已经排队的字节，不能在写后 flush 丢掉立即回包。
     while pending != 0 {
         let cap = pending.min(buffer.len());

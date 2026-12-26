@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "name": "通用设备 · 泵站监测",
+  "formats": [
+    {
+      "pattern": "^(?P<time>[0-9]+)\\s+(?P<level>[A-Z]+)\\s+\\[(?P<module>[^\\]]+)\\]\\s*(?P<message>.*)$",
+      "unit": "ms"
+    }
+  ],
+  "levels": { "I": "INFO", "W": "WARN", "E": "ERROR" },
+  "metrics": [
+    {
+      "name": "水温",
+      "pattern": "\\btemp=(?P<value>[^\\s,]+)",
+      "unit": "°C",
+      "low": 5,
+      "high": 80
+    },
+    {
+      "name": "水泵状态",
+      "type": "state",
+      "pattern": "\\bmode=(?P<value>[^\\s,]+)",
+      "states": { "0": "停止", "1": "运行", "2": "故障" },
+      "warnStates": ["2"]
+    },
+    {
+      "name": "管道压力",
+      "pattern": "\\bpressurePa=(?P<value>[^\\s,]+)",
+      "unit": "kPa",
+      "scale": 0.001
+    },
+    {
+      "name": "控制器版本",
+      "type": "text",
+      "pattern": "\\bversion=(?P<value>[^\\s,]+)"
+    }
+  ],
+  "rules": [
+    { "name": "begin", "pattern": "^begin job=(?P<id>[0-9]+)\\b" },
+    { "name": "done", "pattern": "^done job=(?P<id>[0-9]+)\\b" },
+    { "name": "alert", "levels": ["WARN", "ERROR"] }
+  ],
+  "timings": [
+    { "name": "job", "start": "begin", "end": "done", "limitMs": 250 }
+  ],
+  "rollbackMs": 1000,
+  "useBuiltin": true,
+  "redact": ["(?i)ticket=[^\\s,]+"]
+}

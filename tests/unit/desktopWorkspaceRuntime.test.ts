@@ -1,7 +1,6 @@
 import { computed, ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { serialFor } from '../../native/desktop/ui/serialPreferences.js'
-import { portLabel } from '../../native/desktop/ui/serialPorts.js'
 import { terminalFontSize } from '../../native/desktop/ui/shortcuts.js'
 import { workspaceState } from '../../native/desktop/ui/workspaceState.js'
 import {
@@ -15,7 +14,6 @@ import {
 import { createWorkspaceSessions } from '../../native/desktop/ui/workspaceSessions.js'
 import { selectWorkspaceTab } from '../../native/desktop/ui/workspaceTabs.js'
 import { createToolLabels, createWorkspaceTools } from '../../native/desktop/ui/workspaceTools.js'
-import { createWorkspaceMcpBridge, sessionSummary } from '../../native/desktop/ui/workspaceMcp.js'
 import { createFailureMonitor } from '../../native/desktop/ui/workspaceMonitor.js'
 import { runWorkspaceSmoke } from '../../native/desktop/ui/workspaceSmoke.js'
 
@@ -50,8 +48,7 @@ describe('工作区布局持久化', () => {
       restoreLayout,
       storage: { getItem: () => JSON.stringify(saved) },
       storageReady: ref(false),
-      message,
-      mcp: { restore: async () => undefined }
+      message
     })
     const layout = restoreLayout.mock.calls[0][0]
     expect(layout).toMatchObject({ selected: 1, previous: 0, pinned: 2, secondary: [2] })
@@ -68,7 +65,6 @@ describe('工作区布局持久化', () => {
     for (const raw of ['{', '{"tabs":[{"tool":"removed"}]}']) {
       const preserveLayout = ref(false)
       const storageReady = ref(false)
-      const mcp = { restore: vi.fn(async () => undefined) }
       await restoreWorkspace({
         invoke: async () => ({}),
         restoreShortcuts: vi.fn(),
@@ -78,12 +74,10 @@ describe('工作区布局持久化', () => {
         storage: { getItem: () => raw },
         storageReady,
         preserveLayout,
-        message: ref(''),
-        mcp
+        message: ref('')
       })
       expect(preserveLayout.value).toBe(true)
       expect(storageReady.value).toBe(true)
-      expect(mcp.restore).toHaveBeenCalledOnce()
     }
   })
 
@@ -137,7 +131,11 @@ describe('工作区布局持久化', () => {
     expect(saveWorkspaceLayout(storage, layout)).toBe(true)
     expect(storage.setItem).toHaveBeenCalledWith(workspaceStorageKey, JSON.stringify(layout))
 
-    const failing = { setItem: vi.fn(() => { throw Error('quota') }) }
+    const failing = {
+      setItem: vi.fn(() => {
+        throw Error('quota')
+      })
+    }
     expect(saveWorkspaceLayout(failing, layout)).toBe(false)
   })
 
@@ -195,7 +193,12 @@ describe('工作区布局持久化', () => {
     let sequence = 0
     const add = vi.fn(() => {
       sequence++
-      tabs.value.push({ key: sequence, id: String(sequence), title: '回环', connectionType: 'loop' })
+      tabs.value.push({
+        key: sequence,
+        id: String(sequence),
+        title: '回环',
+        connectionType: 'loop'
+      })
       selected.value = sequence
       return true
     })
@@ -266,7 +269,10 @@ describe('工作区布局持久化', () => {
       panels: new Map(),
       nextTick: vi.fn()
     }
-    await applyWorkspaceLayout(workspaceState({ tabs: [{ endpoint: { kind: 'loop' } }] }, { doc: '使用说明' }), ctx)
+    await applyWorkspaceLayout(
+      workspaceState({ tabs: [{ endpoint: { kind: 'loop' } }] }, { doc: '使用说明' }),
+      ctx
+    )
     await applyWorkspaceLayout(null, ctx)
     expect(add).not.toHaveBeenCalled()
     expect(toolTab).not.toHaveBeenCalled()
@@ -274,7 +280,7 @@ describe('工作区布局持久化', () => {
     expect(ctx.selected.value).toBe(9)
   })
 
-  it('恢复入口读取旧版偏好并在持久化状态损坏时提示，不阻塞 MCP 启动', async () => {
+  it('恢复入口读取旧版偏好并在持久化状态损坏时提示', async () => {
     const tools = { doc: '使用说明' }
     const saved = workspaceState(
       { tabs: [{ endpoint: { kind: 'loop' }, fixed: true }], selected: 0 },
@@ -288,7 +294,6 @@ describe('工作区布局持久化', () => {
     const storageReady = ref(false)
     const message = ref('')
     const invoke = vi.fn(() => Promise.resolve({ shortcuts: [{ action: 'Tab:close' }] }))
-    const mcp = { restore: vi.fn(() => Promise.resolve()) }
 
     await restoreWorkspace({
       invoke,
@@ -298,8 +303,7 @@ describe('工作区布局持久化', () => {
       restoreLayout,
       storage,
       storageReady,
-      message,
-      mcp
+      message
     })
 
     expect(invoke).toHaveBeenCalledWith('legacy_preferences')
@@ -309,7 +313,6 @@ describe('工作区布局持久化', () => {
     expect(JSON.stringify(restoreLayout.mock.calls[0][0])).toBe(JSON.stringify(expected))
     expect(storageReady.value).toBe(true)
     expect(message.value).toBe('')
-    expect(mcp.restore).toHaveBeenCalledTimes(1)
   })
 
   it('旧版偏好失败时回退空配置，布局 JSON 或恢复过程异常时给出提示', async () => {
@@ -319,7 +322,6 @@ describe('工作区布局持久化', () => {
     const restoreLayout = vi.fn(() => Promise.resolve())
     const storageReady = ref(false)
     const message = ref('')
-    const mcp = { restore: vi.fn(() => Promise.resolve()) }
     await restoreWorkspace({
       invoke,
       restoreShortcuts,
@@ -328,8 +330,7 @@ describe('工作区布局持久化', () => {
       restoreLayout,
       storage: { getItem: () => '{bad json' },
       storageReady,
-      message,
-      mcp
+      message
     })
     expect(restoreShortcuts).toHaveBeenCalledWith(undefined)
     expect(sidebar.value.restore).toHaveBeenCalledWith({})
@@ -347,41 +348,9 @@ describe('工作区布局持久化', () => {
       restoreLayout: restoreLayoutFail,
       storage: { getItem: () => null },
       storageReady: ref(false),
-      message: message2,
-      mcp: { restore: vi.fn(() => Promise.resolve()) }
+      message: message2
     })
     expect(message2.value).toBe('无法读取工作区布局')
-  })
-
-  it('MCP 恢复失败异步写入提示，不等待启动完成', async () => {
-    let rejectMcp
-    const mcp = {
-      restore: vi.fn(
-        () =>
-          new Promise((_, reject) => {
-            rejectMcp = reject
-          })
-      )
-    }
-    const message = ref('')
-    const storageReady = ref(false)
-    await restoreWorkspace({
-      invoke: vi.fn(() => Promise.resolve({})),
-      restoreShortcuts: vi.fn(),
-      sidebar: { value: { restore: vi.fn(() => Promise.resolve()) } },
-      tools: {},
-      restoreLayout: vi.fn(() => Promise.resolve()),
-      storage: { getItem: () => null },
-      storageReady,
-      message,
-      mcp
-    })
-    expect(storageReady.value).toBe(true)
-    expect(message.value).toBe('')
-    rejectMcp(Error('mcp down'))
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(message.value).toBe('MCP 启动失败，Error: mcp down')
   })
 })
 
@@ -926,9 +895,19 @@ describe('工作区标签会话生命周期', () => {
     const { tabs, selected, pinned, fixed, sessions, panels } = ctx
     const tools = createToolLabels()
     ctx.select.mockImplementation((key) => selectWorkspaceTab(ctx, key))
-    const { toolTab } = createWorkspaceTools({ ...ctx, tools, translate: (_, fallback) => fallback })
+    const { toolTab } = createWorkspaceTools({
+      ...ctx,
+      tools,
+      translate: (_, fallback) => fallback
+    })
     const layoutCtx = {
-      ...ctx, tools, toolTab, add: sessions.add, profiles: ref([]), direction: ref('row'), ratio: ref(0.5)
+      ...ctx,
+      tools,
+      toolTab,
+      add: sessions.add,
+      profiles: ref([]),
+      direction: ref('row'),
+      ratio: ref(0.5)
     }
     for (let i = 1; i <= 3; i++) {
       sessions.add(false)
@@ -1008,342 +987,19 @@ describe('工作区标签会话生命周期', () => {
   })
 })
 
-describe('工作区 MCP 桥接与后台断线检查', () => {
-  it('公开会话摘要区分串口、网络、回环与所有权', () => {
-    const panels = new Map()
-    panels.set(1, { snapshot: () => ({ endpoint: { kind: 'serial', name: '/dev/cu.a' } }) })
-    panels.set(2, {
-      snapshot: () => ({ endpoint: { kind: 'tcp', host: '127.0.0.1', port: 9000 } })
-    })
-    panels.set(3, { snapshot: () => ({ endpoint: { kind: 'loop' } }) })
-
-    expect(
-      sessionSummary(
-        { key: 1, session: 9, connectionType: 'serial', comName: '/dev/cu.a', aiSession: 9 },
-        panels
-      )
-    ).toEqual({
-      sessionId: '9',
-      connectionType: 'serial',
-      name: portLabel('/dev/cu.a'),
-      endpoint: '/dev/cu.a',
-      owner: 'ai',
-      state: 'connected'
-    })
-    expect(
-      sessionSummary({ key: 2, session: 10, connectionType: 'tcp', label: '服务器' }, panels)
-    ).toMatchObject({ name: '服务器', endpoint: '127.0.0.1:9000', owner: 'user' })
-    expect(
-      sessionSummary({ key: 3, session: 11, connectionType: 'loop', title: '回环' }, panels)
-    ).toMatchObject({ name: '回环', endpoint: 'loop', owner: 'user' })
-  })
-
-  function mcpSetup(overrides = {}) {
-    const tabs = ref([])
-    const selected = ref(1)
-    const profiles = ref([])
-    const storageReady = ref(true)
-    const devices = ref([{ path: '/dev/cu.a' }])
-    const portsMonitor = {
-      devices,
-      refresh: vi.fn(async () => devices.value)
-    }
-    const panels = new Map()
-    let sequence = 0
-    const add = vi.fn(() => {
-      sequence++
-      tabs.value.push({
-        key: sequence,
-        id: String(sequence),
-        title: '回环',
-        connectionType: 'loop',
-        locked: false
-      })
-      return true
-    })
-    const remove = vi.fn(async () => {})
-    const nextTick = vi.fn(() => Promise.resolve())
-    const bridge = createWorkspaceMcpBridge({
-      nextTick,
-      tabs,
-      terminals: computed(() => tabs.value.filter((t) => !t.tool)),
-      selected,
-      panels,
-      profiles,
-      portsMonitor,
-      storageReady,
-      add,
-      remove,
-      ...overrides
-    })
-    return {
-      tabs,
-      selected,
-      profiles,
-      storageReady,
-      devices,
-      portsMonitor,
-      panels,
-      add,
-      remove,
-      nextTick,
-      bridge
-    }
-  }
-
-  it('列出已连接会话并报告存储未就绪', () => {
-    const ctx = mcpSetup()
-    const connected = { key: 1, session: 5, connectionType: 'loop', connected: true, title: '回环' }
-    const offline = { key: 2, session: 6, connectionType: 'loop', connected: false }
-    ctx.tabs.value = [connected, offline, { key: 3, tool: true }]
-    ctx.panels.set(1, { snapshot: () => ({ endpoint: { kind: 'loop' } }) })
-    expect(ctx.bridge.list()).toEqual([
-      {
-        sessionId: '5',
-        connectionType: 'loop',
-        name: '回环',
-        endpoint: 'loop',
-        owner: 'user',
-        state: 'connected'
-      }
-    ])
-    ctx.storageReady.value = false
-    expect(ctx.bridge.testing()).toBe(true)
-    ctx.storageReady.value = true
-    expect(ctx.bridge.testing()).toBe(false)
-  })
-
-  it('已保存连接校验类型、端口存在性和刷新期间配置变化', async () => {
-    const ctx = mcpSetup()
-    await expect(ctx.bridge.startSaved('missing', () => true)).rejects.toThrow(
-      'Saved connection not found'
-    )
-    ctx.profiles.value = [
-      { id: 'dup', label: 'A', endpoint: { kind: 'loop' } },
-      { id: 'dup', label: 'B', endpoint: { kind: 'loop' } }
-    ]
-    await expect(ctx.bridge.startSaved('dup', () => true)).rejects.toThrow(
-      'Saved connection not found'
-    )
-
-    ctx.profiles.value = [
-      { id: 'ftp', label: 'FTP', endpoint: { kind: 'ftp' } },
-      { id: 'ssh', label: 'SSH', endpoint: { kind: 'ssh', host: 'h', port: 22 } }
-    ]
-    await expect(ctx.bridge.startSaved('ftp', () => true)).rejects.toThrow(
-      'Open FTP from the desktop'
-    )
-    await expect(ctx.bridge.startSaved('ssh', () => true)).rejects.toThrow(
-      'SSH requires user authentication'
-    )
-
-    ctx.profiles.value = [
-      { id: 'serial', label: '串口', endpoint: { kind: 'serial', name: '/dev/cu.missing' } }
-    ]
-    await expect(ctx.bridge.startSaved('serial', () => true)).rejects.toThrow('Port not found')
-    expect(ctx.portsMonitor.refresh).toHaveBeenCalledTimes(1)
-
-    const profile = { id: 'serial', label: '串口', endpoint: { kind: 'serial', name: '/dev/cu.a' } }
-    ctx.profiles.value = [profile]
-    ctx.portsMonitor.refresh.mockImplementationOnce(async () => {
-      ctx.profiles.value = []
-      return ctx.devices.value
-    })
-    await expect(ctx.bridge.startSaved('serial', () => true)).rejects.toThrow(
-      'Saved connection changed'
-    )
-
-    ctx.profiles.value = [profile]
-    ctx.portsMonitor.refresh.mockResolvedValue(ctx.devices.value)
-    await expect(ctx.bridge.startSaved('serial', () => false)).rejects.toThrow(
-      'Saved connection changed'
-    )
-
-    const start = vi.spyOn(ctx.bridge, 'start').mockResolvedValue('started')
-    const valid = vi.fn(() => true)
-    await expect(ctx.bridge.startSaved('serial', valid)).resolves.toBe('started')
-    expect(start).toHaveBeenCalledWith('/dev/cu.a', null, valid, profile)
-  })
-
-  it('MCP 启动拒绝占用端口、超限、未授权并在结束时清理临时标签', async () => {
-    const locked = mcpSetup()
-    locked.tabs.value.push({ key: 5, id: '5', comName: '/dev/cu.a', locked: true })
-    await expect(locked.bridge.start('/dev/cu.a', null, () => true)).rejects.toThrow(
-      'Port already in use'
-    )
-    expect(locked.add).not.toHaveBeenCalled()
-
-    const opening = mcpSetup()
-    opening.tabs.value.push({ key: 6, id: '6', openingPath: '/dev/cu.a' })
-    await expect(opening.bridge.start('/dev/cu.a', null, () => true)).rejects.toThrow(
-      'Port already in use'
-    )
-
-    const full = mcpSetup()
-    full.add.mockReturnValueOnce(false)
-    await expect(full.bridge.start('/dev/cu.a', null, () => true)).rejects.toThrow(
-      'Session limit reached'
-    )
-    expect(full.add).toHaveBeenCalledWith(false)
-    full.selected.value = 0
-    full.add.mockReturnValueOnce(false)
-    await expect(full.bridge.start(null, null, () => true, { endpoint: { kind: 'loop' } })).rejects.toThrow(
-      'Session limit reached'
-    )
-    expect(full.add).toHaveBeenLastCalledWith(true)
-
-    const denied = mcpSetup()
-    const deniedPanel = { openProfile: vi.fn() }
-    denied.panels.set(1, deniedPanel)
-    await expect(denied.bridge.start('/dev/cu.a', 9600, () => false)).rejects.toThrow(
-      'MCP permission denied'
-    )
-    expect(deniedPanel.openProfile).not.toHaveBeenCalled()
-    expect(denied.tabs.value[0].openingPath).toBeNull()
-    expect(denied.remove).toHaveBeenCalledWith(denied.tabs.value[0])
-
-    const failed = mcpSetup()
-    failed.panels.set(1, { openProfile: vi.fn(() => Promise.reject(Error('dial failed'))) })
-    await expect(failed.bridge.start('/dev/cu.a', null, () => true)).rejects.toThrow('dial failed')
-    expect(failed.tabs.value[0].openingPath).toBeNull()
-    expect(failed.remove).toHaveBeenCalledTimes(1)
-
-    const lockedOnFailure = mcpSetup()
-    lockedOnFailure.panels.set(1, {
-      openProfile: vi.fn(async () => {
-        lockedOnFailure.tabs.value[0].locked = true
-        throw Error('写日志失败')
-      })
-    })
-    await expect(lockedOnFailure.bridge.start('/dev/cu.a', null, () => true)).rejects.toThrow(
-      '写日志失败'
-    )
-    expect(lockedOnFailure.tabs.value[0].openingPath).toBeNull()
-    expect(lockedOnFailure.remove).not.toHaveBeenCalled()
-
-    const notConnected = mcpSetup()
-    notConnected.panels.set(1, {
-      openProfile: vi.fn(() => Promise.resolve()),
-      snapshot: vi.fn(() => ({ endpoint: { kind: 'serial' } }))
-    })
-    await expect(notConnected.bridge.start('/dev/cu.a', null, () => true)).rejects.toThrow(
-      'Port connection failed'
-    )
-    expect(notConnected.remove).toHaveBeenCalledTimes(1)
-  })
-
-  it('MCP 启动成功写入应用所有权并保留已锁定会话', async () => {
-    const ctx = mcpSetup()
-    const panel = {
-      openProfile: vi.fn(async () => {
-        const tab = ctx.tabs.value[0]
-        tab.connected = true
-        tab.locked = true
-        tab.session = 44
-        tab.comName = '/dev/cu.a'
-      }),
-      snapshot: vi.fn(() => ({ endpoint: { kind: 'serial', name: '/dev/cu.a' } }))
-    }
-    ctx.panels.set(1, panel)
-    const summary = await ctx.bridge.start('/dev/cu.a', 115200, () => true)
-    expect(panel.openProfile).toHaveBeenCalledWith({
-      endpoint: expect.objectContaining({ kind: 'serial', name: '/dev/cu.a', baud: 115200 }),
-      history: undefined
-    })
-    expect(ctx.tabs.value[0].aiSession).toBe(44)
-    expect(ctx.tabs.value[0].openingPath).toBeNull()
-    expect(ctx.remove).not.toHaveBeenCalled()
-    expect(summary).toMatchObject({
-      sessionId: '44',
-      connectionType: 'loop',
-      owner: 'ai',
-      name: portLabel('/dev/cu.a')
-    })
-
-    const profile = {
-      label: 'SSH 配置',
-      history: 1000,
-      endpoint: { kind: 'ssh', host: 'h', port: 22, user: 'u' }
-    }
-    const saved = mcpSetup()
-    const savedPanel = {
-      openProfile: vi.fn(async () => {
-        const tab = saved.tabs.value[0]
-        tab.connected = true
-        tab.locked = true
-        tab.session = 45
-      }),
-      snapshot: vi.fn(() => ({ endpoint: { ...profile.endpoint } }))
-    }
-    saved.panels.set(1, savedPanel)
-    const savedSummary = await saved.bridge.start(null, 0, () => true, profile)
-    expect(savedPanel.openProfile).toHaveBeenCalledWith({
-      endpoint: { ...profile.endpoint },
-      history: 1000
-    })
-    expect(saved.tabs.value[0].label).toBe('SSH 配置')
-    expect(savedSummary).toMatchObject({ sessionId: '45', name: 'SSH 配置', owner: 'ai' })
-  })
-
-  it('MCP 停止只移除 AI 创建且关闭成功的未锁定标签', async () => {
-    const missing = mcpSetup()
-    await expect(missing.bridge.stop(99)).rejects.toThrow('Session not found')
-
-    const stopped = mcpSetup()
-    const aiTab = { key: 1, id: '1', session: 7, aiSession: 7, locked: false }
-    stopped.tabs.value = [aiTab]
-    const close = vi.fn(() => Promise.resolve(true))
-    stopped.panels.set(1, { closeSession: close })
-    await expect(stopped.bridge.stop(7)).resolves.toBe(true)
-    expect(close).toHaveBeenCalledWith(7)
-    expect(stopped.remove).toHaveBeenCalledWith(aiTab)
-    expect(stopped.nextTick).toHaveBeenCalledTimes(1)
-
-    const userTab = { key: 1, id: '1', session: 8, aiSession: null, locked: false }
-    const userCtx = mcpSetup()
-    userCtx.tabs.value = [userTab]
-    userCtx.panels.set(1, { closeSession: vi.fn(() => Promise.resolve(true)) })
-    await expect(userCtx.bridge.stop(8)).resolves.toBe(true)
-    expect(userCtx.remove).not.toHaveBeenCalled()
-
-    const closeFailed = mcpSetup()
-    const failedTab = { key: 1, id: '1', session: 9, aiSession: 9, locked: false }
-    closeFailed.tabs.value = [failedTab]
-    closeFailed.panels.set(1, { closeSession: vi.fn(() => Promise.resolve(false)) })
-    await expect(closeFailed.bridge.stop(9)).resolves.toBe(false)
-    expect(closeFailed.remove).not.toHaveBeenCalled()
-
-    const relocked = mcpSetup()
-    const relockedTab = { key: 1, id: '1', session: 10, aiSession: 10, locked: false }
-    relocked.tabs.value = [relockedTab]
-    relocked.panels.set(1, {
-      closeSession: vi.fn(async () => {
-        relockedTab.locked = true
-        return true
-      })
-    })
-    await expect(relocked.bridge.stop(10)).resolves.toBe(true)
-    expect(relocked.remove).not.toHaveBeenCalled()
-
-    const rejected = mcpSetup()
-    const errorTab = { key: 1, id: '1', session: 11, aiSession: 11, locked: false }
-    rejected.tabs.value = [errorTab]
-    rejected.panels.set(1, { closeSession: vi.fn(() => Promise.reject(Error('close failed'))) })
-    await expect(rejected.bridge.stop(11)).rejects.toThrow('close failed')
-    expect(rejected.nextTick).not.toHaveBeenCalled()
-    expect(rejected.remove).not.toHaveBeenCalled()
-  })
-
+describe('工作区后台断线检查', () => {
   it('后台失败检查串行执行、匹配会话并在完成后恢复检查状态', async () => {
     const terminals = ref([{ key: 1, session: 10 }])
     const handleFailure = vi.fn(() => Promise.resolve())
     const panels = new Map([[1, { handleFailure }]])
     const setMessage = vi.fn()
-    const invoke = vi.fn(() => Promise.resolve([
-      { type: 'rotated', id: 10 },
-      { type: 'failed', id: 10, reason: '设备断开' },
-      { type: 'failed', id: 99, reason: '未知' }
-    ]))
+    const invoke = vi.fn(() =>
+      Promise.resolve([
+        { type: 'rotated', id: 10 },
+        { type: 'failed', id: 10, reason: '设备断开' },
+        { type: 'failed', id: 99, reason: '未知' }
+      ])
+    )
     const monitor = createFailureMonitor({ invoke, terminals, panels, setMessage })
 
     await monitor.check()

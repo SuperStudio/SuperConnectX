@@ -2,7 +2,7 @@
 
 新脚本推荐使用随 2.x 安装的 [cx](cx命令行.md)。下文只适用于仍调用 `scx-capture` 的旧脚本。
 
-桌面端照常使用。需要在关闭桌面后继续记录设备输出时，在独立终端启动 `scx-capture`。它直接读取一个串口并写入原始字节，不依赖 Electron、MCP 或网络服务。桌面端不会接管这个进程，也不会把已有连接自动转交给它。
+桌面端照常使用。需要在关闭桌面后继续记录设备输出时，在独立终端启动 `scx-capture`。它直接读取一个串口并写入原始字节，不依赖 Electron 或网络服务。桌面端不会接管这个进程，也不会把已有连接自动转交给它。
 
 macOS 和 Linux 上，`cx` 和桌面端可用本机 COM 编号。独立采集程序请传入悬停提示中的真实设备路径。Windows 仍使用系统 COM 号。
 
@@ -23,7 +23,7 @@ scx-capture --help
 
 ## 记录一个串口
 
-先断开桌面或 MCP 中使用同一串口的会话。在 macOS 上填写真实设备路径，不能使用侧栏中的 COM 显示别名。Linux 可用 `/dev/ttyUSB0`，Windows 可用 `COM3`。按实际设备修改端口和波特率。
+先断开桌面或 CLI 中使用同一串口的会话。在 macOS 上填写真实设备路径，不能使用侧栏中的 COM 显示别名。Linux 可用 `/dev/ttyUSB0`，Windows 可用 `COM3`。按实际设备修改端口和波特率。
 
 ```bash
 scx-capture record --port /dev/cu.usbserial-01 --baud 115200 --output device.bin --seconds 300 --split-bytes 10485760

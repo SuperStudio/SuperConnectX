@@ -14,18 +14,18 @@ import { invokeDesktop } from '../../native/desktop/ui/desktopCommands'
 afterEach(() => vi.unstubAllGlobals())
 
 describe('桌面命令静态契约', () => {
-  it('契约、Rust 注册表和 UI 调用字面量覆盖同一组 56 个命令', () => {
+  it('契约、Rust 注册表和 UI 调用字面量覆盖同一组 47 个命令', () => {
     const rust = extractRustCommands(readFileSync('native/desktop/src/main.rs', 'utf8'))
     const contract = extractContractCommands(
       readFileSync('native/desktop/ui/desktopCommands.ts', 'utf8')
     )
     const ui = scanDesktopUiCommands()
 
-    expect(rust).toHaveLength(56)
-    expect(contract).toHaveLength(56)
+    expect(rust).toHaveLength(47)
+    expect(contract).toHaveLength(47)
     expect(new Set(contract)).toEqual(new Set(rust))
     expect(new Set(ui)).toEqual(new Set(rust))
-    expect(new Set(ui).size).toBe(56)
+    expect(new Set(ui).size).toBe(47)
     expect(contract).toContain('encoded_length')
     expect(contract).toEqual(expect.arrayContaining(['lab_feed', 'lab_step', 'lab_tool']))
     expect(contract).toContain('serial_preferences')
@@ -150,10 +150,10 @@ describe('invokeDesktop 桥接转发', () => {
     await expect(invokeDesktop('resources')).resolves.toBe(usage)
     expect(invoke.mock.calls[0]).toEqual(['resources'])
 
-    const fingerprint = vi.fn(async () => 'SHA256:abc')
+    const fingerprint = vi.fn(async () => 'SHA247:abc')
     vi.stubGlobal('window', { __TAURI__: { core: { invoke: fingerprint } } })
     await expect(invokeDesktop('ssh_fingerprint', { host: '127.0.0.1', port: 22 })).resolves.toBe(
-      'SHA256:abc'
+      'SHA247:abc'
     )
     expect(fingerprint).toHaveBeenCalledWith('ssh_fingerprint', { host: '127.0.0.1', port: 22 })
   })

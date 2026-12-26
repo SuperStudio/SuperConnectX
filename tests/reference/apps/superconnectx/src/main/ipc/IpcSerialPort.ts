@@ -37,7 +37,7 @@ export default class IpcSerialPort {
   async listSerialPorts(logResult: boolean = true): Promise<object[]> {
     if (this.closing) return []
     try {
-      // 热插拔、侧栏和 MCP 同时刷新时共用一次原生枚举，退出时等待回调完成。
+      // 热插拔和侧栏同时刷新时共用一次原生枚举，退出时等待回调完成。
       this.pendingList ??= SerialPort.list().finally(() => { this.pendingList = undefined })
       const ports = await this.pendingList
       if (this.closing) return []

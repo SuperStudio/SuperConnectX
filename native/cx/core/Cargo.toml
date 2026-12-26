@@ -4,7 +4,16 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+default = ["instruments", "local-sessions"]
+local-sessions = ["dep:base64", "dep:rustix", "dep:uds_windows", "dep:dirs"]
+instruments = ["dep:regex", "dep:chrono", "dep:zip"]
+
 [dependencies]
+base64 = { version = "0.22", optional = true }
+regex = { version = "1", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
+zip = { version = "2.6.1", default-features = false, features = ["deflate"], optional = true }
 anyhow = "1"
 semver = "1"
 encoding_rs = "0.8"
@@ -16,5 +25,10 @@ tempfile = "3"
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"], optional = true }
+
 [target.'cfg(windows)'.dependencies]
+dirs = { version = "7", optional = true }
+uds_windows = { version = "1.2.1", optional = true }
 windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Devices_Communication"] }

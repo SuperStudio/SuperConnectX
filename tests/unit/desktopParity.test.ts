@@ -63,7 +63,7 @@ it('长列表按可见空间上下翻转，并为窄窗口、滚动和筛选留�
 it('设置开放清单与迁移差异表一致', () => {
   const missing = SETTINGS_INDEX.filter((item) => !enabled(item.id)).map((item) => item.id)
   expect(missing).toEqual([])
-  expect(SETTINGS_INDEX).toHaveLength(66)
+  expect(SETTINGS_INDEX).toHaveLength(53)
   expect(
     SETTINGS_INDEX.filter((item) => item.group === 'notifications.general').map(
       (item) => item.settingKey

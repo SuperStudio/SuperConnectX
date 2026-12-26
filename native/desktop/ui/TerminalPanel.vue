@@ -270,6 +270,8 @@ const {
   logMode,
   payload,
   preview,
+  showPreview,
+  detail,
   serialValue,
   selectSerial,
   updateSerial,
@@ -466,6 +468,7 @@ defineExpose({
     if (allowHistory.value) send.storeHistory(rows, favorites)
   },
   fill: send.fillPreset,
+  scriptFromPresets: send.scriptFromPresets,
   rx,
   tx,
   summary,
@@ -1192,9 +1195,18 @@ defineExpose({
             </div>
           </div>
           <div class="send-actions">
-            <span v-if="!hex && !preview.error" class="byte-count">
-              {{ preview.bytes == null ? '…' : preview.bytes + ' B' }}
-            </span>
+            <div class="preview-actions">
+              <button
+                v-if="!['ssh', 'telnet'].includes(kind)"
+                type="button"
+                class="scx-button preview-toggle"
+                :aria-pressed="showPreview"
+                @click="showPreview = !showPreview"
+              >预览</button>
+              <span v-if="!hex && !preview.error" class="byte-count">
+                {{ preview.bytes == null ? '…' : preview.bytes + ' B' }}
+              </span>
+            </div>
             <button
               type="button"
               class="scx-button primary btn-primary send-btn"
@@ -1204,6 +1216,13 @@ defineExpose({
               <el-icon><Promotion /></el-icon>{{ message('send') }}
             </button>
           </div>
+        </div>
+        <div v-if="showPreview && !['ssh','telnet'].includes(kind) && input.trim() && !preview.error" class="preview-wire">
+          <template v-if="detail?.hex">
+            <div>{{ detail.bytes }} B　行尾 {{ newline ? ending : '无' }}　校验 {{hex && crcEnabled ? payload?.checksum : '无'}}</div>
+            <div>HEX　{{ detail.hex }}</div><div>ASCII　{{ detail.ascii }}</div>
+          </template>
+          <span v-else>{{ detail?.error || '正在编码…' }}</span>
         </div>
         <div v-if="preview.error" class="send-error" role="status">{{ preview.error }}</div>
         <div v-if="hex" class="crc-bar">
@@ -1282,6 +1301,21 @@ defineExpose({
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
+}
+.preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.preview-wire {
+  max-height: 96px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  padding: 5px 8px;
+  background: var(--bg-secondary);
+  font: 12px/1.55 ui-monospace, Menlo, monospace;
 }
 .byte-count, .retry-countdown {
   font-size: 12px;

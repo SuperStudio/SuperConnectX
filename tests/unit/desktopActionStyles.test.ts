@@ -222,7 +222,7 @@ it('设置相关页面通过共享类名复用毛玻璃且不保留旧主题覆�
       expect(source, legacy).not.toContain(legacy)
   }
   expect(settingsPage).toMatch(
-    /<el-switch\s+class="terminal-switch"\s+v-model="mcpSettings\.refreshTokenOnRestart"/
+    /<el-switch\s+v-model="settings\.autoCheckUpdate"\s+class="terminal-switch"/
   )
   expect(jsonView).toContain('--action-face: var(--action-danger)')
   expect(jsonView).toContain('background: rgb(var(--action-face) / var(--action-face-alpha))')

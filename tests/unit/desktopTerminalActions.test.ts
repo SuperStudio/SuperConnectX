@@ -6,6 +6,7 @@ import {
   decodeHistory,
   buildHex,
   sendOptions,
+  presetSteps,
   createLoop,
   nextFrameDelay,
   defaultPort,
@@ -223,4 +224,21 @@ it('同一份接收快照可反复切换 HEX、国标和单字节显示', () => 
   expect(decodeHistory(bytes, 'latin1')).toBe('ÖÐ')
   expect(decodeHistory(bytes, 'ascii')).toBe('��')
   expect(decodeHistory(bytes, 'utf16le')).toBe('탖')
+})
+
+it('快捷组合沿用已选行尾与校验，HEX 固化后不会再追加，非法输入阻止整组生成', () => {
+  const defaults = { hex: false, newline: true, ending: 'CRLF', crcMethod: 'CRC-16/MODBUS' }
+  const binary = { command: '41', hexMode: true, appendNewline: true, appendCrc: true }
+  expect(presetSteps([{ command: 'AT', delay: 250 }, binary], defaults, checkData)).toEqual([
+    { send: 'AT', eol: 'crlf', delayMs: 250 },
+    {
+      send: '410D0A' + checkData(defaults.crcMethod, '410D0A').hexResult,
+      hex: true,
+      eol: 'none',
+      delayMs: 0
+    }
+  ])
+  expect(() => presetSteps([binary, { command: 'F', hexMode: true }], defaults, checkData)).toThrow(
+    'HEX'
+  )
 })

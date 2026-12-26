@@ -129,6 +129,26 @@ pub fn feed_versions(repo: &str, text: &str, current: &Version) -> Vec<Version> 
 }
 
 #[test]
+fn preview_upgrades_to_stable_once_for_desktop_and_cli() {
+    let preview = Version::parse("2.0.0-11").unwrap();
+    let stable = Version::parse("2.0.0").unwrap();
+    let index = br#"{"stable":{"version":"2.0.0","releaseTag":"v2.0.0"},"preview":{"version":"2.0.0-11","releaseTag":"v2.0.0-11"}}"#;
+    assert_eq!(
+        index_candidate(index, &preview).unwrap()["version"],
+        "2.0.0"
+    );
+    assert!(index_candidate(index, &stable).is_none());
+    for target in ["darwin-arm64.dmg", "darwin-arm64-cli.tar.gz"] {
+        let rows = [
+            json!({"draft":false, "prerelease":false, "tag_name":"v2.0.0",
+            "assets":[{"name":format!("SuperConnectX-v2.0.0-{target}"),"size":1}]}),
+        ];
+        assert_eq!(select(&rows, &preview, target).unwrap()["version"], "2.0.0");
+    }
+    assert!(!accepts(&stable, &Version::parse("2.0.1-1").unwrap()));
+}
+
+#[test]
 fn joint_release_index_preserves_independent_versions_and_channels() {
     let current = Version::parse("2.0.0").unwrap();
     let preview = Version::parse("2.0.0-12").unwrap();

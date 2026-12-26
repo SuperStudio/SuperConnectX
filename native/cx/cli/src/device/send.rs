@@ -83,7 +83,7 @@ pub fn send(root: Option<PathBuf>, args: Send, json: bool) -> Result<u8> {
         false,
     )?;
     let plan = Plan {
-        requested: &args.port.target,
+        requested: args.session.as_deref().unwrap_or(&args.port.target),
         steps: vec![step],
         count: args.count.get(),
         group: false,
@@ -92,6 +92,10 @@ pub fn send(root: Option<PathBuf>, args: Send, json: bool) -> Result<u8> {
         dry: args.dry_run,
         request: args.request,
     };
+    // 复用会话的预演只取设置，不得申请写租约或进入 connected 实发分支。
+    if plan.dry {
+        return plan.execute(target);
+    }
     if let Some((_, mut link)) = remote {
         link.acquire()?;
         return plan.connected(target, &mut link);

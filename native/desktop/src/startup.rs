@@ -1,9 +1,8 @@
-//! 兼容 Electron 的启动参数。测试进程不继承本机覆盖值，端口覆盖也不落盘。
+//! 兼容 Electron 的启动参数。测试进程不继承本机覆盖值。
 use std::path::PathBuf;
 #[derive(Default)]
 pub struct Startup {
     pub dir: Option<PathBuf>,
-    pub port: Option<u16>,
     instance: u32,
 }
 fn parse(
@@ -17,14 +16,6 @@ fn parse(
             .or_else(|| env(key))
             .filter(|s| !s.is_empty())
     };
-    let port = option("--mcp-port=", "SCX_MCP_PORT")
-        .map(|s| {
-            s.parse::<u16>()
-                .ok()
-                .filter(|n| *n >= 1024)
-                .ok_or("MCP 端口应为 1024 至 65535")
-        })
-        .transpose()?;
     let instance = option("--instance-index=", "SCX_INSTANCE_INDEX")
         .map(|s| s.parse().map_err(|_| "实例编号应为非负整数"))
         .transpose()?
@@ -35,11 +26,7 @@ fn parse(
     if dir.as_ref().is_some_and(|p| !p.is_absolute()) {
         return Err("SCX_USER_DATA_DIR 需要绝对路径".into());
     }
-    Ok(Startup {
-        port,
-        instance,
-        dir,
-    })
+    Ok(Startup { instance, dir })
 }
 
 pub fn options() -> &'static Startup {
@@ -79,23 +66,24 @@ impl Startup {
 #[test]
 fn overrides() {
     let env = |_: &str| None;
+    // 旧启动器可能仍附带端口参数，直接忽略，不读取旧服务的环境变量。
     let s = parse(
-        ["--instance-index=2".into(), "--mcp-port=32401".into()].into_iter(),
-        |k| (k == "SCX_MCP_PORT").then(|| "2345".into()),
+        ["--instance-index=2".into(), "--mcp-port=0".into()].into_iter(),
+        |key| {
+            assert_ne!(key, "SCX_MCP_PORT");
+            (key == "SCX_INSTANCE_INDEX").then(|| "3".into())
+        },
     )
     .unwrap();
-    assert_eq!(s.port, Some(32401));
     assert_eq!(s.instance, 2);
     assert_eq!(
-        parse(std::iter::empty(), |k| (k == "SCX_MCP_PORT")
-            .then(|| "32181".into()))
+        parse(std::iter::empty(), |key| (key == "SCX_INSTANCE_INDEX")
+            .then(|| "3".into()))
         .unwrap()
-        .port,
-        Some(32181)
+        .instance,
+        3
     );
-    for arg in ["--mcp-port=0", "--mcp-port=65536", "--instance-index=-1"] {
-        assert!(parse(std::iter::once(arg.into()), env).is_err())
-    }
+    assert!(parse(std::iter::once("--instance-index=-1".into()), env).is_err());
     assert!(parse(std::iter::empty(), |k| (k == "SCX_USER_DATA_DIR")
         .then(|| "relative".into()))
     .is_err());

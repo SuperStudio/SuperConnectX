@@ -6,10 +6,15 @@ import { bounded, createRunner, exportLab, filePlan, prepare, samples, metrics }
 import { createMonitor } from './labMonitor'
 import { optionsFor } from './commands'
 import LabBench from './LabBench.vue'
+import LabCli from './LabCli.vue'
+import LabScope from './LabScope.vue'
+import LabTasks from './LabTasks.vue'
+import LabAnalysis from './LabAnalysis.vue'
 import LabOffline from './LabOffline.vue'
 import LabLibrary from './LabLibrary.vue'
 
 const props = defineProps({
+  visible: Boolean,
   sessions: Array,
   selected: [String, Number],
   api: Object,
@@ -18,7 +23,22 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'status'])
 const { invoke } = window.__TAURI__.core
-const pages = ['监视', '发送', '脚本', '抓包', '报文', '日志', '模拟', '命令', '工作区']
+const pages = [
+  '监视',
+  '发送',
+  '脚本',
+  '示波',
+  'CLI',
+  '抓包',
+  '报文',
+  '协议',
+  '日志',
+  '诊断',
+  '任务',
+  '模拟',
+  '命令',
+  '工作区'
+]
 const page = ref(pages[0])
 const box = ref()
 const error = ref('')
@@ -56,6 +76,24 @@ const auto = ref(false),
 const capacity = ref(256),
   losses = ref({})
 const benchStatus = ref('')
+const scopeStatus = ref('')
+const taskStatus = ref('')
+const tasks = ref()
+const bench = ref()
+const protocol = ref(
+  JSON.stringify(
+    {
+      header: 'AA 55',
+      size: 6,
+      fields: [
+        { name: 'A', kind: 'i16', offset: 2, little: true },
+        { name: 'B', kind: 'u16', offset: 4, little: true }
+      ]
+    },
+    null,
+    2
+  )
+)
 const timed = ref(false),
   durationSeconds = ref(28800),
   intervalMs = ref(1000),
@@ -105,16 +143,16 @@ function sample(final = false) {
   if (final || wallMs - (history.value.at(-1)?.wallMs ?? 0) >= 60000)
     history.value = [...history.value, { wallMs, ...stats.value }]
 }
-const status = computed(
-  () =>
-    benchStatus.value +
-    (sending.value
-      ? ' · 发送中'
-      : autoRunning.value
-        ? ' · 自动应答'
-        : watching.value
-          ? ' · 监视中'
-          : '')
+const status = computed(() =>
+  [
+    scopeStatus.value,
+    taskStatus.value,
+    benchStatus.value,
+    sending.value && '发送中',
+    autoRunning.value ? '自动应答' : watching.value && '监视中'
+  ]
+    .filter(Boolean)
+    .join(' · ')
 )
 watch(status, (value) => emit('status', value))
 function report(e) {
@@ -294,6 +332,7 @@ function chooseReply(event) {
   event.target.value = ''
 }
 async function startWatch() {
+  if (auto.value && taskStatus.value) throw Error('请先停止设备任务')
   const list = targets.value
   const options = {
     capacity: capacity.value,
@@ -325,6 +364,7 @@ async function execute(mode) {
   if (!list.length || (mode !== 'batch' && list.length !== 1))
     throw new Error(mode === 'batch' ? '请勾选目标' : '请只勾选一个目标')
   if (autoRunning.value) throw new Error('请先停止自动应答')
+  if (taskStatus.value) throw new Error('请先停止设备任务')
   const plan =
     mode === 'script'
       ? {
@@ -404,7 +444,7 @@ function open(section) {
 watch(
   () => props.request,
   (req) => {
-    if (!watching.value && !sending.value && current.value?.connected)
+    if (!watching.value && !sending.value && !taskStatus.value && current.value?.connected)
       checked.value = [current.value.id]
     open(req.section)
   },
@@ -420,12 +460,24 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <aside ref="box" class="lab" tabindex="-1" aria-label="调试台" @keydown.esc.stop="emit('close')">
+  <aside
+    ref="box"
+    class="lab"
+    :class="{ 'lab-wide': ['示波', 'CLI', '协议', '诊断', '任务'].includes(page) }"
+    tabindex="-1"
+    aria-label="调试台"
+    @keydown.esc.stop="emit('close')"
+  >
     <header>
       <strong>调试台</strong><span class="lab-active">{{ status }}</span>
+      <button v-if="taskStatus && page !== '任务'" @click="tasks.cancel()">停止任务</button>
       <button v-if="watching" @click="monitor.stop">停止监视</button>
       <button v-if="sending" @click="runner.stop">停止发送</button>
-      <button aria-label="收起调试台" title="收起，保留运行中的任务" @click="emit('close')">
+      <button
+        aria-label="收起调试台"
+        :title="scopeStatus ? '收起并停止示波，其他任务继续' : '收起，保留运行中的任务'"
+        @click="emit('close')"
+      >
         ×
       </button>
     </header>
@@ -436,7 +488,7 @@ onBeforeUnmount(() => {
     </nav>
     <div v-if="error" role="alert" @click="error = ''">{{ error }}</div>
     <div class="lab-body">
-      <section v-if="pages.slice(0, 3).includes(page)">
+      <section v-if="pages.slice(0, 3).includes(page) || page === '任务'">
         <h4>
           目标会话 <small>{{ targets.length }} / {{ online.length }}</small>
         </h4>
@@ -446,7 +498,7 @@ onBeforeUnmount(() => {
               v-model="checked"
               type="checkbox"
               :value="t.id"
-              :disabled="busy || watching"
+              :disabled="busy || watching || !!taskStatus"
             />{{ t.name }} <small>#{{ t.id }}</small></label
           >
         </div>
@@ -473,7 +525,10 @@ onBeforeUnmount(() => {
             <label>前<input v-model.number="before" type="number" min="0" max="120" />秒</label>
             <label>后<input v-model.number="after" type="number" min="0" max="120" />秒</label>
           </div>
-          <label><input v-model="auto" type="checkbox" />自动应答 · 单设备</label>
+          <div class="lab-row">
+            <label><input v-model="auto" type="checkbox" />快速应答 · 单设备</label
+            ><button @click="open('任务')">多规则应答</button>
+          </div>
           <template v-if="auto">
             <input v-model="reply.match" placeholder="收到包含此文本的新行" />
             <select v-if="replyOptions.length" aria-label="使用文本预设" @change="chooseReply">
@@ -513,7 +568,7 @@ onBeforeUnmount(() => {
         <p v-for="(n, id) in losses" :key="id" role="alert">
           #{{ id }} 队列溢出，丢失 {{ n }} 行。该路已停止，可增大队列后重新监视。
         </p>
-        <h4>实时曲线 <small>最近 150 个点</small></h4>
+        <h4>实时曲线 <button @click="open('示波')">多图示波</button></h4>
         <div class="lab-row">
           <input v-model="field" placeholder="数值字段，如 temp" /><select v-model="source">
             <option :value="0">所有来源</option>
@@ -735,7 +790,38 @@ onBeforeUnmount(() => {
           </div>
         </details>
       </section>
+      <LabCli :active="visible && page === 'CLI'" :online="online" />
+      <LabScope
+        :active="visible && page === '示波'"
+        :online="online"
+        :current="current"
+        :protocol="protocol"
+        @error="report"
+        @status="scopeStatus = $event"
+      />
+      <LabTasks
+        ref="tasks"
+        :active="page === '任务'"
+        :targets="targets"
+        :script="steps"
+        :locked="busy || autoRunning"
+        @status="taskStatus = $event"
+        @error="report"
+      />
+      <LabAnalysis
+        v-model:protocol="protocol"
+        :visible="visible"
+        :current-id="current?.connected ? current.id : undefined"
+        :page="page"
+        :rows="rows"
+        :targets="online"
+        :trace="bench?.trace"
+        :stats="stats"
+        @error="report"
+        @page="open"
+      />
       <LabBench
+        ref="bench"
         :page="page"
         :online="online"
         :current="current"
@@ -763,6 +849,7 @@ onBeforeUnmount(() => {
         :current="current"
         :api="api"
         :storage-ready="storageReady"
+        @generated="generated"
         @error="report"
         @close="emit('close')"
       />

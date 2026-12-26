@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createCapture,
+  checkLogTemplate,
+  createDashboardReader,
+  metricPath,
+  diagnosticSources,
   mergeTrace,
   metrics,
   confirmPaste,
@@ -24,6 +28,66 @@ const one = { id: 1, key: 11, name: 'A', encoding: 'utf8' },
 const steps = [{ send: 'AT' }]
 const plans = [{ bytes: 2, delayMs: 0 }]
 afterEach(() => vi.useRealTimers())
+
+describe('日志诊断模板', () => {
+  it('仪表盘切换会话和停止后丢弃晚到的结果，断开清空旧值并停止轮询', async () => {
+    vi.useFakeTimers()
+    const requests = []
+    const update = vi.fn(),
+      error = vi.fn()
+    const invoke = vi.fn(
+      (_, { request }) =>
+        new Promise((resolve, reject) => requests.push({ request, resolve, reject }))
+    )
+    const reader = createDashboardReader(invoke, update, error)
+    const a = reader.start('A', 'first')
+    const b = reader.start('B', 'second')
+    requests[1].resolve({ lines: 1 })
+    await b
+    requests[0].resolve({ lines: 99 })
+    await a
+    expect(update).toHaveBeenLastCalledWith({ lines: 1 })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(requests).toHaveLength(3)
+    expect(requests[2].request).toEqual({ action: 'dashboard', id: 'B', template: 'second' })
+    requests[2].reject('已关闭')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(update).toHaveBeenLastCalledWith(null)
+    expect(error).toHaveBeenCalledExactlyOnceWith('已关闭')
+    expect(requests).toHaveLength(3)
+    const c = reader.start('C', 'third')
+    reader.stop()
+    requests[3].reject('旧结果')
+    await c
+    expect(error).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('仪表盘曲线不补零，常量居中，极端读数坐标仍然有限', () => {
+    expect(metricPath([3])).toBe('')
+    expect(metricPath([0, 0])).toBe('M0.00 19.00 L200.00 19.00')
+    expect(metricPath([-1e308, 1e308])).toBe('M0.00 34.00 L200.00 4.00')
+  })
+  it('保留设备行首并按会话隔离，默认模式沿用接收时间且不包含 TX', () => {
+    const rows = [
+      { id: 1, at: 0, text: '20 INFO a' },
+      { id: 2, at: 1, text: '5 WARN b' },
+      { id: 1, at: 2, text: 'secret', tx: true },
+      { id: 1, at: 3, text: '30 INFO c' }
+    ]
+    expect(diagnosticSources(rows, true)).toEqual(['20 INFO a\n30 INFO c', '5 WARN b'])
+    expect(diagnosticSources(rows, false)[1]).toBe('1970-01-01T00:00:00.001 5 WARN b')
+    expect(() => diagnosticSources([rows[2]], true)).toThrow('请选择日志')
+  })
+  it('按 UTF-8 字节限长，原样交由 Rust 校验，失败不保存或导出', async () => {
+    const invoke = vi.fn().mockRejectedValueOnce(Error('无效'))
+    await expect(checkLogTemplate(invoke, '测'.repeat(22000))).rejects.toThrow('64 KiB')
+    expect(invoke).not.toHaveBeenCalled()
+    await expect(checkLogTemplate(invoke, '{}')).rejects.toThrow('无效')
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('lab_tool', {
+      request: { action: 'checkLogTemplate', template: '{}' }
+    })
+  })
+})
 
 describe('调试台发送', () => {
   it('整组预检，任一目标编码失败都不会写入', async () => {
@@ -510,4 +574,241 @@ it('抓包回放依据微秒差调速和定位，启动失败保留上次录制'
   expect(cursor.value).toBe(2)
   expect(playing.value).toBe(false)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+describe('示波器订阅和视图', () => {
+  it('停止后丢弃晚到批次，再次开始用新的令牌且不跨设备', async () => {
+    const { createScope } = await import('../../native/desktop/ui/labScope.js')
+    vi.useFakeTimers()
+    let finish
+    const invoke = vi.fn(async (_cmd, { request }) => {
+      if (request.op === 'poll')
+        return new Promise((resolve) => {
+          finish = resolve
+        })
+    })
+    const update = vi.fn()
+    const report = vi.fn()
+    const scope = createScope(invoke, update, report)
+    await scope.start(one, null)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(finish).toBeTypeOf('function')
+    await scope.stop()
+    await scope.start(two, { mode: 'text', names: ['a'] })
+    finish({ bytes: [42] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(update).not.toHaveBeenCalled()
+    const requests = invoke.mock.calls.map((c) => c[1].request)
+    expect(requests[2]).toMatchObject({ op: 'stop', token: requests[0].token, id: 1 })
+    expect(requests[3].token).not.toEqual(requests[0].token)
+    expect(requests[3].encoding).toEqual('gbk')
+    await scope.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('启动被取消时等待订阅回执再释放，接收失败不会继续拉取', async () => {
+    const { createScope } = await import('../../native/desktop/ui/labScope.js')
+    vi.useFakeTimers()
+    let ready
+    const invoke = vi.fn(async (_cmd, { request }) => {
+      if (request.op === 'start' && !ready)
+        return new Promise((resolve) => {
+          ready = resolve
+        })
+      if (request.op === 'poll') throw Error('断线')
+    })
+    const report = vi.fn()
+    const scope = createScope(invoke, vi.fn(), report)
+    const pending = scope.start(one, null)
+    const stopping = scope.stop()
+    ready()
+    await Promise.all([pending, stopping])
+    expect(invoke.mock.calls.map((c) => c[1].request.op)).toEqual(['start', 'stop'])
+    await scope.start(two, null)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(report).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('旧订阅读取失败且清理晚到时，不误报到新设备或打断它的轮询', async () => {
+    const { createScope } = await import('../../native/desktop/ui/labScope.js')
+    vi.useFakeTimers()
+    let release
+    const invoke = vi.fn(async (_cmd, { request }) => {
+      if (request.op === 'poll') {
+        if (request.id === 1) throw Error('旧会话已断开')
+        return { bytes: [42] }
+      }
+      if (request.id === 1 && request.op === 'stop')
+        return new Promise((resolve) => {
+          release = resolve
+        })
+    })
+    const report = vi.fn()
+    const update = vi.fn()
+    const scope = createScope(invoke, update, report)
+    await scope.start(one, null)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(release).toBeTypeOf('function')
+    await scope.stop()
+    await scope.start(two, null)
+    release()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(report).not.toHaveBeenCalled()
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(update).toHaveBeenLastCalledWith({ bytes: [42] })
+    await scope.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('同一批数据中途或末尾失步，只用最后连续的样本重建波形和主频', async () => {
+    const { appendScopeBatch } = await import('../../native/desktop/ui/labScope.js')
+    const initial = {
+      samples: [{ A: 0 }],
+      analysis: { frequency: 512 },
+      trend: [{ at: 0, value: 512 }],
+      bytes: [7],
+      timeline: [],
+      received: 1,
+      omitted: 0,
+      skipped: 0
+    }
+    const batch = (skipped, continuousSamples, omitted = 0) => ({
+      atMs: 5,
+      histogram: [],
+      bytes: [42],
+      decoded: { samples: [{ A: 1 }, { A: 2 }], continuousSamples, skipped, omitted }
+    })
+    const next = appendScopeBatch(initial, batch(2, 1))
+    expect(next.samples).toEqual([{ A: 2 }])
+    expect(next.analysis.spectrum).toEqual([])
+    expect(next.trend).toEqual([])
+    expect(next.received).toBe(3)
+    expect(next.skipped).toBe(2)
+    expect(next.bytes).toEqual([7, 42])
+    expect(appendScopeBatch(initial, batch(1, 0)).samples).toEqual([])
+    expect(appendScopeBatch(initial, batch(0, 2)).samples).toEqual([{ A: 0 }, { A: 1 }, { A: 2 }])
+    const clipped = appendScopeBatch(initial, batch(0, 2, 5))
+    expect(clipped.samples).toEqual([{ A: 1 }, { A: 2 }])
+    expect(clipped.received).toBe(8)
+    expect(initial.received).toBe(1)
+    expect(initial.samples).toEqual([{ A: 0 }])
+  })
+  it('读写图用真实时刻，缺失样本断开，字节分布保留 00 和 FF', async () => {
+    const { plot } = await import('../../native/desktop/ui/labScope.js')
+    const stats = {
+      timeline: [
+        { atMs: 100, rxGapMs: 2 },
+        { atMs: 230, rxGapMs: null },
+        { atMs: 1000, rxGapMs: 3 }
+      ],
+      bytes: [0, 13, 255],
+      histogram: Array(256).fill(0)
+    }
+    const graph = plot('间隔', stats)
+    expect(graph.x).toEqual([0.1, 0.23, 1])
+    expect(graph.lines[0].data).toEqual([2, null, 3])
+    expect(plot('分布', stats).x.at(-1)).toEqual(255)
+    expect(plot('字节', stats).lines[0].data).toEqual([0, 13, 255])
+    expect(plot('频谱', { analysis: { spectrum: [0, 1, 2], resolution: 3 } }).x).toEqual([0, 3, 6])
+  })
+})
+
+it('换通道后仅分析末尾连续有效的数据，缺测点不补零或跨越连线', async () => {
+  const { plot, seriesPath, format, continuous } =
+    await import('../../native/desktop/ui/labScope.js')
+  const samples = [{ A: 0, B: 3 }, { A: 1 }, { A: 2, B: 5 }, { A: 3, B: 6 }]
+  const wave = plot('波形', { fields: ['A', 'B'], samples, rate: 500 })
+  expect(wave.x).toEqual([0, 2, 4, 6])
+  expect(wave.lines[1].data).toEqual([3, undefined, 5, 6])
+  expect(continuous(samples, 'A')).toEqual([0, 1, 2, 3])
+  expect(continuous(samples, 'B')).toEqual([5, 6])
+  expect(continuous(samples, 'C')).toEqual([])
+  const xy = (n: number) => n
+  expect(seriesPath(wave.lines[1].data, xy, xy, 0, 4, false, 10)).toBe(
+    'M0.00 3.00l.1 0M2.00 5.00l.1 0L3.00 6.00'
+  )
+  expect(seriesPath([42], xy, xy, 0, 1, true, 100)).toBe('M0.00 100V42.00')
+  expect(
+    plot('主频', {
+      trend: [
+        { at: 500, value: 100 },
+        { at: 875, value: null }
+      ]
+    }).lines[0].data
+  ).toEqual([100, null])
+  expect(format(null)).toBe('—')
+  expect(format(123.456)).toBe('123.46')
+})
+
+describe('CLI 会话互通', () => {
+  it('拼接跨包 UTF-8，保留原始 HEX，发生遗漏后断开旧曲线', async () => {
+    const { appendCliChunk, cliText, bytePath } = await import('../../native/desktop/ui/labCli.js')
+    const first = appendCliChunk(null, { base64: '5L0=', next: 2, lost: 0 })
+    expect(cliText(first.bytes, false)).toBe('')
+    const second = appendCliChunk(first, { base64: 'oA==', next: 3, lost: 0 })
+    expect(cliText(second.bytes, false)).toBe('你')
+    expect(cliText(second.bytes, true)).toBe('E4 BD A0')
+    const gap = appendCliChunk(second, { base64: 'AP+A', next: 9, lost: 3 })
+    expect(gap.lost).toBe(3)
+    expect(cliText(gap.bytes, true)).toBe('00 FF 80')
+    expect(bytePath(gap.bytes).split(' ')).toHaveLength(3)
+    expect(appendCliChunk(gap, { base64: '', next: 9, lost: 0 })).toBe(gap)
+    expect(() => appendCliChunk(gap, { base64: 'QQ==', next: 8, lost: 0 })).toThrow('位置')
+    expect(() => appendCliChunk(gap, { base64: 'QQ==', next: 10, lost: -1 })).toThrow('位置')
+  })
+
+  it('只保留 64 KiB，正常窗口滚动不计作读取缺口', async () => {
+    const { appendCliChunk, cliText, bytePath } = await import('../../native/desktop/ui/labCli.js')
+    const first = appendCliChunk(null, { base64: btoa('x'.repeat(65536)), next: 65536, lost: 0 })
+    const second = appendCliChunk(first, { base64: 'QQ==', next: 65537, lost: 0 })
+    expect(second.lost).toBe(0)
+    expect(second.bytes.length).toBe(65536)
+    expect(second.bytes.at(-1)).toBe(65)
+    expect(bytePath(second.bytes).split(' ')).toHaveLength(256)
+    expect(bytePath(new Uint8Array([0]))).not.toContain('NaN')
+    expect(cliText(second.bytes, true).split('\n').at(-1)).toMatch(/41$/)
+  })
+
+  it('同一时刻只有一次拉取。切换、收起后丢弃晚到结果且从不关闭后台', async () => {
+    vi.useFakeTimers()
+    const { createCliReader } = await import('../../native/desktop/ui/labCli.js')
+    const late = Promise.withResolvers()
+    const last = Promise.withResolvers()
+    const update = vi.fn(),
+      report = vi.fn()
+    const invoke = vi
+      .fn()
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ base64: 'QQ==', next: 1, lost: 0 })
+      .mockReturnValueOnce(last.promise)
+    const reader = createCliReader(invoke, update, report)
+    reader.start('A')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(invoke).toHaveBeenCalledTimes(1)
+    reader.start('B')
+    late.resolve({ base64: 'Qg==', next: 1, lost: 0 })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(update).toHaveBeenCalledTimes(1)
+    expect([...update.mock.calls[0][0].bytes]).toEqual([65])
+    expect(invoke.mock.calls.map(([, x]) => x.request)).toEqual([
+      { action: 'cliRead', id: 'A', offset: 0 },
+      { action: 'cliRead', id: 'B', offset: 0 },
+      { action: 'cliRead', id: 'B', offset: 1 }
+    ])
+    reader.stop()
+    last.reject(Error('late'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(report).not.toHaveBeenCalled()
+    expect(invoke).toHaveBeenCalledTimes(3)
+  })
+
+  it('断线立即停止，不自动重连到同名设备', async () => {
+    vi.useFakeTimers()
+    const { createCliReader } = await import('../../native/desktop/ui/labCli.js')
+    const invoke = vi.fn().mockRejectedValue(Error('旧会话已结束')),
+      report = vi.fn()
+    const reader = createCliReader(invoke, vi.fn(), report)
+    reader.start('A')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(report).toHaveBeenCalledTimes(1)
+    expect(invoke).toHaveBeenCalledTimes(1)
+  })
 })

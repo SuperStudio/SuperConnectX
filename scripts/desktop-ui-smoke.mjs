@@ -1,5 +1,5 @@
 // 隐藏窗口 UI 回归编排。脚本生成临时回环、伪串口和升级样本，启动真实 WebView 进程，
-// 核对 DOM 断言、MCP、日志回放、重启恢复和报告；打包脚本和单独调试入口共用这一份流程。
+// 核对 DOM 断言、本机串口会话、日志回放、重启恢复和报告；打包脚本和单独调试入口共用这一份流程。
 import { createServer } from 'node:net'
 import { createSocket } from 'node:dgram'
 import { execFileSync, spawn } from 'node:child_process'
@@ -35,25 +35,40 @@ export async function runDesktopUiSmoke({
   executableBytes
 }) {
   if (!existsSync(app)) throw Error('未找到桌面可执行文件 ' + app)
+  // 单独执行 --mode loop 可在 Unix 重放 Windows 无 PTY 路径。打包和常规测试保留各平台原来的驱动覆盖。
+  const loop = process.platform === 'win32' || mode === 'loop'
   const repo = repository()
   const options = { cwd, stdio: 'inherit' }
   const start = performance.now()
   const checks = []
   // 阶段：准备回环/TCP/UDP/TELNET/SSH/FTP 夹具与伪串口
-  //     → 启动 --smoke 并并行跑 MCP 检查
-  //     → 若窗口写入 smoke-failure.json 先抛窗口断言错误，否则检查退出码与 MCP
+  //     → 启动 --smoke 并并行跑 本机串口会话 检查
+  //     → 若窗口写入 smoke-failure.json 先抛窗口断言错误，否则检查退出码与 本机串口会话
   //     → 校验日志回放数量 → 核对 SSH 认证和 FTP 临时文件
   //     → --restore 冷启动读取持久化配置 → 写 report 并释放资源。
   // finally 负责关闭端口和伪串口并清理临时目录；清理异常不得覆盖真正的回归错误。
   let phase = '准备回环环境'
   let since = start
-  let tcp,
-    udp,
-    telnet,
-    fixture,
-    echo,
-    replay,
-    mcp
+  let tcp, udp, telnet, fixture, echo, replay, sessions, cliEcho, cliSession
+  const cx = (...args) =>
+    execFileSync(testedCli, ['--config-dir', fixture.dir, ...args], {
+      encoding: 'utf8',
+      timeout: 8000
+    })
+  const newEcho = () =>
+    spawn('python3', [join(cwd, '../../scripts/python/serial_echo.py')], {
+      stdio: ['pipe', 'pipe', 'inherit']
+    })
+  async function echoPath(process) {
+    const lines = createInterface({ input: process.stdout })
+    const [path] = await Promise.race([
+      once(lines, 'line'),
+      once(process, 'exit').then(() => {
+        throw Error('伪串口启动失败')
+      })
+    ])
+    return path
+  }
   function finishPhase(next) {
     const now = performance.now()
     checks.push({ name: phase, durationMs: Math.round(now - since) })
@@ -111,38 +126,61 @@ export async function runDesktopUiSmoke({
       await ready
       env['SCX_LAB_' + kind] = String(server.address().port)
     }
-    if (process.platform !== 'win32') {
-      echo = spawn('python3', [join(cwd, '../../scripts/python/serial_echo.py')], {
-        stdio: ['pipe', 'pipe', 'inherit']
-      })
-      const lines = createInterface({ input: echo.stdout })
-      const [path] = await Promise.race([
-        once(lines, 'line'),
-        once(echo, 'exit').then(() => {
-          throw Error('伪串口启动失败')
-        })
-      ])
-      env.SCX_LAB_PTY = path
+    delete env.SCX_LAB_CLI
+    if (loop) {
+      delete env.SCX_LAB_PTY
+      env.SCX_LAB_LOOP = '1'
+    } else {
+      delete env.SCX_LAB_LOOP
+      echo = newEcho()
+      env.SCX_LAB_PTY = await echoPath(echo)
+      if (testedCli) {
+        // 第二个 PTY 由独立 cx 独占。WebView 只能从本机会话读取，不能二次开串口。
+        cliEcho = newEcho()
+        const port = await echoPath(cliEcho)
+        cliSession = JSON.parse(cx('open', port, '-d', '--json')).id
+        env.SCX_LAB_CLI = cliSession
+        cx(
+          'send',
+          '--session',
+          cliSession,
+          'CX-READ',
+          '--expect',
+          'CX-READ',
+          '--timeout',
+          '3s',
+          '--json'
+        )
+      }
     }
     finishPhase('隐藏窗口终端、工作区和协议回归')
-    const { checkDesktopMcp } = await import('./desktop-mcp.mjs')
+    const { checkDesktopSessions } = await import('./desktop-sessions.mjs')
     const child = spawn(app, ['--smoke'], { ...options, env, timeout: 90000, windowsHide: true })
-    const [smokeResult, mcpResult] = await Promise.allSettled([
+    const [smokeResult, sessionResult] = await Promise.allSettled([
       once(child, 'exit'),
-      checkDesktopMcp(
-        fixture.dir,
-        child,
-        process.platform === 'win32' ? undefined : env.SCX_LAB_PTY,
-        testedCli
-      )
+      cliSession
+        ? checkDesktopSessions(fixture.dir, child, env.SCX_LAB_PTY, testedCli)
+        : Promise.resolve({ desktopSerial: false, cliBackground: false, encodings: [] })
     ])
     if (smokeResult.status === 'rejected') throw smokeResult.reason
-    // WebView 断言失败会连带终止 MCP，优先报告最先失败的断言。
+    // WebView 断言失败会连带终止 本机串口会话，优先报告最先失败的断言。
     const failure = join(fixture.dir, 'smoke-failure.json')
-    if (existsSync(failure))
-      throw Error('窗口回归失败 ' + JSON.parse(readFileSync(failure, 'utf8')))
-    if (mcpResult.status === 'rejected') throw mcpResult.reason
-    mcp = mcpResult.value
+    if (existsSync(failure)) {
+      const message = JSON.parse(readFileSync(failure, 'utf8'))
+      // 客户端断言失败后不会写回执，等待超时是后果，保留最初失败的工具和调用位置。
+      if (String(message).includes('未收到 CLI 回执') && sessionResult.status === 'rejected')
+        throw sessionResult.reason
+      throw Error('窗口回归失败 ' + message)
+    }
+    if (sessionResult.status === 'rejected') throw sessionResult.reason
+    sessions = sessionResult.value
+    if (cliSession) {
+      if (cx('logs', cliSession, '--tail', '1').trim() !== 'CX-READ')
+        throw Error('退出查看后 CLI 会话或回显异常')
+      cx('close', cliSession)
+      cliSession = undefined
+      console.log('独立 cx 后台与桌面只读查看、HEX、退出查看通过')
+    }
     const [code, signal] = smokeResult.value
     if (code !== 0) throw Error('隐藏窗口测试失败 ' + (signal || code))
     replay = JSON.parse(readFileSync(join(fixture.dir, 'journal-replay.json'), 'utf8'))
@@ -185,7 +223,15 @@ export async function runDesktopUiSmoke({
     closeQuietly(udp)
     closeQuietly(fixture?.ftp)
     closeQuietly(fixture?.server)
+    if (cliSession) {
+      try {
+        cx('close', cliSession)
+      } catch (e) {
+        console.warn('清理临时 CLI 后台失败', e.message)
+      }
+    }
     try {
+      cliEcho?.stdin.end()
       echo?.stdin.end()
     } catch {
       // 伪串口已关闭管道时忽略。
@@ -198,19 +244,19 @@ export async function runDesktopUiSmoke({
     const reports = join(cwd, '../../tests/report')
     mkdirSync(reports, { recursive: true })
     writeFileSync(
-      join(reports, 'desktop-smoke.json'),
+      join(reports, mode === 'loop' ? 'desktop-loop.json' : 'desktop-smoke.json'),
       JSON.stringify(
         {
           version: manifest.version,
           platform: process.platform,
           arch: process.arch,
           mode,
-          serial: process.platform === 'win32' ? 'loop' : 'pty',
+          serial: loop ? 'loop' : 'pty',
           checks,
           uiBytes: uiBytes ?? distBytes(join(cwd, 'dist')),
           executableBytes: executableBytes ?? statSync(app).size,
           replay,
-          mcp,
+          sessions,
           failedPhase: phase
         },
         null,
@@ -223,7 +269,7 @@ export async function runDesktopUiSmoke({
     Math.round(performance.now() - start),
     'ms'
   )
-  return { checks, replay, mcp }
+  return { checks, replay, sessions }
 }
 
 const currentFile = fileURLToPath(import.meta.url)

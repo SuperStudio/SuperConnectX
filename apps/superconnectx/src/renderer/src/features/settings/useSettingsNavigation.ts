@@ -64,7 +64,6 @@ export function useSettingsNavigation(options: UseSettingsNavigationOptions) {
   settingsRegistry.register({ key: 'syntax', getLabel: () => t('settingsNav.syntax'), order: 30 })
   settingsRegistry.register({ key: 'history', getLabel: () => t('settingsNav.history'), order: 40 })
   settingsRegistry.register({ key: 'backup', getLabel: () => t('settingsNav.backup'), order: 50 })
-  settingsRegistry.register({ key: 'mcp', getLabel: () => t('settingsNav.mcp'), order: 60 })
 
   /** 搜索时左侧导航只保留有命中的分类 */
   const visibleCategories = computed(() => {

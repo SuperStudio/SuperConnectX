@@ -2,7 +2,7 @@
 
 [命令行手册](cx命令行.md) · [目录架构](目录架构.md) · [自动测试与发版](自动测试与发版.md)
 
-`native/cx` 是独立 Cargo 工作区。CLI 和桌面共用 [scx-core](../native/cx/core/src/lib.rs) 的设备、串口、预设、编码和存储逻辑，以及 [scx-log-engine](../native/log-engine/src/lib.rs) 的检索实现。桌面另用 [scx-terminal-core](../native/terminal-core/src/lib.rs) 管理 VT 状态。除 `cx gui` 需要桌面 MCP 和 `cx ssh` 使用系统客户端外，常规操作无需启动桌面、Node 或常驻服务。
+`native/cx` 是独立 Cargo 工作区。CLI 和桌面共用 [scx-core](../native/cx/core/src/lib.rs) 的设备、串口、预设、编码和存储逻辑，以及 [scx-log-engine](../native/log-engine/src/lib.rs) 的检索实现。桌面另用 [scx-terminal-core](../native/terminal-core/src/lib.rs) 管理 VT 状态。除复用桌面串口需打开桌面和 `cx ssh` 使用系统客户端外，常规操作无需启动桌面、Node 或常驻服务。
 
 ## 按行为定位代码
 
@@ -15,6 +15,10 @@
 | JSON 与错误 | [events.rs](../native/cx/cli/src/events.rs) 封装 v2 事件。旧 `--json` 的列表和逐行输出要分别回归。错误不能泄漏发送正文，写入量未知时不可报告为零 |
 | 交付与更新 | [版本筛选](../native/cx/core/src/releases.rs) 按版本和目标筛选附件，[update.rs](../native/cx/cli/src/update.rs) 检查托管状态和签名。[cx_release.py](../scripts/python/cx_release.py) 比较独立归档和桌面内置程序的字节 |
 
+## 共享仪器
+
+[仪器命令](../native/cx/cli/src/instruments.rs) 通过 `Action::Instruments` 展开到顶层。与桌面共用 Rust 解析、测量、任务和报告。默认启用 `scx-core/instruments`，只用录制模块的 [scx-capture](../native/capture/Cargo.toml) 关闭默认特性，以保持原锁文件和依赖边界。更改依赖后都要验证 `cargo check --locked --manifest-path native/capture/Cargo.toml` 和 `npm run verify:cx`。新套件包含 [test_cx.py](../scripts/python/test_cx.py) 的 `check_bench → check_instruments`，通过真实子进程和回环测试。见[调用链、场景和 CI 对照](示波与设备任务.md#实现与验收)。
+
 ## 新增功能的实现与回归
 
 | 入口 | 调用顺序与失败行为 | 自动化验收 |
@@ -23,7 +27,6 @@
 | [网络请求](../native/cx/cli/src/network.rs) | 校验地址与编码 → 预演返回或建立连接 → 复用请求判定。UDP 先收完整数据报，Telnet 复用[协商状态机](../native/cx/core/src/telnet.rs) | `check_network` 检查离线 DNS、TCP 分片、长 UDP 回包、Telnet 协商及补全 |
 | [脚本](../native/cx/cli/src/script.rs) | JSON 解析 → 显式变量展开 → 校验全部帧与正则 → 复用同一连接逐步执行。未知字段、非法 HEX 和无效正则均在写入前失败 | `pty_cases` 验证第二步正则错误时第一步无写入，第二步收到失败行时第三步无写入 |
 | [配置](../native/cx/cli/src/config.rs) | 读完标准输入 → 取得 `library.lock` → 重读原文件 → 检查目标和权限 → 同目录原子替换。桌面更新、迁移和恢复使用同一文件锁 | `check_config_edits` 检查重名、拒绝覆盖、错误输入和无关字段保留 |
-| [桌面桥接](../native/cx/cli/src/gui.rs) | 回环 HTTP 初始化 → 列表或读取，发送前取得独占写租约 → 释放租约 → 结束 MCP 客户端。禁止重定向及代理 | [打包回归](../scripts/desktop-mcp.mjs) 对真实 WebView 检查只读拒绝、授权发送和读取 |
 
 ### 调试台与命令行共用的处理
 
@@ -78,11 +81,50 @@ flowchart TD
 
 前台与后台打开设备都经过[串口驱动](../native/cx/core/src/serial/driver.rs)。同一配置目录按设备路径加锁，跨配置目录仍依赖系统独占。打开前再次核对路径、序列号和厂商信息。退出时由句柄释放锁。
 
-[background.rs](../native/cx/cli/src/background.rs) 作为模块根，实现位于 `background/` 下的 `runtime`、`ipc`、`buffer`、`server`、`launch`、`control`、`remote`，并保持原 `background::*` 路径兼容。其 `launch` 按需启动所有者，`serve` 独占驱动。客户端通过本机套接字提交带版本和长度的消息。Unix 检查目录属主和 0700 权限，Windows 在 LocalAppData 下建目录并拒绝重解析点。同一用户的 CLI 进程可管理这些会话，GUI 和 MCP 会话仍独立。
+[background.rs](../native/cx/cli/src/background.rs) 作为模块根，实现位于 `background/` 下的 `runtime`、`ipc`、`buffer`、`server`、`launch`、`control`、`remote`，并保持原 `background::*` 路径兼容。其 `launch` 按需启动所有者，`serve` 独占驱动。客户端通过本机套接字提交带版本和长度的消息。Unix 检查目录属主和 0700 权限，Windows 在 LocalAppData 下建目录并拒绝重解析点。同一用户与配置目录下，CLI 可管理后台串口，也能复用桌面串口。不再启动 HTTP 服务。
 
 - `Owner::handle` 串行处理请求。写租约绑定客户端连接，另一写入者收到退出码 4。连接过期后必须重新申请，不能降级成直连。
 - `Buffer` 保留最近 64 KiB 原始输入。读者通过 next 游标取数据，lost 报告遗漏字节。录制另写新文件，失败状态由 recordError 返回。
 - `close` 先释放串口再确认。异常退出可能留下无效目录，`ps` 忽略无法连接的会话。禁止按缓存 PID 杀进程或重放上次请求。
+
+### 内置指南和桌面串口复用
+
+[discover.rs](../native/cx/cli/src/discover.rs) 的 `guide` 在编译时嵌入 [cx 使用指南](cx使用指南.md)，桌面 [Guide.vue](../native/desktop/ui/Guide.vue) 读取同一份内容。主题由二级标题的首个单词定位。`cx guide agent --json` 的 workflow 按任务列举 argv，writesDevice 标明是否实发，读取指南没有设备和配置副作用。
+
+[local.rs](../native/cx/core/src/local.rs) 提供按配置目录隔离的套接字、长度校验、身份匹配和 `RxWindow`。桌面 [session_open](../native/desktop/src/sessions/open.rs) 在打开串口后调用 [sharing::publish](../native/desktop/src/sessions/sharing.rs)，[Share](../native/cx/core/src/local/share.rs) 持有参数快照与最近 64 KiB 原始接收数据。无需开关。同一账户的程序可直接读写，设备回显可能带敏感数据。发布失败保留桌面连接，在调试台显示原因。断开或 worker 退出即撤销，重连新建随机 ID，旧客户端不能转向同名设备。
+
+```mermaid
+flowchart TD
+  A[桌面串口打开] --> B{发布本机会话}
+  B -->|失败| C[保留桌面串口并显示错误]
+  B -->|成功| D[cx ps 按目标取完整 ID]
+  D --> E{请求}
+  E -->|logs 或 attach| F[读取独立游标和丢失字节数]
+  E -->|send 预演| G[仅取参数并输出编码结果]
+  E -->|send 实发| H{会话有效且没有其他写入者}
+  H -->|否| I[返回错误 不重开设备]
+  H -->|是| J{参数仍一致}
+  J -->|否| I
+  J -->|是| K[原队列出队时复核连接并记录 RX 起点]
+  K -->|排队失效| I
+  K -->|整包成功| L[返回写入字节数 按需等待新应答]
+  K -->|断线或回执丢失| M[保留未知状态 不重发]
+  L --> N[结束本次占用]
+  M --> N
+```
+
+[send.rs](../native/cx/cli/src/device/send.rs) 从会话取设置，预演直接返回，实发由 [Remote](../native/cx/cli/src/background/remote.rs) 取得短期写入占用。[transport.rs](../native/desktop/src/sessions/transport.rs) 的单个 worker 串行写入和配置。取当前 RX 位置加驱动未读量作为应答起点，保留写入中的快速回复。桌面回执表示是否脱敏，不能将 false 解释为写入失败。CLI 回执只在整包完成后返回该起点。发送正文不直接记录到接收窗口。清屏丢弃窗口内容，保留递增游标。
+
+反向查看由 [LabCli.vue](../native/desktop/ui/LabCli.vue) 与 [labCli.js](../native/desktop/ui/labCli.js) 通过 [lab_tool](../native/desktop/src/lab.rs) 读取 owner 为 cx 的后台。切换目标或收起时丢弃旧结果，缺口处重置图表，不关闭后台。
+
+| 给定条件 → 操作 → 可观察结果 | 验证入口 |
+| --- | --- |
+| 空目录仅有 cx → 查询指南并执行离线示例 → 输出结构化步骤且配置目录无变化 | [check_offline_contract](../scripts/python/test_cx.py)、[agent_examples_parse_and_offline_samples_run_without_a_profile](../native/cx/cli/tests/sharing.rs)，`npm run verify:cx` |
+| 虚构桌面串口 → 不同目录发现、预演、文本及 HEX 发送 → 目录隔离、预演零写入、实发字节精确且不能从 CLI 关闭 | [desktop_session_can_preview_and_send_exact_bytes_without_reopening](../native/cx/cli/tests/sharing.rs)，`npm run verify:cx` |
+| 两个读者 → 改参数、滚动、清屏、断开 → 旧参数拒绝写入、丢失量可见、旧 ID 失效 | [desktop_window_keeps_readers_independent_and_expires_with_owner](../native/cx/core/src/local/share.rs)，`npm run verify:cx` |
+| 桌面已有 RX → 发送无需脱敏的二进制帧 → 返回 RX 起点和正确 TX 计数，竞争与断线后的写入均被拒绝 | [cli_writer_reports_rx_boundary_and_expires_with_desktop](../native/desktop/src/sessions/sharing.rs)，`npm run verify:packaged` |
+| 旧请求尚未返回 → 切换或收起 → 不显示旧内容，后台仍在线 | [desktopLab.test.ts](../tests/unit/desktopLab.test.ts) 的「同一时刻只有一次拉取」，`npm run verify:desktop` |
+| Unix 两路 PTY 分别由桌面和独立 cx 打开 → 从另一端读或发 → 桌面可看文本和 HEX，CLI 无令牌即可预演、收到一次回显，关闭后旧 ID 失效 | [desktop-ui-smoke.mjs](../scripts/desktop-ui-smoke.mjs)、[desktop-sessions.mjs](../scripts/desktop-sessions.mjs)，`npm run verify:packaged` |
 
 ## 本地验证和 CI
 
@@ -98,18 +140,18 @@ Windows 使用 `python -B scripts/python/cx_release.py verify` 执行第二步�
 
 | 场景 | 测试入口 | 判定依据 |
 | --- | --- | --- |
-| Windows 会话目录编译 | 在 Windows 执行 `cargo clippy --locked --manifest-path native/cx/Cargo.toml --workspace --all-targets -- -D warnings` | [runtime.rs](../native/cx/cli/src/background/runtime.rs) 仅在 Unix 分支使用 `std::io::ErrorKind`。把 `io` 移到公共导入会触发 `unused import`。CI 的 `cx_release.py verify` 同时检查程序和测试目标 |
+| Windows 会话目录编译 | 在 Windows 执行 `cargo clippy --locked --manifest-path native/cx/Cargo.toml --workspace --all-targets -- -D warnings` | [local.rs](../native/cx/core/src/local.rs) 按平台使用系统套接字或 uds_windows。检查目录权限、套接字路径长度以及条件编译导入。CI 的 `cx_release.py verify` 同时检查程序和测试目标 |
 | 参数和离线发现 | `duration_units_are_compatible`、`check_offline_contract` | 时长换算和上限正确，schema 与命令一致，离线操作不创建配置目录 |
 | 配置与脱敏 | `check_local_config` | 排除非串口连接与测试密码，损坏库和未来版本偏好保持原字节 |
 | 帧与计数 | `pty_cases`、[预设对照](../tests/parity/presetFrames.test.ts) | 两步三轮实发等于预演，第二步无效时第一步也不发送。预设与桌面逐字节一致 |
 | 等待与部分写入 | `exact_lines_split_characters_and_failure_order`、`partial_write_and_reply_limits` | 跨字节字符和行尾正确，短写后不重放，超限保留有效前缀 |
 | 后台与终端 | `local_protocol_round_trip`、`slow_reader_sees_lost_bytes`、`pty_cases` | 超长消息被拒，慢读者能发现丢失。附加退出不关所有者，旧数据不满足新等待，关闭后旧 ID 失效 |
 
-PTY 进程用例在 macOS 和 Linux 运行。Windows 保留离线进程和 Rust 测试。真实串口、断电恢复、系统权限和 Windows 终端编辑需要实机验证。MCP 的等待与工具发现单独运行 `npm run test:mcp`，详见 [MCP 手册](MCP.md)。
+PTY 进程用例在 macOS 和 Linux 运行。Windows 保留离线进程和 Rust 测试。真实串口、断电恢复、系统权限和 Windows 终端编辑需要实机验证。
 
 ## 本机模拟、录制与压测回归
 
-[core/src/bench.rs](../native/cx/core/src/bench.rs) 负责规则校验、TCP 监听、录制及离线转换。[cli/src/bench.rs](../native/cx/cli/src/bench.rs) 的 `Tap` 包装 `Link`，仅登记底层实际读写的字节，不复制未写入的尾部。流程和参数见[命令示例](cx命令行.md#本机模拟抓包与定时压测)。桌面共享核心，MCP 接口不变。
+[core/src/bench.rs](../native/cx/core/src/bench.rs) 负责规则校验、TCP 监听、录制及离线转换。[cli/src/bench.rs](../native/cx/cli/src/bench.rs) 的 `Tap` 包装 `Link`，仅登记底层实际读写的字节，不复制未写入的尾部。流程和参数见[命令示例](cx命令行.md#本机模拟抓包与定时压测)。桌面共享同一核心。
 
 ```mermaid
 flowchart TD

@@ -76,9 +76,10 @@ describe('mergeLoadedSettings', () => {
     expect(
       mergeLoadedSettings({ logSplit: true, logSplitSize: 30 }, { logSplitSize: 0 })
     ).toMatchObject({ logSplit: false, logSplitSize: 30 })
-    expect(
-      mergeLoadedSettings({ logSplit: true }, { logSplitSize: 0 })
-    ).toMatchObject({ logSplit: false, logSplitSize: 20 })
+    expect(mergeLoadedSettings({ logSplit: true }, { logSplitSize: 0 })).toMatchObject({
+      logSplit: false,
+      logSplitSize: 20
+    })
   })
 
   it('leaves non-legacy configurations untouched', () => {
@@ -89,11 +90,13 @@ describe('mergeLoadedSettings', () => {
 })
 
 describe('useSettingsPersistence', () => {
-  function createStorage(overrides: Partial<{
-    getDefaultSettings: () => Promise<unknown>
-    getSettings: () => Promise<unknown>
-    saveSettings: (settings: SettingsDocument) => Promise<boolean>
-  }> = {}) {
+  function createStorage(
+    overrides: Partial<{
+      getDefaultSettings: () => Promise<unknown>
+      getSettings: () => Promise<unknown>
+      saveSettings: (settings: SettingsDocument) => Promise<boolean>
+    }> = {}
+  ) {
     return {
       getDefaultSettings: vi.fn().mockResolvedValue({
         language: 'zh-CN',
@@ -199,7 +202,9 @@ describe('useSettingsPersistence', () => {
     page.settings.value.maxDisplayText = 44
     await flushAsync()
 
-    expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'settings-updated' }))
+    expect(dispatchEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'settings-updated' })
+    )
   })
 
   it('serializes overlapping saves so an older snapshot cannot overtake a newer one', async () => {
@@ -314,7 +319,10 @@ describe('useSettingsPersistence', () => {
     expect(elMessageBox.confirm).toHaveBeenCalledWith(
       'settings.resetConfirm',
       'settings.reset',
-      expect.objectContaining({ confirmButtonText: 'settings.confirm', cancelButtonText: 'settings.cancel' })
+      expect.objectContaining({
+        confirmButtonText: 'settings.confirm',
+        cancelButtonText: 'settings.cancel'
+      })
     )
     expect(page.settings.value).toEqual({ language: 'zh-CN', nested: { enabled: true } })
     expect(page.settings.value).not.toBe(page.defaultSettings.value)
@@ -400,7 +408,7 @@ describe('useSettingsNavigation', () => {
       filter,
       storage,
       t: tTranslate,
-      enabled: (id) => id !== 'mcp'
+      enabled: (id) => id !== 'backup'
     })
     expect(nav.visibleCategories.value.map((c) => c.key)).toEqual([
       'basic',
@@ -408,8 +416,7 @@ describe('useSettingsNavigation', () => {
       'notifications',
       'log',
       'syntax',
-      'history',
-      'backup'
+      'history'
     ])
     expect(nav.visibleCategories.value[0].label).toBe('settingsNav.basic')
 

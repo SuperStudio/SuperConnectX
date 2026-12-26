@@ -91,21 +91,41 @@ pub async fn session_open(
             Endpoint::Loop if is_smoke() => Some("loop".into()),
             _ => None,
         };
-        let keep_recent = matches!(&endpoint, Endpoint::Serial { .. });
+        let serial_name = if matches!(&endpoint, Endpoint::Serial { .. }) {
+            log_port.clone()
+        } else {
+            None
+        };
+        let datagram = matches!(&endpoint, Endpoint::Udp { .. });
         let capture_allowed = !matches!(&endpoint, Endpoint::Ssh { .. } | Endpoint::Telnet { .. });
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let config_root = crate::profiles::directory(&app)?;
+        let mut cli = None;
         let port = match endpoint {
             Endpoint::Serial { name, baud, params } => {
                 let ports = list()?;
                 let path = resolve_port(&name, &ports)
                     .ok_or_else(|| format!("串口 {name} 已离线，请刷新设备"))?;
                 let target = ports.iter().find(|p| p.path == path).ok_or("串口不可用")?;
-                let dev = params
-                    .open(target, baud, &crate::profiles::directory(&app)?, list)
-                    .map_err(|e| {
-                        #[cfg(target_os = "linux")]
-                        let e = crate::linux_serial::explain(&app, &path, e, manual == Some(true));
-                        format!("打开串口 {name} 失败：{e}")
-                    })?;
+                let mut settings = scx_core::preferences::SerialPreferences {
+                    baud,
+                    params: params.clone(),
+                    ..Default::default()
+                };
+                settings.params.hex_display_mode = false;
+                let dev = params.open(target, baud, &config_root, list).map_err(|e| {
+                    #[cfg(target_os = "linux")]
+                    let e = crate::linux_serial::explain(&app, &path, e, manual == Some(true));
+                    format!("打开串口 {name} 失败：{e}")
+                })?;
+                // 先确认拿到真实串口，再发布当前用户可见的会话。IPC 不可用时保留桌面串口并展示原因。
+                cli = Some(super::sharing::publish(
+                    &state,
+                    id,
+                    &config_root,
+                    &path,
+                    settings,
+                ));
                 Some(Transport::Serial(Box::new(dev)))
             }
             other => other.open(|pass| crate::ssh::Auth::select(&app, pass), size)?,
@@ -118,7 +138,6 @@ pub async fn session_open(
             Some(p) => Box::new(BufWriter::with_capacity(65536, new_log(&p).map_err(err)?)),
             None => Box::new(io::sink()),
         };
-        let config_root = crate::profiles::directory(&app)?;
         files.lock().map_err(err)?.catalog = Some(config_root.clone());
         let journal = match (journal, log_port) {
             (Some(options), Some(name)) => Some(
@@ -134,12 +153,18 @@ pub async fn session_open(
             ),
             _ => None,
         };
-        let mut initial = Screen::new(grid, journal, codec, keep_recent);
+        let mut initial = Screen::new(grid, journal, codec, serial_name.is_some());
+        initial.serial_name = serial_name;
+        match cli {
+            Some(Ok(service)) => initial.cli_share = Some(service),
+            Some(Err(reason)) => initial.cli_error = Some(reason),
+            None => {}
+        }
         initial.capture_allowed = capture_allowed;
+        initial.datagram = datagram;
         initial.grid.resize(cols, rows);
         let screen = Arc::new(Display::new(initial));
         let (sender, worker) = spawn_worker(port, screen.clone(), out)?;
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         slot.files.insert(id, files);
         slot.active.insert(
             id,

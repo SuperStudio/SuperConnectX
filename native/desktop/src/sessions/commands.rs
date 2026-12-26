@@ -1,10 +1,10 @@
-//! 会话交互命令：参数切换、发送、MCP 读取/等待、最近字节、帧、查找与视图操作。
+//! 会话交互命令：参数切换、发送、尾部读取与调试台应答、最近字节、帧、查找与视图操作。
 //!
 //! 发送和参数切换在 Connection::order 下串行进入同一队列（transport.rs），确保半包
 //! 期间不切换编码/速率；读帧和查找只短暂持有目标会话的 Screen 锁，不阻塞其他连接。
 use super::screen::Frame;
 use super::state::{current, Sessions};
-use super::transport::{Packet, Work};
+use super::transport::{Ack, Packet, Work};
 use super::Result;
 use crate::err;
 use crate::serial::Update;
@@ -20,6 +20,11 @@ pub async fn session_serial(state: State<'_, Sessions>, id: u32, update: Update)
     let _guard = order.lock().await;
     let (done, ack) = tokio::sync::oneshot::channel();
     current(&state, id, |c| {
+        let s = c.screen.state.lock().map_err(err)?;
+        super::sharing::idle(&s)?;
+        if s.task.is_some() {
+            return Err("请先停止仪器任务再修改串口参数".into());
+        }
         c.sender
             .try_send(Work::Configure(update, done))
             .map_err(err)
@@ -36,6 +41,16 @@ pub async fn session_send(
     text: Option<String>,
     direct: Option<bool>,
 ) -> Result<bool> {
+    enqueue(state, id, data, text, direct, None).await
+}
+pub(super) async fn enqueue(
+    state: State<'_, Sessions>,
+    id: u32,
+    data: Option<Vec<u8>>,
+    text: Option<String>,
+    direct: Option<bool>,
+    owner: Option<&str>,
+) -> Result<bool> {
     let order = current(&state, id, |c| Ok(c.order.clone()))?;
     let guard = order.lock().await;
     let data = match (data, text.as_deref()) {
@@ -50,11 +65,14 @@ pub async fn session_send(
     }
     let (done, ack) = tokio::sync::oneshot::channel();
     current(&state, id, |c| {
+        let s = c.screen.state.lock().map_err(err)?;
+        super::sharing::idle(&s)?;
+        super::instruments::authorize(s.task.as_ref(), owner)?;
         c.sender
             .try_send(Work::Send(Packet {
                 data,
                 text,
-                done,
+                done: Ack::Desktop(done),
                 direct: direct.unwrap_or(false),
             }))
             .map_err(err)
@@ -65,7 +83,7 @@ pub async fn session_send(
 }
 
 #[tauri::command]
-pub fn mcp_read(
+pub fn session_tail(
     state: State<'_, Sessions>,
     id: u32,
     max_lines: usize,
@@ -80,47 +98,6 @@ pub fn mcp_read(
     } else {
         screen.grid.tail(lines, bytes)
     })
-}
-
-#[tauri::command]
-pub async fn mcp_wait(
-    state: State<'_, Sessions>,
-    id: u32,
-    text: Option<String>,
-    data: Option<Vec<u8>>,
-    pattern: String,
-    regex: bool,
-    timeout_ms: u64,
-) -> Result<(Option<usize>, String)> {
-    if pattern.is_empty() || pattern.len() > 2048 {
-        return Err("应答匹配条件无效".into());
-    }
-    let expr = if regex {
-        pattern
-    } else {
-        regex::escape(&pattern)
-    };
-    let matcher = regex::RegexBuilder::new(&expr)
-        .size_limit(1024 * 1024)
-        .build()
-        .map_err(err)?;
-    wait_reply(
-        state,
-        id,
-        text,
-        data,
-        timeout_ms.clamp(1, 120000),
-        false,
-        move |text| {
-            matcher.find(text).map(|hit| {
-                text.as_bytes()[..hit.start()]
-                    .iter()
-                    .filter(|&&n| n == b'\n')
-                    .count()
-            })
-        },
-    )
-    .await
 }
 
 #[tauri::command]
@@ -159,12 +136,8 @@ pub fn lab_feed(
                 .ok_or_else(|| "监视已停止".into())
         }
         "stop" => screen.feed = None,
-        // 取消只断开调试台的等待通道，不能截断 MCP 正在执行的命令。
-        "cancel" => {
-            if screen.lab_waiting {
-                screen.mcp_reply = None;
-            }
-        }
+        // 断开接收端唤醒等待者，等待结束后才能让下一条命令占用应答槽。
+        "cancel" => screen.lab_reply = None,
         _ => return Err("无效监视操作".into()),
     }
     Ok(serde_json::Value::Null)
@@ -191,7 +164,6 @@ pub async fn lab_step(
         packet.text,
         packet.data,
         packet.timeout_ms,
-        true,
         move |text| matcher.check(text),
     )
     .await?;
@@ -221,19 +193,21 @@ async fn wait_reply(
     text: Option<String>,
     data: Option<Vec<u8>>,
     timeout_ms: u64,
-    lab: bool,
     check: impl Fn(&str) -> Option<usize> + Send + 'static,
 ) -> Result<(Option<usize>, String)> {
     let display = current(&state, id, |c| Ok(c.screen.clone()))?;
     let (tx, rx) = mpsc::sync_channel(32);
     {
         let mut screen = display.state.lock().map_err(err)?;
-        if screen.mcp_waiting {
+        super::sharing::idle(&screen)?;
+        if screen.task.is_some() {
+            return Err("会话正在执行仪器任务".into());
+        }
+        if screen.lab_waiting {
             return Err("已有命令等待应答".into());
         }
-        screen.lab_waiting = lab;
-        screen.mcp_waiting = true;
-        screen.mcp_reply = Some(tx);
+        screen.lab_waiting = true;
+        screen.lab_reply = Some(tx);
     }
     // 先订阅再发送，防止回环设备在写回执之前就返回结果。旧日志和本地发送回显不会命中。
     let result = async {
@@ -262,9 +236,8 @@ async fn wait_reply(
     }
     .await;
     let mut screen = display.state.lock().map_err(err)?;
-    screen.mcp_reply = None;
+    screen.lab_reply = None;
     screen.lab_waiting = false;
-    screen.mcp_waiting = false;
     result
 }
 
@@ -341,6 +314,9 @@ pub async fn session_view(
                 s.grid.clear();
                 if let Some(window) = &mut s.recent {
                     window.clear();
+                }
+                if let Some(share) = &s.cli_share {
+                    share.clear();
                 }
                 if let Some(j) = &mut s.journal {
                     j.clear().map_err(err)?;

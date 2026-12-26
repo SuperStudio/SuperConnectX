@@ -37,8 +37,7 @@ export async function runWorkspaceSmoke(ctx) {
     checkFailures,
     profiles,
     changeProfiles,
-    preferences,
-    mcp
+    preferences
   } = ctx
   // 交错写入八个独立网格，验证断开一路不会清掉其他会话或复用旧句柄。
   const ids = []
@@ -130,7 +129,12 @@ export async function runWorkspaceSmoke(ctx) {
   await replayPaneDrag(ctx, tabButton, shortcutEvent)
   const tab = document.querySelector('[data-tab-id]')
   const { clickMenu, chooseNativeItem } = await import('./replay')
-  await clickMenu(tab, 'pin', ['close', 'moveToLast', 'splitToNewPanel', 'appearance'], 'contextmenu')
+  await clickMenu(
+    tab,
+    'pin',
+    ['close', 'moveToLast', 'splitToNewPanel', 'appearance'],
+    'contextmenu'
+  )
   await nextTick()
   if (!fixed.value.has(tabs.value[0].id)) throw Error('标签固定失败')
   select(tabs.value[0].key)
@@ -272,17 +276,6 @@ export async function runWorkspaceSmoke(ctx) {
   remove(tabs.value[0])
   await nextTick()
   if (!(await panels.get(selected.value).smoke())) return false
-  // MCP 回归独占内存回环，不访问真实设备或开发者的服务。
-  await open({ label: 'MCP 回环', endpoint: { kind: 'loop' } })
-  const lab = tabs.value.find((t) => t.key === selected.value)
-  const label = 'MCP 临时配置'
-  await changeProfiles('add', { profile: { label, endpoint: { kind: 'loop' } } })
-  try {
-    await mcp.smoke()
-  } finally {
-    await changeProfiles('delete', { label })
-    await remove(lab)
-  }
   // 切走后由独立的后台检查释放会话，不能依赖活动画布的轮询。
   const { tcp } = await invoke('smoke_ports')
   await open({ label: '断线回归', endpoint: { kind: 'tcp', host: '127.0.0.1', port: tcp } })
@@ -354,6 +347,7 @@ export async function runWorkspaceSmoke(ctx) {
         )
     }
     assertPort('connected')
+    await invoke('smoke_cli', { opened: true })
     const group = document.querySelector('.serial-port-card').closest('.connection-group')
     const list = group.querySelector('.connection-group-list')
     for (const expanded of [false, true]) {
@@ -390,6 +384,7 @@ export async function runWorkspaceSmoke(ctx) {
     await disconnect(device)
     await nextTick()
     assertPort('disconnected')
+    await invoke('smoke_cli', { opened: false })
     await open({ ...fixture, endpoint: { ...fixture.endpoint, baud: 230400 } })
     await nextTick()
     assertPort('connected')
@@ -561,7 +556,8 @@ export async function runWorkspaceSmoke(ctx) {
     !document.querySelector('.tool-pane[data-pane="panel-0"]')?.getClientRects().length ||
     ratio.value !== 0.55 ||
     !fixed.value.has(tabs.value[0].id) ||
-    tabs.value[0].nickname !== '调试设备' || tabs.value[0].color !== '#17977a' ||
+    tabs.value[0].nickname !== '调试设备' ||
+    tabs.value[0].color !== '#17977a' ||
     panels.get(tabs.value[0].key).snapshot().fontSize !== 15 ||
     tabs.value.some((t) => t.session || t.locked)
   )
@@ -658,6 +654,230 @@ async function replayLab({ openLab, invoke, nextTick, session, original, termina
     button.click()
   }
   await waitUntil(() => original.tx > 0, deadlineAfter(3000), { message: '回环未收到写回执' })
+  const priorBytes = original.tx
+  const secondary = (op) =>
+    invoke('lab_tool', { request: { action: 'terminalWindow', op, id: session } })
+  await secondary('open')
+  try {
+    await secondary('open')
+    const deadline = deadlineAfter(9000)
+    while (!(await secondary('status'))) {
+      if (performance.now() > deadline) throw Error('独立窗口未能读取同一会话')
+      await sleep(40)
+    }
+  } finally {
+    await secondary('close')
+  }
+  if (original.tx !== priorBytes) throw Error('打开独立窗口意外发送了数据')
+  press('CLI')
+  await waitUntil(
+    () => lab.querySelector('.cli-empty') || lab.querySelector('[aria-label="CLI 后台会话"]'),
+    deadlineAfter(4000),
+    { message: 'CLI 会话列表未就绪' }
+  )
+  if (!lab.querySelector('.cli-sessions')?.textContent.includes('cx guide agent --json'))
+    throw Error('调试台缺少离线 AI 指南入口')
+  const hasBackground = !!lab.querySelector('[aria-label="CLI 后台会话"]')
+  if (hasBackground) {
+    press('开始查看')
+    await waitUntil(
+      () => lab.querySelector('.cli-output')?.textContent.includes('CX-READ'),
+      deadlineAfter(4500),
+      { message: '没有读到 CLI 伪串口的接收数据' }
+    )
+    lab.querySelector('.cli-sessions input[type=checkbox]').click()
+    await waitUntil(
+      () => lab.querySelector('.cli-output')?.textContent.includes('43 58 2D 52 45 41 44'),
+      deadlineAfter(2000),
+      { message: 'CLI 原始字节转换不一致' }
+    )
+    press('停止查看')
+  }
+  if (original.tx !== priorBytes) throw Error('查看 CLI 时意外写入原会话')
+  press('示波')
+  await nextTick()
+  press('开始示波')
+  await waitUntil(
+    () => lab.querySelector('header').textContent.includes('示波中'),
+    deadlineAfter(3500),
+    { message: '示波订阅未启动' }
+  )
+  const watchTx = await invoke('lab_step', { id: session, packet })
+  if (watchTx.status !== 'passed') throw Error('旁路示波影响原会话的应答')
+  await waitUntil(
+    () => lab.querySelector('.instrument .measures')?.textContent.includes('9 B'),
+    deadlineAfter(4500),
+    { message: '接收字节未进入示波图' }
+  )
+  for (const label of ['频次', '间隔', '字节', '分布']) {
+    press(label)
+    await nextTick()
+    if (!lab.querySelector('[aria-label="' + label + '图"]')) throw Error('未切换到' + label)
+  }
+  press('暂停显示')
+  await nextTick()
+  press('继续显示')
+  await nextTick()
+  press('停止示波')
+  await waitUntil(() => original.tx === priorBytes + 9, deadlineAfter(3500), {
+    message: '示波过程中发生额外写入'
+  })
+  const source = lab.querySelector('[aria-label=示波数据源]')
+  await waitUntil(() => !source.disabled, deadlineAfter(3000))
+  // 不带换行的双通道 i16 小端样本，4096 点/秒。设备静默后换通道也必须立即重算，不能沿用 A 的频谱。
+  source.value = 'raw'
+  source.dispatchEvent(new Event('change', { bubbles: true }))
+  await nextTick()
+  press('开始示波')
+  await waitUntil(
+    () => lab.querySelector('header').textContent.includes('示波中'),
+    deadlineAfter(3500)
+  )
+  const raw = Array.from({ length: 64 }, (_, i) => [
+    [67, 68, 67, 66][i % 4],
+    0,
+    [67, 68, 69, 68, 67, 66, 65, 66][i % 8],
+    0
+  ]).flat()
+  await invoke('session_send', { id: session, data: raw })
+  const measurements = () => lab.querySelector('.instrument .measures')?.textContent
+  await waitUntil(() => measurements()?.includes('1024 Hz'), deadlineAfter(4500), {
+    message: '二进制示波 A 通道主频有误'
+  })
+  press('测量通道')
+  await nextTick()
+  const channel = lab.querySelector('select[aria-label="测量通道"]')
+  channel.value = 'B'
+  channel.dispatchEvent(new Event('change', { bubbles: true }))
+  await waitUntil(() => measurements()?.includes('512 Hz'), deadlineAfter(3500), {
+    message: '静默切换后测量仍为 A 通道'
+  })
+  press('停止示波')
+  await nextTick()
+  await waitUntil(() => !source.disabled, deadlineAfter(3000))
+  source.value = 'demo'
+  source.dispatchEvent(new Event('change', { bubbles: true }))
+  await nextTick()
+  press('开始示波')
+  await waitUntil(
+    () => lab.querySelector('.instrument .measures')?.textContent.includes('128 Hz'),
+    deadlineAfter(3500),
+    { message: '演示信号主频异常' }
+  )
+  press('频谱')
+  await nextTick()
+  if (!lab.querySelector('[aria-label="频谱图"] path')) throw Error('未渲染 FFT')
+  press('停止示波')
+  press('协议')
+  await nextTick()
+  press('解析 HEX')
+  await waitUntil(() => lab.textContent.includes('"A":1'), deadlineAfter(3500), {
+    message: '协议字段解析错误'
+  })
+  press('诊断')
+  await nextTick()
+  press('使用通用模板')
+  await nextTick()
+  const editor = lab.querySelector('[aria-label="日志模板 JSON"]')
+  const sample = JSON.parse(editor.value)
+  if (sample.version !== 1 || sample.timings[0].name !== 'job') throw Error('通用模板缺失')
+  await waitUntil(() => lab.textContent.includes('已校验'), deadlineAfter(3500))
+  editor.value = JSON.stringify(sample)
+  editor.dispatchEvent(new Event('input', { bubbles: true }))
+  await nextTick()
+  press('校验模板')
+  await waitUntil(() => lab.textContent.includes('已校验'), deadlineAfter(3500))
+  // 用内存文件走浏览器读取、Tauri 校验和分析全链路。避免触发系统文件选择框。
+  const pick = (label, text) => {
+    const input = lab.querySelector('[aria-label="' + label + '"]')
+    Object.defineProperty(input, 'files', {
+      value: [new File([text], 'test.txt')],
+      configurable: true
+    })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    Reflect.deleteProperty(input, 'files')
+  }
+  sample.timings[0].limitMs = 1
+  sample.metrics.push({ name: '回环状态', type: 'text', pattern: '^(?P<value>CX-READ)$' })
+  pick('导入日志模板', JSON.stringify(sample))
+  await waitUntil(() => !editor.isConnected, deadlineAfter(3500))
+  const dashboard = () => lab.querySelector('[aria-label="设备仪表盘"]')
+  if (hasBackground) {
+    const select = () => lab.querySelector('[aria-label="仪表盘会话"]')
+    const background = () =>
+      Array.from(select()?.options || []).find((o) => o.textContent.includes('CLI ·'))
+    await waitUntil(background, deadlineAfter(3500), { message: '仪表盘未列出后台会话' })
+    select().value = background().value
+    select().dispatchEvent(new Event('change', { bubbles: true }))
+    await waitUntil(() => dashboard()?.textContent.includes('CX-READ'), deadlineAfter(3500), {
+      message: '仪表盘未从 CLI 后台读取完整行'
+    })
+  }
+  pick(
+    '诊断日志',
+    '2000 INFO [pump] temp=25\n10 INFO [pump] begin job=1 temp=20\n12 INFO [pump] done job=1 temp=81 mode=2'
+  )
+  await nextTick()
+  press('分析事件')
+  const templateResult = () => lab.querySelector('[aria-label="模板分析结果"]')
+  await waitUntil(() => templateResult()?.textContent.includes('超限 1'), deadlineAfter(3500), {
+    message: '外部模板的任务耗时未生效'
+  })
+  if (
+    !dashboard()?.textContent.includes('故障') ||
+    !dashboard().textContent.includes('超过上限') ||
+    !dashboard().querySelector('svg path') ||
+    dashboard().textContent.includes('CX-READ')
+  )
+    throw Error('仪表盘告警、曲线或离线来源隔离错误')
+  const segment = dashboard().querySelector('[aria-label="仪表盘来源"]')
+  segment.selectedIndex = 1
+  segment.dispatchEvent(new Event('change', { bubbles: true }))
+  await nextTick()
+  if (!dashboard().textContent.includes('25') || dashboard().textContent.includes('故障'))
+    throw Error('切换计时段后仪表盘沿用了其他段的读数')
+  press('done · 1')
+  await nextTick()
+  if (!lab.textContent.includes('时间线 · 1 行') || !lab.textContent.includes('2 ms · 超限'))
+    throw Error('模板事件筛选或耗时显示错误')
+  press('移除模板')
+  await nextTick()
+  if (dashboard() || templateResult() || !lab.textContent.includes('默认诊断'))
+    throw Error('移除模板后仍显示旧结果')
+  press('改用监视')
+  await nextTick()
+  press('任务')
+  await nextTick()
+  press('＋ 添加规则')
+  await nextTick()
+  if (lab.querySelectorAll('[aria-label=应答匹配类型]').length !== 2)
+    throw Error('未创建多条应答规则')
+  const suiteJob = {
+    kind: 'suite',
+    sn: 'TEST1',
+    firmware: 'V1',
+    suite: { name: 'check', cases: [{ name: 'loop', steps: [{ send: 'TEST', expect: 'TEST' }] }] }
+  }
+  // 强制停止先抵达，再发同一令牌的启动请求。后面的 TX 总量同时检查没有迟到的写入。
+  const cancelled = { id: session, token: 'smoke-cancelled' }
+  await invoke('lab_tool', { request: { action: 'cancelTask', ...cancelled } })
+  let rejected = false
+  try {
+    await invoke('lab_tool', {
+      request: { action: 'task', ...cancelled, encoding: 'utf8', job: suiteJob }
+    })
+  } catch (e) {
+    if (!String(e).includes('任务已取消')) throw e
+    rejected = true
+  }
+  if (!rejected) throw Error('停止先到的任务仍然启动')
+  const result = await invoke('lab_tool', {
+    request: { action: 'task', id: session, token: 'smoke', encoding: 'utf8', job: suiteJob }
+  })
+  if (result.status !== 'PASS') throw Error('测试套件回环失败 ' + JSON.stringify(result))
+  await waitUntil(() => original.tx === priorBytes + raw.length + 15, deadlineAfter(3500), {
+    message: '套件发送字节数不匹配'
+  })
   const sentBytes = original.tx
   press('模拟')
   await nextTick()
@@ -803,7 +1023,11 @@ async function replayLab({ openLab, invoke, nextTick, session, original, termina
 }
 
 // 隐藏窗口没有系统拖动会话。只替代 DataTransfer，仍通过真实标签、工作区和 Vue 事件链移动。
-async function replayPaneDrag({ tabs, panels, selected, add, nextTick, invoke, openLab }, tabButton, shortcutEvent) {
+async function replayPaneDrag(
+  { tabs, panels, selected, add, nextTick, invoke, openLab },
+  tabButton,
+  shortcutEvent
+) {
   const [left, right] = tabs.value
   const original = panels.get(right.key)
   await original.toggle()
@@ -849,12 +1073,23 @@ async function replayPaneDrag({ tabs, panels, selected, add, nextTick, invoke, o
   const panel = (tab) => document.querySelector('[data-panel-key="' + tab.key + '"]')
   // 用真实菜单回调选择全屏，不读写系统剪贴板。切换后会话 ID 和画布实例保持不变。
   const { clickMenu } = await import('./replay')
-  for (const [key, target] of [['1',left],['2',right]]) {
-    window.dispatchEvent(new KeyboardEvent('keydown',{key,ctrlKey:true,cancelable:true}))
+  for (const [key, target] of [
+    ['1', left],
+    ['2', right]
+  ]) {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, cancelable: true }))
     await nextTick()
     if (selected.value !== target.key) throw Error('数字快捷键未选中第 ' + key + ' 个标签')
   }
-  await replayLab({ openLab, invoke, nextTick, session, original, terminal: panel(right), clickMenu })
+  await replayLab({
+    openLab,
+    invoke,
+    nextTick,
+    session,
+    original,
+    terminal: panel(right),
+    clickMenu
+  })
   await drag(right, panel(right))
   if (workspace.querySelectorAll('.tabs-nav').length !== 2 || !right.secondary)
     throw Error('向右拖动未生成独立标签栏')
@@ -862,29 +1097,43 @@ async function replayPaneDrag({ tabs, panels, selected, add, nextTick, invoke, o
   const twice = (target) => target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
   twice(tabButton(right.id))
   await nextTick()
-  if (panel(left).getClientRects().length || workspace.querySelector('.pane-divider') ||
-      panel(right).clientWidth < workspace.clientWidth - 2) throw Error('双击标签没有最大化右栏')
+  if (
+    panel(left).getClientRects().length ||
+    workspace.querySelector('.pane-divider') ||
+    panel(right).clientWidth < workspace.clientWidth - 2
+  )
+    throw Error('双击标签没有最大化右栏')
   twice(tabButton(right.id))
   await nextTick()
   window.dispatchEvent(await shortcutEvent('Tab:focusOther'))
   await nextTick()
-  if (selected.value !== left.key || !panel(left).getClientRects().length) throw Error('F6 没有切到另一栏')
+  if (selected.value !== left.key || !panel(left).getClientRects().length)
+    throw Error('F6 没有切到另一栏')
   window.dispatchEvent(await shortcutEvent('Tab:focusOther'))
   await nextTick()
-  if (document.activeElement !== panel(right).querySelector('.keyboard') || session !== right.session)
+  if (
+    document.activeElement !== panel(right).querySelector('.keyboard') ||
+    session !== right.session
+  )
     throw Error('换栏未恢复原会话键盘焦点')
   twice(tabButton(right.id).closest('.tabs-nav'))
   await nextTick()
   const temporary = tabs.value.at(-1)
   if (temporary === right || !temporary.secondary) throw Error('双击空白未在当前栏新建')
-  const middle = (tab) => tabButton(tab.id).dispatchEvent(new MouseEvent('mouseup', { bubbles:true, button:1 }))
+  const middle = (tab) =>
+    tabButton(tab.id).dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 1 }))
   middle(temporary)
   await nextTick()
   if (tabs.value.includes(temporary)) throw Error('中键关闭失败')
   window.dispatchEvent(await shortcutEvent('Tab:reopen'))
   await nextTick()
   const reopened = tabs.value.at(-1)
-  if (!reopened.secondary || reopened.key === temporary.key || reopened === right || reopened.session)
+  if (
+    !reopened.secondary ||
+    reopened.key === temporary.key ||
+    reopened === right ||
+    reopened.session
+  )
     throw Error('最近关闭的标签未按原栏离线恢复')
   middle(reopened)
   await nextTick()
@@ -898,7 +1147,16 @@ async function replayPaneDrag({ tabs, panels, selected, add, nextTick, invoke, o
   await nextTick()
   if (selected.value !== left.key || document.activeElement === keyboard)
     throw Error('跨栏切页后原终端仍占用键盘')
-  await replayCommandTabs({ left, right, panel, tabButton, drag, nextTick, selected, shortcutEvent })
+  await replayCommandTabs({
+    left,
+    right,
+    panel,
+    tabButton,
+    drag,
+    nextTick,
+    selected,
+    shortcutEvent
+  })
   add()
   await nextTick()
   const extra = tabs.value.at(-1)
@@ -942,7 +1200,16 @@ async function replayPaneDrag({ tabs, panels, selected, add, nextTick, invoke, o
 }
 
 // 两栏共用命令库。回环没有分组，串口有前面导入的测试组，借此识别协议或实例串用。
-async function replayCommandTabs({ left, right, panel, tabButton, drag, nextTick, selected, shortcutEvent }) {
+async function replayCommandTabs({
+  left,
+  right,
+  panel,
+  tabButton,
+  drag,
+  nextTick,
+  selected,
+  shortcutEvent
+}) {
   const loop = { id: 'commands-loop', key: 'commands-loop' }
   const com = { id: 'commands', key: 'commands' }
   const picker = (tab) => panel(tab)?.querySelector('select[aria-label="命令协议"]')
@@ -991,8 +1258,7 @@ async function replayCommandTabs({ left, right, panel, tabButton, drag, nextTick
   // 模拟极窄分屏，按钮应换行且仍在面板内。
   panel(com).style.maxWidth = '330px'
   const toolbar = panel(com).querySelector('.command-editor .toolbar')
-  if (toolbar.scrollWidth > toolbar.clientWidth + 1)
-    throw Error('窄栏命令表操作按钮被裁切')
+  if (toolbar.scrollWidth > toolbar.clientWidth + 1) throw Error('窄栏命令表操作按钮被裁切')
   panel(com).style.maxWidth = ''
   for (const tab of [loop, com]) {
     tabButton(tab.id).querySelector('.tab-action-btn').click()

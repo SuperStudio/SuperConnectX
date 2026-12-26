@@ -389,24 +389,13 @@ export async function runAppSmoke({
     await (await import('./replay')).checkSyntax(preferences, nextTick)
     detail = '语法高亮页毛玻璃样式异常'
     checkSettingsStyles(document, '语法高亮')
-    detail = 'MCP 设置导航或控件缺失'
-    const mcpTab = [...document.querySelectorAll('.settings-nav .nav-item')].find((b) =>
-      b.textContent.includes('MCP')
-    )
-    if (!mcpTab) return
-    mcpTab.click()
-    await nextTick()
-    for (const key of ['enable', 'port', 'accessMode', 'installSkill', 'importTemplate']) {
-      if (!document.querySelector('[data-setting-id="mcp.' + key + '"]'))
-        throw Error('MCP 未显示 ' + key)
-    }
     if (
-      !document.querySelector('[data-setting-id="mcp.allowExport"]') ||
-      !document.querySelector('[data-setting-id="mcp.refreshTokenOnRestart"]')
+      [...document.querySelectorAll('.settings-nav .nav-item')].some((b) =>
+        b.textContent.includes('MCP')
+      ) ||
+      document.querySelector('[data-setting-id^="mcp."]')
     )
-      return
-    detail = 'MCP 设置毛玻璃样式异常'
-    checkSettingsStyles(document, 'MCP 设置')
+      throw Error('设置仍显示已移除的服务')
     document.querySelector('[data-tab-id=settings] .tab-action-btn').click()
     await nextTick()
     if (document.querySelector('.settings-page')) throw Error('设置标签关闭失败')
@@ -427,11 +416,18 @@ export async function runAppSmoke({
     detail = '批量复制、粘贴和撤销落盘失败'
     const toolbar = document.querySelector('.command-editor .toolbar')
     const savedRows = async (count) => {
-      await waitUntil(() => toolbar.querySelector('[data-status="saved"]') &&
-        document.querySelectorAll('.command-editor .cell-command input').length === count,
-        deadlineAfter(4000), { message: '命令表没有确认 ' + count + ' 行' })
-      const saved = await changeBook({action:'list'})
-      if (saved.commands.length !== count || saved.commands.some(row => row.command !== 'AT+TEST'))
+      await waitUntil(
+        () =>
+          toolbar.querySelector('[data-status="saved"]') &&
+          document.querySelectorAll('.command-editor .cell-command input').length === count,
+        deadlineAfter(4000),
+        { message: '命令表没有确认 ' + count + ' 行' }
+      )
+      const saved = await changeBook({ action: 'list' })
+      if (
+        saved.commands.length !== count ||
+        saved.commands.some((row) => row.command !== 'AT+TEST')
+      )
         throw Error('命令表与持久化内容不一致')
     }
     await savedRows(1)

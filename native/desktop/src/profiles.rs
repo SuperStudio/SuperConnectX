@@ -17,7 +17,7 @@ pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 type Result<T> = std::result::Result<T, String>;
 #[derive(Serialize, Deserialize)]
 pub struct Profile {
-    // 与旧版 MCP 的数字连接编号兼容。旧预览版没有编号，下次编辑保存时再分配。
+    // 与旧版数字连接编号兼容。旧预览版没有编号，下次编辑保存时再分配。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<u64>,
     label: String,

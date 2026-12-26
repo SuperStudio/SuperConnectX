@@ -1,5 +1,6 @@
 //! 桌面调试台。离线计算、导出和仅在用户订阅后启用的接收队列。
-use crate::err;
+use crate::{err, sessions::instruments};
+use scx_core::{automation, diagnostics, instrument, log_template::Template, scope};
 use scx_core::{
     bench::{Recording, Rule, Simulator},
     lab,
@@ -173,6 +174,73 @@ fn compile(steps: Vec<lab::Step>, variables: Vec<String>, encoding: String) -> R
     rename_all_fields = "camelCase"
 )]
 pub enum Tool {
+    CliSessions {},
+    CliRead {
+        id: String,
+        offset: u64,
+    },
+    TerminalWindow {
+        id: u32,
+        op: String,
+    },
+    Checksum {
+        hex: String,
+        kind: String,
+    },
+    Preview {
+        text: String,
+        encoding: String,
+        hex: bool,
+    },
+    Decode {
+        protocol: instrument::Protocol,
+        data: Option<Recording>,
+        hex: String,
+        tx: bool,
+    },
+    Scope {
+        id: u32,
+        token: String,
+        op: String,
+        input: Option<instrument::Input>,
+        encoding: String,
+    },
+    Spectrum {
+        samples: Vec<f64>,
+        rate: f64,
+        signal: Option<scope::Signal>,
+    },
+    Task {
+        id: u32,
+        token: String,
+        encoding: String,
+        job: instruments::Job,
+    },
+    CancelTask {
+        id: u32,
+        token: String,
+    },
+    History {},
+    CheckSuite {
+        suite: automation::Suite,
+        encoding: String,
+        sn: String,
+        firmware: String,
+    },
+    CheckLogTemplate {
+        template: String,
+    },
+    Dashboard {
+        id: String,
+        template: String,
+    },
+    Diagnostics {
+        files: Vec<String>,
+        anchor: String,
+        context: usize,
+        summary: Option<Value>,
+        template: Option<String>,
+    },
     Simulator {
         op: String,
         rules: Option<Vec<Rule>>,
@@ -266,9 +334,147 @@ fn export(app: &tauri::AppHandle, content: String, format: &str, incident: bool)
     file.sync_all().map_err(err)?;
     Ok(json!(path))
 }
+fn preview(text: &str, encoding: String, hex: bool) -> Result<Value> {
+    let bytes = if hex {
+        wire::parse_hex(text)?
+    } else {
+        scx_core::serial::Codec::new(&Params {
+            encoding,
+            ..Default::default()
+        })?
+        .encode(text)?
+    };
+    if bytes.len() > wire::MAX_PACKET {
+        return Err("每次最多发送 16 KiB".into());
+    }
+    let ascii: String = bytes
+        .iter()
+        .map(|&b| {
+            if (32..=126).contains(&b) {
+                b as char
+            } else {
+                '·'
+            }
+        })
+        .collect();
+    Ok(json!({"hex":wire::hex(&bytes),"ascii":ascii,"bytes":bytes.len()}))
+}
 #[tauri::command]
 pub async fn lab_tool(app: tauri::AppHandle, request: Tool) -> Result<Value> {
     tauri::async_runtime::spawn_blocking(move || match request {
+        Tool::CliSessions {} => {
+            let root = crate::profiles::directory(&app)?;
+            let dir = scx_core::local::runtime(&root, false).map_err(err)?;
+            let rows = scx_core::local::list(&dir).map_err(err)?;
+            let background = rows.iter()
+                .filter(|row| row["owner"] == "cx")
+                .map(|row| json!({"id":row["id"], "target":row["target"], "baud":row["settings"]["baud"]}))
+                .collect::<Vec<_>>();
+            // 安装包回归提供了专用后台时，发现失败必须报错，不能误走空列表分支。
+            if crate::is_smoke() {
+                if let Ok(id) = std::env::var("SCX_LAB_CLI") {
+                    if !background.iter().any(|row| row["id"] == id) {
+                        return Err("未发现测试用 CLI 后台会话".into());
+                    }
+                }
+            }
+            let desktop = crate::sessions::sharing::list(&app.state::<crate::sessions::Sessions>())?;
+            Ok(json!({"background":background,"desktop":desktop}))
+        }
+        Tool::CliRead { id, offset } => {
+            let dir = scx_core::local::runtime(&crate::profiles::directory(&app)?, false).map_err(err)?;
+            scx_core::local::read_background(&dir, &id, offset).map_err(err)
+        }
+        Tool::TerminalWindow { id, op } => instruments::terminal_window(&app, id, &op),
+        Tool::Checksum { hex, kind } => Ok(json!(wire::hex(&scx_core::crc::compute(
+            &kind,
+            &wire::parse_hex(&hex)?
+        )?))),
+        Tool::Preview {
+            text,
+            encoding,
+            hex,
+        } => preview(&text, encoding, hex),
+        Tool::Decode {
+            protocol,
+            data,
+            hex,
+            tx,
+        } => instrument::decode(protocol, data, &hex, tx),
+        Tool::Scope {
+            id,
+            token,
+            op,
+            input,
+            encoding,
+        } => instruments::scope(&app, id, token, op, input, encoding),
+        Tool::Spectrum {
+            samples,
+            rate,
+            signal,
+        } => scope::analyze(&samples, rate, signal),
+        Tool::Task {
+            id,
+            token,
+            encoding,
+            job,
+        } => instruments::run(&app, id, token, encoding, job),
+        Tool::CancelTask { id, token } => instruments::cancel(&app, id, &token),
+        Tool::History {} => Ok(json!(automation::history(&crate::profiles::directory(
+            &app
+        )?)?)),
+        Tool::CheckSuite {
+            suite,
+            encoding,
+            sn,
+            firmware,
+        } => {
+            suite.check(
+                &Params {
+                    encoding,
+                    ..Default::default()
+                },
+                &sn,
+                &firmware,
+            )?;
+            Ok(Value::Null)
+        }
+        Tool::CheckLogTemplate { template } => Ok(Template::parse(&template)?.check()),
+        Tool::Dashboard { id, template } => {
+            let t = Template::parse(&template)?;
+            if !t.has_metrics(){return Err("请在日志模板中配置 metrics 指标".into());}
+            let dir = scx_core::local::runtime(&crate::profiles::directory(&app)?, false).map_err(err)?;
+            scx_core::local::dashboard(&dir, &id, &t).map_err(err)
+        }
+        Tool::Diagnostics {
+            files,
+            anchor,
+            context,
+            summary,
+            template,
+        } => {
+            let template = template.as_deref().map(Template::parse).transpose()?;
+            let report = diagnostics::analyze_with(&files, &anchor, context, template.as_ref())?;
+            if let Some(summary) = summary {
+                let name = format!(
+                    "diagnosis-{}.zip",
+                    chrono::Utc::now().format("%Y%m%d-%H%M%S-%f")
+                );
+                let path = if crate::is_smoke() {
+                    crate::profiles::directory(&app)?.join(name)
+                } else {
+                    let Some(file) = app.dialog().file().set_file_name(name).blocking_save_file()
+                    else {
+                        return Ok(Value::Null);
+                    };
+                    file.into_path().map_err(err)?
+                };
+                diagnostics::archive(&path, &report, &summary)?;
+                Ok(json!(path))
+            } else {
+                Ok(report)
+            }
+        }
         Tool::Simulator { op, rules, port } => app.state::<MockHost>().control(op, rules, port),
         Tool::Recording { data, script } => {
             if script {
@@ -315,6 +521,18 @@ pub async fn lab_tool(app: tauri::AppHandle, request: Tool) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_uses_actual_legacy_encoding_and_raw_hex() {
+        assert_eq!(
+            preview("中\r\n", "gbk".into(), false).unwrap()["hex"],
+            "D6 D0 0D 0A"
+        );
+        assert_eq!(
+            preview("410d0a", "utf8".into(), true).unwrap()["ascii"],
+            "A··"
+        );
+        assert!(preview("G1", "utf8".into(), true).is_err());
+    }
     #[test]
     fn mock_host_reports_its_real_port_and_stops_the_listener() {
         use std::{

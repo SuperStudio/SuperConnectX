@@ -220,7 +220,8 @@ onBeforeUnmount(() => {
           </span></template
         >
         <template #right
-          ><button v-if="panel" class="lab-entry" :class="{running: panel.labStatus}" @click="panel.openLab()">调试台{{ panel.labStatus }}</button>
+          ><button v-if="panel" class="lab-entry" title="查看当前串口收发活动与波形" @click="panel.openLab('示波')">示波</button>
+          <button v-if="panel" class="lab-entry" :class="{running: panel.labStatus}" @click="panel.openLab()">调试台{{ panel.labStatus }}</button>
           <span v-if="lastSent" class="command-status">已发送 {{ lastSent }}</span
           ><span v-else class="summary">SuperConnectX {{ version }}</span></template
         >

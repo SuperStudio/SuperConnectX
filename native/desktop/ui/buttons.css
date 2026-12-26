@@ -1327,7 +1327,7 @@
   opacity: 0.55 !important;
 }
 
-/* 标签（波特率、MCP 状态）作为紧凑玻璃徽标，保留开启/关闭语义。 */
+/* 波特率标签作为紧凑玻璃徽标。 */
 :root body .settings-page .el-tag {
   box-sizing: border-box !important;
   height: 24px !important;
@@ -1348,11 +1348,6 @@
   /* 标签带有 Element Plus 的缩放进出场过渡；隐藏窗口检查主题切换时不能停留在旧底色。 */
   transition: none !important;
 }
-:root body .settings-page .el-tag.mcp-status-tag.is-enabled {
-  border-color: rgb(var(--action-solid-edge) / var(--action-solid-edge-alpha)) !important;
-  background: rgb(var(--action-primary) / var(--action-solid-alpha)) !important;
-  color: white !important;
-}
 :root body .settings-page .el-tag .el-tag__close {
   color: rgb(var(--action-text) / 0.75) !important;
   background: transparent !important;
@@ -1360,9 +1355,6 @@
 :root body .settings-page .el-tag .el-tag__close:hover {
   background: rgb(var(--action-hover) / var(--action-hover-alpha)) !important;
   color: var(--action-text) !important;
-}
-:root body .settings-page .el-tag.mcp-status-tag.is-enabled .el-tag__close {
-  color: white !important;
 }
 
 /* 语法规则页的小尺寸切换按钮和删除按钮不属于普通 el-button，需要显式接入同一表面。 */

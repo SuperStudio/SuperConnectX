@@ -82,7 +82,7 @@ export async function loadSettings(persist) {
   if (!saved && history !== null && TERMINAL_HISTORY_FIXED_TIERS.includes(Number(history)))
     preferences.value.terminalHistoryLines = Number(history)
   const last = localStorage.getItem('scx.settingsCategory')
-  category = ['notifications', 'serial', 'history', 'log', 'mcp', 'syntax', 'backup'].includes(last) ? last : 'basic'
+  category = ['notifications', 'serial', 'history', 'log', 'syntax', 'backup'].includes(last) ? last : 'basic'
 }
 export async function saveBaudRates(rates) {
   const value = await settingsStore.getSettings()

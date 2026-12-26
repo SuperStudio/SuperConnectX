@@ -105,7 +105,7 @@ pub fn frame(
 }
 
 // 只拆分行首时间，避免把设备正文中的数字当作时间戳。日期和时刻保持原有本地时区。
-fn split_time(line: &str) -> (&str, &str) {
+pub(crate) fn split_time(line: &str) -> (&str, &str) {
     let text = line.trim_start_matches('[');
     let prefix = if text.as_bytes().get(4) == Some(&b'-') && text.as_bytes().get(7) == Some(&b'-') {
         11
@@ -138,6 +138,36 @@ fn split_time(line: &str) -> (&str, &str) {
         text[end..].trim_start_matches(']').trim_start(),
     )
 }
+
+// 设备可能只发 CR，桌面读取文件时还会去掉开头的 BOM。计数、对比和诊断共用行边界，
+// 否则同一条告警在不同入口的行号会错位，纯 CR 日志也会绕过行数限制。
+pub(crate) fn log_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text);
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let Some(end) = rest.find(['\r', '\n']) else {
+            return Some(std::mem::take(&mut rest));
+        };
+        let (line, tail) = rest.split_at(end);
+        rest = tail.strip_prefix("\r\n").unwrap_or(&tail[1..]);
+        Some(line)
+    })
+}
+
+pub(crate) fn log_line_count(files: &[String]) -> Result<usize> {
+    let count = files
+        .iter()
+        .flat_map(|s| log_lines(s))
+        .take(100_001)
+        .count();
+    if count > 100_000 {
+        return Err("请先截取至 10 万行以内".into());
+    }
+    Ok(count)
+}
+
 pub fn trace(files: &[String], compare: bool, ignore_time: bool) -> Result<Value> {
     if files.is_empty()
         || files.len() > 32
@@ -146,13 +176,11 @@ pub fn trace(files: &[String], compare: bool, ignore_time: bool) -> Result<Value
     {
         return Err("合并需 1–32 份日志，对比需两份，合计最多 8 MiB".into());
     }
-    if files.iter().map(|s| s.lines().count()).sum::<usize>() > 100000 {
-        return Err("请先截取至 10 万行以内".into());
-    }
+    log_line_count(files)?;
     if !compare {
         let mut rows = Vec::new();
         for (source, file) in files.iter().enumerate() {
-            for (i, line) in file.lines().enumerate() {
+            for (i, line) in log_lines(file).enumerate() {
                 rows.push((split_time(line).0, source, i + 1, line));
             }
         }
@@ -160,7 +188,7 @@ pub fn trace(files: &[String], compare: bool, ignore_time: bool) -> Result<Value
         return Ok(Value::Array(rows.into_iter().map(|(time,source,line,text)|json!({"time":time,"source":source,"line":line,"text":text})).collect()));
     }
     fn lines(s: &str, ignore_time: bool) -> Vec<(&str, &str)> {
-        s.lines()
+        log_lines(s)
             .map(|line| {
                 (
                     line,
@@ -203,7 +231,7 @@ pub fn trace(files: &[String], compare: bool, ignore_time: bool) -> Result<Value
     Ok(Value::Array(diff))
 }
 
-#[derive(Deserialize, Default, Serialize)]
+#[derive(Deserialize, Default, Serialize, Clone)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct Step {
     pub send: String,
@@ -334,6 +362,17 @@ mod tests {
             assert!(frame(invalid, "AA", Some(1), false, None).is_err());
         }
         assert!(frame("AA 01 01 00", "AA", Some(1), true, Some("bcc")).is_err());
+    }
+
+    #[test]
+    fn trace_counts_cr_lf_and_crlf_consistently() {
+        let files = ["\u{feff}A\rB\r\n\rC\nD".into(), "A\nB\n\nC\nD\n".into()];
+        assert_eq!(trace(&files, true, false).unwrap(), json!([]));
+        let merged = trace(&files[..1], false, false).unwrap();
+        assert_eq!(merged[2]["text"], "");
+        assert_eq!(merged[4]["text"], "D");
+        assert_eq!(merged[4]["line"], 5);
+        assert!(trace(&["\r".repeat(100_001)], false, false).is_err());
     }
 
     #[test]

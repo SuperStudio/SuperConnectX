@@ -28,7 +28,8 @@ pub async fn serial_ports(app: AppHandle) -> Result<Scan> {
 pub(crate) fn list() -> Result<Vec<Port>> {
     if is_smoke() || measure_idle() {
         // 隐藏测试只能使用父进程建立的伪串口，绝不枚举用户设备。
-        if is_smoke() && cfg!(unix) {
+        // 显式 loop 回放与 Windows CI 使用相同空列表。正常 Unix 回归仍必须校验父进程注入的 PTY。
+        if is_smoke() && cfg!(unix) && std::env::var("SCX_LAB_LOOP").as_deref() != Ok("1") {
             let path = std::env::var("SCX_LAB_PTY").map_err(err)?;
             let prefix = if cfg!(target_os = "macos") {
                 "/dev/ttys"

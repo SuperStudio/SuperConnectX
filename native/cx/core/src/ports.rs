@@ -19,6 +19,8 @@ pub struct Port {
     pub friendly_name: Option<String>,
     pub manufacturer: Option<String>,
     pub serial_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preference_key: Option<String>,
     pub vendor_id: Option<String>,
     pub product_id: Option<String>,
 }
@@ -235,7 +237,33 @@ impl Scan {
         } else {
             Default::default()
         };
+        // 同一 USB 转串口芯片可能给多个接口上报同一序列号。只有三项齐全且在本次枚举中唯一才可跨路径恢复参数。
+        let mut counts = std::collections::HashMap::new();
         for port in &mut devices {
+            port.preference_key = match (&port.vendor_id, &port.product_id, &port.serial_number) {
+                (Some(vid), Some(pid), Some(sn))
+                    if vid.len() == 4
+                        && pid.len() == 4
+                        && !sn.trim().is_empty()
+                        && sn.len() <= 128
+                        && !sn.chars().any(char::is_control) =>
+                {
+                    let key = format!(
+                        "@usb/{}/{}/{}",
+                        vid.to_ascii_uppercase(),
+                        pid.to_ascii_uppercase(),
+                        sn
+                    );
+                    *counts.entry(key.clone()).or_insert(0) += 1;
+                    Some(key)
+                }
+                _ => None,
+            };
+        }
+        for port in &mut devices {
+            if port.preference_key.as_ref().is_some_and(|k| counts[k] > 1) {
+                port.preference_key = None
+            }
             port.display_name = aliases.get(&port.path).cloned();
         }
         Self { devices, aliases }
@@ -267,6 +295,31 @@ impl Scan {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn usb_preferences_follow_only_a_unique_vid_pid_serial() {
+        let port = |path: &str, sn: &str| super::Port {
+            path: path.into(),
+            vendor_id: Some("1a86".into()),
+            product_id: Some("7523".into()),
+            serial_number: Some(sn.into()),
+            ..Default::default()
+        };
+        let keys = |ports| {
+            super::Scan::collect(ports, None, false, &mut super::AliasCache::default())
+                .devices
+                .into_iter()
+                .map(|p| p.preference_key)
+                .collect::<Vec<_>>()
+        };
+        let first = keys(vec![port("COM3", "X")]);
+        assert_eq!(first, keys(vec![port("COM8", "X")]));
+        assert_ne!(first, keys(vec![port("COM3", "Y")]));
+        assert_eq!(
+            keys(vec![port("COM3", "X"), port("COM8", "X")]),
+            vec![None, None]
+        );
+        assert_eq!(keys(vec![port("COM3", "")]), vec![None]);
+    }
     #[test]
     fn macos_bluetooth_names_follow_callout_and_dialin_paths() {
         let output = r#"

@@ -1,5 +1,67 @@
 // 调试台的输入和会话快照都在开始时固定。每次写入前再检查 ID，不能追随重连后的同名标签。
 export const tool = (invoke, request) => invoke('lab_tool', { request })
+
+// 默认按主机接收时间对齐。模板必须看到原始行首，且不同会话的起止事件不能配成一对。
+export function diagnosticSources(rows, useTemplate) {
+  const sources = new Map()
+  for (const row of rows) {
+    if (row.tx) continue
+    if (!sources.has(row.id)) sources.set(row.id, [])
+    const prefix = useTemplate ? '' : new Date(row.at).toISOString().slice(0, 23) + ' '
+    sources.get(row.id).push(prefix + row.text)
+  }
+  if (!sources.size) throw Error('请选择日志文件，或先在监视页采集数据')
+  return Array.from(sources.values(), (lines) => lines.join('\n'))
+}
+
+export async function checkLogTemplate(invoke, template) {
+  if (new TextEncoder().encode(template).length > 65536) throw Error('日志模板超过 64 KiB')
+  return tool(invoke, { action: 'checkLogTemplate', template })
+}
+
+// 订阅期间最多一个请求在途。切换会话或模板 → 作废旧结果 → 清屏后再请求新窗口。
+export function createDashboardReader(invoke, update, report) {
+  let generation = 0,
+    timer
+  function stop() {
+    generation++
+    clearTimeout(timer)
+    update(null)
+  }
+  function start(id, template) {
+    stop()
+    const token = generation
+    async function refresh() {
+      try {
+        const result = await tool(invoke, { action: 'dashboard', id, template })
+        if (token !== generation) return
+        update(result)
+        timer = setTimeout(refresh, 1000)
+      } catch (e) {
+        if (token !== generation) return
+        stop()
+        report(e)
+      }
+    }
+    return refresh()
+  }
+  return { start, stop }
+}
+
+export function metricPath(samples) {
+  if (samples.length < 2) return ''
+  const low = Math.min(...samples)
+  const high = Math.max(...samples)
+  // 先缩放再做差值，避免正负极大有限值相减溢出。横轴按样本顺序，不假设采样等间隔。
+  const scale = Math.max(Math.abs(low), Math.abs(high)) || 1
+  const span = high / scale - low / scale
+  return samples
+    .map((v, i) => {
+      const y = span ? 34 - (30 * (v / scale - low / scale)) / span : 19
+      return (i ? 'L' : 'M') + ((i * 200) / (samples.length - 1)).toFixed(2) + ' ' + y.toFixed(2)
+    })
+    .join(' ')
+}
 export const feed = (invoke, id, action, capacity) =>
   invoke('lab_feed', { id, action, ...(capacity ? { capacity } : {}) })
 export function exportLab(invoke, value, incident = false) {

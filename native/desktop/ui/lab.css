@@ -298,3 +298,26 @@
 .lab .lab-row input[type='range'] {
   flex: 3;
 }
+
+.lab.lab-wide {
+  width: min(690px, 100%);
+}
+.lab nav {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.lab nav button {
+  flex: 1 0 calc(100% / 7);
+}
+.lab.lab-wide nav button {
+  flex: 1 0 48px;
+}
+.lab .lab-body {
+  min-height: 0;
+}
+.lab .lab-row > select {
+  min-width: 0;
+}
+.lab .lab-row > button {
+  white-space: nowrap;
+}

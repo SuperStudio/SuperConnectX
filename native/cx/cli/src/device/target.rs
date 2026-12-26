@@ -87,8 +87,11 @@ impl Target {
             all.resolve(&path).map_err(missing)?.clone()
         };
         let rows = preferences::load(&dir).map_err(anyhow::Error::msg)?;
-        let mut prefs = rows
-            .get(&port.path)
+        let mut prefs = port
+            .preference_key
+            .as_ref()
+            .and_then(|key| rows.get(key))
+            .or_else(|| rows.get(&port.path))
             .or_else(|| {
                 port.path
                     .strip_prefix("/dev/cu.")

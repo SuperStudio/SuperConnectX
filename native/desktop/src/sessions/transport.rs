@@ -3,7 +3,7 @@
 //! 参数切换（Configure）和发送（Send）在 Connection::order 下串行进入同一有界队列，
 //! 由唯一 worker 串行处理：写入成功后才推进 TX 计数，整包写完后 confirm 才记录输入
 //! 日志并回执；写入失败时关闭通道唤醒等待者，半包期间不会切换到下一个请求。worker
-//! 退出时统一清理 MCP 应答订阅、刷盘输出并 finish Journal；失败信息写回 Screen.error
+//! 退出时统一清理 调试台应答订阅、刷盘输出并 finish Journal；失败信息写回 Screen.error
 //! 并递增 revision 唤醒拉帧端。
 use super::screen::Display;
 use super::Result;
@@ -23,11 +23,31 @@ use std::{
 };
 
 // 收到驱动写入成功的回执后再更新“已发送”，写入失败时通道关闭唤醒等待者。
+// 桌面需要知道输入是否被脱敏，CLI 需要开始写入时的 RX 位置。不能把脱敏标记当成写入结果。
+pub(super) enum Ack {
+    Desktop(tokio::sync::oneshot::Sender<bool>),
+    Cli(super::sharing::Ticket),
+}
+
 pub(super) struct Packet {
     pub(super) direct: bool,
     pub(super) data: Vec<u8>,
     pub(super) text: Option<String>,
-    pub(super) done: tokio::sync::oneshot::Sender<bool>,
+    pub(super) done: Ack,
+}
+
+impl Packet {
+    // 延迟查询驱动，桌面正常输入不增加一次系统调用。失效的请求直接回执，绝不进入写入分支。
+    fn prepare(mut self, screen: &Display, queued: impl FnOnce() -> Option<u32>) -> Option<Self> {
+        if let Ack::Cli(mut ticket) = self.done {
+            if !queued().is_some_and(|n| ticket.begin(&screen.state.lock().unwrap(), n)) {
+                ticket.reject();
+                return None;
+            }
+            self.done = Ack::Cli(ticket);
+        }
+        Some(self)
+    }
 }
 
 // 记录失败与设备 I/O 失败都可能终止 worker。保留错误来源，前后台按同一事件开关提醒。
@@ -60,6 +80,9 @@ fn distinguishes_recording_errors_from_device_errors() {
 pub(super) fn confirm(packet: Packet, screen: &Display) -> io::Result<()> {
     // 只在写成功后推进输入状态。HEX 走原始字节路径，不当作逐键输入。
     let mut s = screen.state.lock().unwrap();
+    if let Some(scope) = &mut s.scope {
+        scope.sent(packet.data.len())
+    }
     if let Some(feed) = &mut s.feed {
         feed.sent(packet.data.len());
     }
@@ -85,7 +108,12 @@ pub(super) fn confirm(packet: Packet, screen: &Display) -> io::Result<()> {
         j.sent(label).map_err(log_failure)?;
         screen.mark_changed(&mut s);
     }
-    let _ = packet.done.send(masked);
+    match packet.done {
+        Ack::Desktop(reply) => {
+            let _ = reply.send(masked);
+        }
+        Ack::Cli(ticket) => ticket.confirm(),
+    }
     Ok(())
 }
 
@@ -101,7 +129,8 @@ fn configure(update: Update, port: Option<&mut Transport>, screen: &Display) -> 
     {
         return Err("仅串口会话可以调整串口参数".into());
     }
-    match update {
+    let change = update.clone();
+    let result = match update {
         Update::PacketTimeout(ms) => screen
             .state
             .lock()
@@ -119,7 +148,13 @@ fn configure(update: Update, port: Option<&mut Transport>, screen: &Display) -> 
             Some(Transport::Serial(driver)) => driver.apply(hardware),
             _ => Err("内存回环没有硬件驱动".into()),
         },
+    };
+    if result.is_ok() {
+        if let Some(share) = &screen.state.lock().map_err(err)?.cli_share {
+            share.configured(change);
+        }
     }
+    result
 }
 
 pub struct Connection {
@@ -161,7 +196,10 @@ pub(super) fn run(
                         let _ = reply.send(configure(update, Some(p), screen));
                     }
                     Ok(Work::Send(bytes)) => {
-                        pending = Some(bytes);
+                        pending = bytes.prepare(screen, || match p {
+                            Transport::Serial(dev) => dev.available().ok(),
+                            _ => None,
+                        });
                         sent = 0;
                     }
                     Err(TryRecvError::Disconnected) => break,
@@ -215,6 +253,9 @@ pub(super) fn run(
                     &[]
                 }
                 Ok(Work::Send(bytes)) => {
+                    let Some(bytes) = bytes.prepare(screen, || Some(0)) else {
+                        continue;
+                    };
                     let len = bytes.data.len();
                     buffer[..len].copy_from_slice(&bytes.data);
                     screen.state.lock().unwrap().tx += len as u64;
@@ -266,7 +307,12 @@ pub(super) fn spawn_worker(
         .name("terminal-rx".into())
         .spawn(move || {
             let result = run(port, receiver, &view, &mut out);
-            view.state.lock().unwrap().mcp_reply = None;
+            {
+                let mut screen = view.state.lock().unwrap();
+                screen.lab_reply = None;
+                screen.cli_share = None;
+                screen.serial_name = None;
+            }
             let flushed = out.flush();
             let logged = view
                 .state

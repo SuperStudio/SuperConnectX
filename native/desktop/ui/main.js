@@ -43,10 +43,14 @@ import 'element-plus/dist/index.css'
 import '@renderer/assets/main.css'
 import { i18n } from '@renderer/locales'
 import App from './App.vue'
+import DetachedTerminal from './DetachedTerminal.vue'
 import './buttons.css'
 
 // 仅注册共享组件实际使用的控件，不加载 Electron preload 或整套编辑器。
-const app = createApp(App)
+// 副窗只挂载终端视图，避免重复初始化工作区和会话恢复。
+const label = window.__TAURI__?.window?.getCurrentWindow?.()?.label
+const terminal = /^terminal-(\d+)$/.exec(label)
+const app = terminal ? createApp(DetachedTerminal, { id: Number(terminal[1]) }) : createApp(App)
 app.provide(popupKey, (items, select, anchor) => {
   nativeMenu(items, select, anchor).catch((e) => notify.error(String(e)))
 })

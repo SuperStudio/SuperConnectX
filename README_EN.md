@@ -21,7 +21,7 @@ Check the filename and `SHA256SUMS` on the same release page. Windows setup may 
 
 The macOS app links `cx` on first launch from Applications. Windows setup adds its folder to your user PATH. The Linux deb installs `/usr/bin/cx`. Open a new terminal and run `cx -v`. On macOS, use the Tools menu to enable the command if the link directory is missing from PATH.
 
-Open a loopback tab to try the desktop without connecting a device. Serial, TCP, UDP, Telnet and SSH sessions support split views, search and scrollback. An FTP client with active fallback and a local MCP service are available. MCP is disabled by default. For serial access, disconnect the active owner before switching between the GUI and CLI.
+Open a loopback tab to try the desktop without connecting a device. Serial, TCP, UDP, Telnet and SSH sessions support split views, search and scrollback. The FTP client supports active fallback. For an open desktop serial port, use `cx ps --json` to look up its session.
 
 Run `./cx` or `.\cx.exe` after extraction. With `cx` on PATH, try these commands without opening a port.
 
@@ -32,7 +32,7 @@ cx send 1 AT --dry-run
 cx update --check
 ```
 
-Use `cx update` for standalone installations. Upgrade a bundled CLI through the desktop app. Back up 1.x data first. Install 2.x manually when moving from 1.x. The desktop app and standalone CLI then check only for newer 2.x releases. A fresh 2.x profile imports supported settings, connections and presets. For portable builds, extract the entire archive, keep `superconnectx.portable` and replace the whole folder on upgrade. Windows requires WebView2 and Linux requires WebKitGTK 4.1. Settings stay in the user profile. Imported presets, serial logs and command history may contain plain text. Open Tools to start an FTP server or manage virtual port pairs on Windows with com0com. Automatic backups default to a 30-day interval. Use `cx capabilities --json` and `cx schema send --json` to discover commands. CLI clients can share a local session started with `cx open 1 -d`. Use `cx gui ls` to access desktop sessions via local MCP. See the [CLI guide](doc/cx命令行.md) for network requests, test scripts and shell completion.
+Use `cx update` for standalone installations. Upgrade a bundled CLI through the desktop app. Back up 1.x data first. Install 2.x manually when moving from 1.x. The desktop app and standalone CLI then check only for newer 2.x releases. A fresh 2.x profile imports supported settings, connections and presets. For portable builds, extract the entire archive, keep `superconnectx.portable` and replace the whole folder on upgrade. Windows requires WebView2 and Linux requires WebKitGTK 4.1. Settings stay in the user profile. Imported presets, serial logs and command history may contain plain text. Open Tools to start an FTP server or manage virtual port pairs on Windows with com0com. Automatic backups default to a 30-day interval. Use `cx capabilities --json` and `cx schema send --json` to discover commands. CLI clients can share a local session started with `cx open 1 -d`. Use `cx guide agent --json` for automation examples and `cx send --session ID AT --dry-run` to preview bytes before sending. See the [CLI guide](doc/cx命令行.md) for network requests, test scripts and shell completion.
 
 ## Develop
 

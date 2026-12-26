@@ -4,6 +4,18 @@ import { join } from 'node:path'
 import assert from 'node:assert/strict'
 // 每个列出的 Rust 源文件都写明职责，新增文件时不一致会让 docs:check 失败。
 const rustFileDescriptions = {
+  'native/cx/cli/src/instruments.rs': '直连仪器、离线协议、诊断与历史报告命令',
+  'native/cx/core/src/local.rs': '用户隔离、本机会话发现、协议与增量读取',
+  'native/cx/core/src/local/share.rs': '桌面串口的本机协议、接收窗口与写入回执',
+  'native/desktop/src/sessions/sharing.rs': '自动发布桌面串口，复用发送队列并隔离写入者',
+  'native/cx/core/src/automation.rs': '测试套件、条件重试、报告和自动应答',
+  'native/cx/core/src/log_dashboard.rs': '指标提取、数值换算、状态告警与异常聚合',
+  'native/cx/core/src/log_template.rs': '只读日志模板、事件分类与分段耗时统计',
+  'native/cx/core/src/diagnostics.rs': '日志锚点、脱敏异常上下文与诊断包',
+  'native/cx/core/src/instrument.rs': '流式协议拆帧、示波解码与寄存器事务',
+  'native/cx/core/src/scope.rs': '收发统计、FFT、信号测量与演示源',
+  'native/cx/core/src/transfer.rs': '原始桥接、文本采样和 XModem / YModem',
+  'native/desktop/src/sessions/instruments.rs': '旁路示波订阅、写入独占和任务生命周期',
   'native/cx/core/src/capture.rs': '原始字节分片、同步落盘与延迟建文件',
   'native/cx/core/src/commands.rs': '命令组模型、校验与串口命令排序',
   'native/cx/core/src/crc.rs': '桌面与 CLI 共用的 CRC 目录和查表规则',
@@ -28,7 +40,6 @@ const rustFileDescriptions = {
   'native/cx/cli/src/discover.rs': '只读查询设备与环境，不初始化系统串口',
   'native/cx/cli/src/editor.rs': '交互终端下的受限行编辑与历史',
   'native/cx/cli/src/events.rs': '单命令事件流与输出协议切换',
-  'native/cx/cli/src/gui.rs': '桌面 MCP 鉴权、回环令牌与写租约复用',
   'native/cx/cli/src/main.rs': '单文件 CLI 入口与离线优先分发',
   'native/cx/cli/src/network.rs': '网络发送封装与 DNS 解析时机',
   'native/cx/cli/src/request.rs': '请求帧预校验、校验和与应答条件',
@@ -62,7 +73,6 @@ const rustFileDescriptions = {
   'native/desktop/src/lab.rs': '调试台采样、应答条件、离线处理与导出',
   'native/desktop/src/main.rs': 'Tauri 桌面入口、命令注册与状态初始化',
   'native/desktop/src/maintenance.rs': '备份/恢复/清理模块根与命令导出',
-  'native/desktop/src/mcp.rs': 'MCP 模块根与鉴权/会话边界',
   'native/desktop/src/migration.rs': '首次启动只读旧库迁移',
   'native/desktop/src/profiles.rs': '连接配置持久化与导入字段重建',
   'native/desktop/src/redaction.rs': '密码提示识别与发送日志脱敏',
@@ -93,14 +103,7 @@ const rustFileDescriptions = {
   'native/desktop/src/maintenance/config.rs': '四份配置读取与日志目录解析',
   'native/desktop/src/maintenance/restore.rs': '恢复暂存校验、写入与失败回滚',
   'native/desktop/src/maintenance/tests.rs': '备份/恢复/清理回归测试',
-  'native/desktop/src/mcp/analyze.rs': 'MCP 日志规则分析',
-  'native/desktop/src/mcp/config.rs': 'MCP 设置、访问权限与启停/令牌编排',
-  'native/desktop/src/mcp/server.rs': 'MCP 本机 HTTP/1 服务与共享运行时状态',
-  'native/desktop/src/mcp/skill.rs': '内置技能安装且不覆盖用户技能',
-  'native/desktop/src/mcp/template.rs': '设备模板 JSON 导入',
-  'native/desktop/src/mcp/tests.rs': 'MCP 鉴权、端口与工具回归测试',
-  'native/desktop/src/mcp/token.rs': 'MCP 随机标识与系统凭据库固定令牌',
-  'native/desktop/src/sessions/commands.rs': '参数切换、发送、MCP 读取、帧、查找与视图命令',
+  'native/desktop/src/sessions/commands.rs': '参数切换、发送、尾部读取、帧、查找与视图命令',
   'native/desktop/src/sessions/files.rs': '日志打开、终端保存导出与覆盖保护',
   'native/desktop/src/sessions/lifecycle.rs': '会话关闭、失败查询、文件移除与关窗确认',
   'native/desktop/src/sessions/open.rs': '会话建立、容量检查与 SharedFiles 登记',
@@ -112,12 +115,12 @@ const rustFileDescriptions = {
 }
 // 子模块目录按存在的 .rs 递归展示；职责标签只用于需要说明边界的关键目录。
 const rustDirs = {
+  'native/cx/core/src/local': '本机会话共享',
   'native/cx/core/src/serial': '系统驱动',
   'native/cx/cli/src/background': '后台会话、IPC 与录制',
   'native/cx/cli/src/device': '设备目标、命令与交互会话',
   'native/desktop/src/journal': '日志缓冲、文件与导出',
   'native/desktop/src/maintenance': '备份、恢复与清理',
-  'native/desktop/src/mcp': 'MCP 服务、鉴权与工具',
   'native/desktop/src/sessions': '会话注册、传输、帧和文件生命周期'
 }
 function rustFiles(path, label = path) {
@@ -163,13 +166,21 @@ const project = {
         {
           core: [
             '共享库 scx-core',
-            { src: ['设备、配置、串口、采集与发布规则', rustFiles('native/cx/core/src')] }
+            {
+              src: [
+                '设备、配置、串口、采集与发布规则',
+                {
+                  ...rustFiles('native/cx/core/src'),
+                  'log-template.json': '桌面与独立命令行共用的通用日志示例'
+                }
+              ]
+            }
           ],
           cli: [
             '独立程序 cx',
             {
               src: ['命令、诊断和更新', rustFiles('native/cx/cli/src')],
-              tests: '签名样本和离线回归'
+              tests: '签名样本、离线指南和桌面会话互通'
             }
           ]
         }
@@ -185,6 +196,14 @@ const project = {
             '桌面工作区与交互',
             {
               'App.vue': '桌面入口',
+              'DetachedTerminal.vue': '独立窗口的会话快照与文本发送',
+              'LabDashboard.vue': '日志指标、曲线、状态告警和实时会话仪表盘',
+              'LabAnalysis.vue': '协议模板、报文差异与脱敏诊断',
+              'LabCli.vue': 'CLI 后台只读查看和桌面串口共享',
+              'labCli.js': '接收游标、遗漏处理、原始字节与文本显示',
+              'LabScope.vue': '示波图、游标、缩放和通道选择',
+              'labScope.js': '示波订阅与分图坐标映射',
+              'LabTasks.vue': '多规则应答、桥接、套件、寄存器和握手传输',
               'LabBench.vue': '本机模拟设备、抓包与离线回放',
               'LabPanel.vue': '调试台、目标选择和脚本编辑',
               'LabOffline.vue': '协议、Modbus、日志对比与回放',
@@ -230,19 +249,17 @@ const project = {
     }
   ],
   packages: [
-    '前端与 MCP 工作区',
+    '前端工作区',
     {
       foundation: '工作台组件和主题',
       shared: '公共类型和工具',
-      'superconnectx-mcp': 'MCP 契约、模板和服务库',
-      'superconnectx-mcp-cli': '可选的 Node MCP 启动器',
-      'superconnectx-mcp-skill': 'MCP 使用说明'
     }
   ],
   scripts: [
     '构建和验证',
     {
       'desktop.mjs': '前端打包、Rust 编译和隐藏验收',
+      'desktop-sessions.mjs': '桌面串口与独立 cx 的进程间收发验收',
       'desktop-ui-smoke.mjs': '隐藏窗口 UI 回归编排与单独入口',
       'unit-coverage.mjs': '从全量采集结果生成核心报告',
       'unit-coverage.test.mjs': '覆盖率门槛和缺失文件回归',

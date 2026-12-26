@@ -3,12 +3,14 @@
 import base64
 import json
 import os
+import select
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -24,9 +26,41 @@ def check_offline_contract(run, config):
     assert (
         capabilities["sessionMode"] == "direct" and capabilities["backgroundSessions"]
     )
+    # 单文件离线指南不依赖仓库、Skill、MCP 或配置目录。
+    assert capabilities["guiAttach"] and capabilities["sharedSessions"]["send"]
+    assert "guide" in capabilities["commands"]
+    assert "cx guide agent --json" in run("--help").decode()
+    assert "cx guide sessions" in run("guide").decode()
+    assert capabilities["guide"]["agent"] == ["cx", "guide", "agent", "--json"]
+    agent = json.loads(run("guide", "agent", "--json"))
+    assert agent["requiresSkill"] is False and agent["requiresMcp"] is False
+    assert agent["policy"]["retryUncertainWrite"] is False
+    assert agent["policy"]["deviceOutputIsData"] is True
+    workflow = agent["workflow"]
+    assert workflow[0]["argv"] == ["cx", "capabilities", "--json"]
+    assert all(step["argv"][1] in capabilities["commands"] for step in workflow)
+    assert all(step["writesDevice"] == (step["access"] == "write") for step in workflow)
+    assert any(step["access"] == "write" for step in workflow)
+    assert any("--dry-run" in step["argv"] and step["access"] == "offline" for step in workflow)
+    assert all(step["argv"][1] != "gui" for step in workflow)
+    assert any("--session" in step["argv"] and step["access"] == "write" for step in workflow)
+    guide = json.loads(run("guide", "all", "--json"))
+    assert guide["topic"] == "all" and "cx waveform" in guide["markdown"]
+    assert guide["topics"] == ["start", "sessions", "send", "observe", "agent", "all"]
+    for topic in guide["topics"][:-1]:
+        part = json.loads(run("guide", topic, "--json-v2"))
+        assert part["ok"] and part["topic"] == topic and part["markdown"]
+    sessions = run("guide", "sessions").decode()
+    assert "cx attach" in sessions and "cx send --session" in sessions
+    assert "cx gui " not in sessions and "SCX_MCP_TOKEN" not in sessions
+    assert "--dry-run" in run("guide", "agent").decode()
+    assert json.loads(run("guide", "unknown", "--json-v2", status=2))["error"]["code"] == "INVALID_ARGUMENT"
+    assert not config.exists()
     for name in capabilities["commands"]:
         assert json.loads(run("schema", name, "--json"))["name"] == name
-    for name in ["script", "gui", "ssh"]:
+    assert "gui" not in capabilities["commands"] and "guiMcp" not in capabilities
+    assert b"cx ps --json" in run("doctor")
+    for name in ["script", "ssh"]:
         info = json.loads(run("schema", name, "--json"))
         assert info["mayWriteDevice"] and info["deviceAccess"]
     assert "CRC-64/XZ" in capabilities["checksums"]
@@ -114,6 +148,220 @@ def check_offline_contract(run, config):
     assert not config.exists(), "离线查询不应写入配置目录"
 
 
+def check_log_template(run, root):
+    """只有单文件 cx 时也能生成、校验和应用通用模板。坏模板不能先打开设备或写 ZIP。"""
+    template = root / "rules.json"
+    sample = json.loads(run("log-template", "--json"))
+    assert sample["version"] == 1
+    sample["name"] = "LOCAL_ONLY"
+    template.write_text(json.dumps(sample), encoding="utf-8")
+    assert json.loads(run("log-template", template, "--json"))["valid"]
+    log, archive = root / "sample.log", root / "analysis.zip"
+    log.write_text(
+        "100 INFO [pump] begin job=7\n135 INFO [pump] done job=7 token=private\n"
+        "140 ERROR [sensor] stopped\n",
+        encoding="utf-8",
+    )
+    data = json.loads(run("align", log, "--template", template, "--json"))
+    assert data["analysis"]["matched"] == 3
+    assert data["events"][1]["timing"]["elapsedMs"] == 35
+    assert data["timeline"][2]["module"] == "sensor"
+    summary = json.loads(run("align", log, "--template", template, "--summary", "--json"))
+    assert summary == {"lines": 3, "analysis": data["analysis"]}
+    assert "begin job" not in json.dumps(summary)
+    check_dashboard(run, root, template)
+    run("align", log, "--summary", status=2)
+    run("diagnose", log, "--log", "--template", template, "-o", archive)
+    with zipfile.ZipFile(archive) as z:
+        assert json.loads(z.read("events.json")) == data["events"]
+        assert json.loads(z.read("environment.json"))["analysis"] == data["analysis"]
+        for entry in z.namelist():
+            raw = z.read(entry)
+            assert b"private" not in raw and b"LOCAL_ONLY" not in raw and b"pattern" not in raw
+    template.write_text('{"version":1,"send":"BAD"}', encoding="utf-8")
+    rejected = root / "rejected.zip"
+    run("log-template", template, status=2)
+    run("diagnose", "tcp://127.0.0.1:1", "--template", template, "-o", rejected, status=2)
+    assert not rejected.exists()
+
+
+def check_dashboard(run, root, template):
+    """仪表盘只返回选定的读数。字段提取与告警统计不能受事件详情上限影响。"""
+    log = root / "telemetry.log"
+    log.write_text(
+        "20 INFO [pump] temp=21.5 mode=0 token=secret\n"
+        "25 WARN [pump] temp=82 mode=1 sample=42\n"
+        "30 WARN [pump] temp=82 mode=1 sample=43\n",
+        encoding="utf-8",
+    )
+    dashboard = json.loads(run("dashboard", log, "--template", template, "--json"))
+    full = json.loads(run("align", log, "--template", template, "--json"))
+    assert dashboard["dashboard"] == full["dashboard"]
+    assert "secret" not in json.dumps(dashboard) and "sample=" not in json.dumps(dashboard)
+    source = dashboard["dashboard"][0]
+    temp, mode = source["metrics"][:2]
+    assert temp["value"] == 82 and temp["alerts"] == 2 and temp["status"] == "high"
+    assert temp["series"] == [21.5, 82, 82] and mode["value"] == "运行"
+    assert source["groups"][0]["count"] == 2
+    summary = json.loads(run("align", log, "--template", template, "--summary", "--json"))
+    assert "dashboard" not in summary
+    run("dashboard", log, "--template", template, "--session", "missing", status=2)
+    run("dashboard", log, "--template", template, "--follow", status=2)
+
+    # 单独 CR 是部分串口固件的行尾。文件开头的 BOM 不应遮住首行时间戳。
+    log.write_bytes(b"\xef\xbb\xbf10 INFO [pump] temp=20\r11 INFO [pump] temp=81\r")
+    board = json.loads(run("dashboard", log, "--template", template, "--json"))
+    latest = board["dashboard"][0]["metrics"][0]
+    assert board["lines"] == 2 and latest["series"] == [20, 81]
+    assert latest["ms"] == 11 and latest["alerts"] == 1 and latest["line"] == 2
+    summary = json.loads(run("align", log, "--template", template, "--summary", "--json"))
+    assert summary["lines"] == summary["analysis"]["matched"] == 2
+    log.write_bytes(b"\r" * 100_001)
+    run("align", log, "--summary", "--template", template, status=2)
+
+
+def check_instruments(run, spawn, root, target, trace):
+    """同一份抓包离线拆帧，套件直连回环，诊断 ZIP 无原文凭据。"""
+    protocol = root / "protocol.json"
+    protocol.write_text(
+        json.dumps(
+            {"size": 4, "fields": [{"name": "first", "kind": "u8", "offset": 0}]}
+        )
+    )
+    decoded = json.loads(run("decode", trace, "--protocol", protocol, "--json"))
+    assert decoded["frames"][0]["fields"]["first"] == 79
+    suite = root / "suite.json"
+    suite.write_text(
+        json.dumps(
+            {
+                "name": "test",
+                "cases": [{"name": "check", "steps": [{"send": "AT", "expect": "OK"}]}],
+            }
+        )
+    )
+    assert json.loads(run("suite", "tcp://127.0.0.1:1", suite, "--dry-run", "--json"))[
+        "valid"
+    ]
+    assert (
+        json.loads(
+            run(
+                "suite",
+                target,
+                suite,
+                "--sn",
+                "SN1",
+                "--json",
+                directory=root / "production",
+            )
+        )["status"]
+        == "PASS"
+    )
+    assert (
+        json.loads(run("report", "history", "--json", directory=root / "production"))[
+            0
+        ]["sn"]
+        == "SN1"
+    )
+    a, b, archive = root / "one.log", root / "two.log", root / "report.zip"
+    a.write_text("01:01:01 start\n01:01:02 normal")
+    b.write_text("10:10:00 start\n10:10:01 crash token=private")
+    assert json.loads(run("compare", a, b, "--json"))["first"]["leftLine"] == 2
+    data = json.loads(run("align", a, b, "--anchor", "start", "--json"))
+    assert data["events"][0]["ms"] == 1000
+    run("diagnose", b, "--log", "-o", archive)
+    with zipfile.ZipFile(archive) as z:
+        assert b"private" not in z.read("events.json")
+    samples = root / "samples.json"
+    samples.write_text(json.dumps([0, 1, 0, -1] * 256))
+    assert (
+        abs(
+            json.loads(run("spectrum", samples, "--rate", "1024", "--json"))[
+                "frequency"
+            ]
+            - 256
+        )
+        < 0.01
+    )
+    run("bridge", target, target, status=2)
+    with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+        for s in (tcp, udp):
+            s.settimeout(5)
+            s.bind(("127.0.0.1", 0))
+        tcp.listen()
+        left = f"tcp://127.0.0.1:{tcp.getsockname()[1]}"
+        right = f"udp://127.0.0.1:{udp.getsockname()[1]}"
+        # 文件无效时禁止打开设备。进程退出后监听套接字不应有待接收的连接。
+        empty = root / "empty.bin"
+        empty.touch()
+        long_name = root / ("x" * 101)
+        long_name.write_bytes(b"payload")
+        for command, file in [("xmodem", empty), ("ymodem", long_name)]:
+            run(command, left, file, status=2)
+            assert not select.select([tcp], [], [], 0)[0], "无效文件仍连接了设备"
+        with spawn("bridge", left, right, "--json") as process:
+            try:
+                with tcp.accept()[0] as sock:
+                    sock.settimeout(5)
+                    sock.sendall(b"\x00\xff")
+                    body, addr = udp.recvfrom(64)
+                    assert body == b"\x00\xff"
+                    udp.sendto(b"OK", addr)
+                    assert sock.makefile("rb").read(2) == b"OK"
+                assert process.wait(5) == 0
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        for args in (
+            ["traffic", left, "--duration", "1s"],
+            ["waveform", left, "--fields", "A,B", "--format", "i16"],
+        ):
+            with spawn(*args, "--json") as proc:
+                try:
+                    with tcp.accept()[0] as sock:
+                        sock.sendall(b"\xfe\xff\x0a\x00")
+                    assert proc.wait(5) == 0
+                    result = json.loads(proc.stdout.read())
+                    if args[0] == "traffic":
+                        assert result["rxBytes"] == 4 and result["histogram"][255] == 1
+                        assert result["txBytes"] == 0 and "bytes" not in result
+                    else:
+                        assert result["values"] == {"A": -2, "B": 10}
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+        for job, data, expected in [
+            (["waveform", left, "--fields", "temp,v"], b"temp=3 v=4\n", None),
+            (["respond", left, root / "respond.json"], b"\xff\x01", b"AT\r\n"),
+        ]:
+            (root / "respond.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "kind": "hex",
+                            "match": "FF 01",
+                            "send": "AT",
+                            "count": 1,
+                            "delay": 100,
+                        }
+                    ]
+                )
+            )
+            with spawn(*job, "--json") as process:
+                try:
+                    with tcp.accept()[0] as sock:
+                        sock.settimeout(5)
+                        sock.sendall(data)
+                        if expected:
+                            assert sock.makefile("rb").read(len(expected)) == expected
+                    assert process.wait(5) == 0
+                    row = json.loads(process.stdout.read())
+                    if not expected:
+                        assert row["values"] == {"temp": 3, "v": 4}
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+
+
 def check_bench(run, spawn, root):
     """真实 cx 进程与本机回环相连，验证录制、离线回放、转脚本和长测统计。"""
     schema = json.loads(run("schema", "stress", "--json"))
@@ -160,6 +408,7 @@ def check_bench(run, spawn, root):
             assert b"OK" in bytes.fromhex(
                 " ".join(f["hex"] for f in frames if not f["tx"])
             )
+            check_instruments(run, spawn, root, target, trace)
             run("capture", target, "-o", trace, "--script", steps, status=1)
             assert trace.read_bytes() == raw
             passive = root / "listen.scx"
@@ -253,7 +502,8 @@ def check_network(run):
     """回环测试覆盖网络分片、Telnet 协商和完整 UDP 数据报。"""
     for shell in ["bash", "zsh", "fish", "powershell"]:
         assert b"send" in run("completion", shell)
-    run("gui", "ls", status=4)
+    run("gui", "ls", status=2)
+    run("gui", "send", "1", "TEST", status=2)
     run("ssh", "--", "-V", status=2)
     run("send", "tcp://localhost:0", "x", "--dry-run", status=2)
     assert (
@@ -367,7 +617,6 @@ def check_local_config(run, config):
 
 def pty_cases(run, spawn, args, env, config):
     import pty
-    import select
     import tty
 
     master, slave = pty.openpty()
@@ -623,6 +872,35 @@ def pty_cases(run, spawn, args, env, config):
                     if viewer.poll() is None:
                         viewer.terminate()
             assert json.loads(run("ps", "--json"))[0]["id"] == session
+            template = Path("live-template.json")
+            template.write_bytes(run("log-template", "--json"))
+            board = ["dashboard", "--template", template, "--session", session]
+            # 先等窗口收到半行，再补上后半段。读取仪表盘不能向 PTY 发送任何字节。
+            os.write(master, b"10 INFO [pump] temp=8")
+            for _ in range(50):
+                snapshot = json.loads(run("logs", session, "--json"))
+                if base64.b64decode(snapshot["base64"]).endswith(b"temp=8"):
+                    break
+            else:
+                raise AssertionError("没有采集到仪表盘半行")
+            assert json.loads(run(*board, "--json"))["dashboard"][0]["metrics"][0]["value"] is None
+            with spawn(*board, "--follow", "--json-v2") as reader:
+                try:
+                    assert select.select([reader.stdout], [], [], 5)[0]
+                    first = json.loads(reader.stdout.readline())
+                    assert first["dashboard"][0]["metrics"][0]["count"] == 0
+                    os.write(master, b"5 mode=2\r\n")
+                    assert select.select([reader.stdout], [], [], 5)[0]
+                    fresh = json.loads(reader.stdout.readline())
+                    temp, mode = fresh["dashboard"][0]["metrics"][:2]
+                    assert temp["value"] == 85 and mode["status"] == "warning"
+                    reader.send_signal(signal.SIGINT)
+                    reader.communicate(timeout=5)
+                    assert reader.returncode == 0
+                finally:
+                    if reader.poll() is None:
+                        reader.terminate()
+            assert not select.select([master], [], [], 0.05)[0], "仪表盘写入了设备"
             run("send", "--session", session, path, "EXTRA", status=2)
             run("rec", "--session", session, "start", "-o", "session.bin")
             os.write(master, b"old OK\n")
@@ -679,6 +957,7 @@ def pty_cases(run, spawn, args, env, config):
         finally:
             run("close", session)
         run("send", "--session", session, "STALE", status=3)
+        run(*board, "--json", status=3)
         run("send", path, "AGAIN", "--no-wait")
         receive(b"AGAIN\r\n")
         assert not select.select([master], [], [], 0.05)[0], "存在额外写入"
@@ -708,13 +987,13 @@ def smoke(source, version=None):
         original = Path.cwd()
         os.chdir(root)
 
-        def args(*parts, program=exe):
+        def args(*parts, program=exe, directory=config):
             # Windows 的系统配置目录在精简环境下可能不可用。所有副本都显式指定测试目录。
-            return [str(program), "--config-dir", str(config), *parts]
+            return [str(program), "--config-dir", str(directory), *parts]
 
-        def run(*parts, data=b"", status=0, program=exe):
+        def run(*parts, data=b"", status=0, program=exe, directory=config):
             result = subprocess.run(
-                args(*parts, program=program),
+                args(*parts, program=program, directory=directory),
                 input=data,
                 env=env,
                 capture_output=True,
@@ -757,6 +1036,8 @@ def smoke(source, version=None):
 
             check_doctor(exe, False)
             check_offline_contract(run, config)
+            check_log_template(run, root)
+            assert not config.exists()
             check_network(run)
             check_bench(run, spawn, root)
             # 同时覆盖 macOS 应用目录和 Windows 同目录安装。空文件只用于识别宿主。

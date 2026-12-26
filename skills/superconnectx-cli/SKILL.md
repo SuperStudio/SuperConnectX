@@ -1,6 +1,6 @@
 ---
 name: superconnectx-cli
-description: 用独立 cx 程序进行串口帧预演、串口与网络调试、多步脚本、应答判定、会话管理、录制和离线日志检索。用户指定桌面 MCP 时使用对应的 MCP 工具。
+description: 用独立 cx 程序进行串口帧预演、串口与网络调试、多步脚本、应答判定、会话管理、录制和离线日志检索。优先用 cx guide agent --json 读取本机版本的使用指南。
 ---
 
 # SuperConnectX CLI
@@ -14,5 +14,5 @@ description: 用独立 cx 程序进行串口帧预演、串口与网络调试、
 ## 网络、脚本与桌面会话
 
 - 网络请求使用 `cx send tcp://主机:端口`、`udp://` 或 `telnet://`，先做 `--dry-run`。多步骤使用 `cx script 目标 文件 --dry-run --json-v2`。实际发送前核实所有步骤和目标。
-- 桌面持有端口时，如已授权使用桌面 MCP，可调用 `cx gui ls`、`cx gui read ID`。写入需明确目标与内容。不要打印 `SCX_MCP_TOKEN`。
+- 桌面持有端口时，用 `cx ps --json` 找到目标的完整 ID，读取用 `cx logs ID --tail 20 --json`。写入前用 `cx send --session ID TEXT --dry-run --json` 预演，按设备协议核对目标、行尾与命令。
 - 用 `cx config` 修改配置前先核对名称和目录。替换和删除使用 `--yes`，不将应答失败或状态未知当成可自动重试。

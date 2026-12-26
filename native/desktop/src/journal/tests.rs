@@ -235,7 +235,7 @@ fn reject_source_and_hard_link() {
 }
 
 #[test]
-fn hidden_rows_still_reach_disk_and_mcp() {
+fn hidden_rows_still_reach_disk_and_tail() {
     let dir = tempfile::tempdir().unwrap();
     let files = SharedFiles::default();
     let mut j = Journal::new(options(), files.clone(), dir.path(), "test").unwrap();

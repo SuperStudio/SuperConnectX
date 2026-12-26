@@ -191,7 +191,7 @@ export async function fixtures() {
 function ftpFixture(dir) {
   const sample = Buffer.from(Array.from({ length: 65536 }, (_, i) => i % 256))
   writeFileSync(join(dir, 'upload.bin'), sample)
-  let uploaded, mcpUploaded
+  let uploaded
   const ftp = createServer((control) => {
     const reply = (line) => control.write(line + '\r\n')
     let listener,
@@ -242,8 +242,7 @@ function ftpFixture(dir) {
           else if (cmd === 'STOR') {
             const chunks = []
             for await (const part of socket) chunks.push(part)
-            if (arg === 'mcp.bin') mcpUploaded = Buffer.concat(chunks)
-            else uploaded = Buffer.concat(chunks)
+            uploaded = Buffer.concat(chunks)
           } else if (arg === 'broken.bin') {
             socket.end(sample.subarray(0, 10))
             reply('426 Transfer aborted')
@@ -264,7 +263,6 @@ function ftpFixture(dir) {
     ftp,
     checkFtp() {
       if (
-        !mcpUploaded?.equals(sample) ||
         !uploaded?.equals(sample) ||
         !readFileSync(join(dir, 'sample.bin')).equals(sample) ||
         existsSync(join(dir, 'broken.bin'))

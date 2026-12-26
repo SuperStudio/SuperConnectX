@@ -15,7 +15,6 @@ mod legacy_import;
 #[cfg(any(target_os = "linux", test))]
 mod linux_serial;
 mod maintenance;
-mod mcp;
 mod migration;
 mod profiles;
 mod redaction;
@@ -330,6 +329,29 @@ fn smoke_ports() -> Result<std::collections::HashMap<String, u16>, String> {
         .collect()
 }
 
+// 仅用于隐藏窗口与 CLI 子进程同步。通过固定文件名通知父进程，不接受可执行路径或命令内容。
+#[tauri::command]
+async fn smoke_cli(app: AppHandle, opened: bool) -> Result<(), String> {
+    if !is_smoke() {
+        return Err("仅供隐藏窗口回归".into());
+    }
+    if std::env::var_os("SCX_LAB_CLI").is_none() {
+        return Ok(());
+    }
+    let phase = if opened { "opened" } else { "closed" };
+    let dir = profiles::directory(&app)?;
+    std::fs::write(dir.join(format!("cli-{phase}")), b"ready").map_err(err)?;
+    let ack = dir.join(format!("cli-{phase}.ok"));
+    let timeout = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !ack.try_exists().map_err(err)? {
+        if std::time::Instant::now() >= timeout {
+            return Err(format!("未收到 CLI 回执 {phase}"));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    Ok(())
+}
+
 // 隐藏回归只报告计数和耗时。文件路径固定在本轮临时目录，禁止写入真实配置。
 #[tauri::command]
 async fn journal_replay(
@@ -357,7 +379,7 @@ fn finish_smoke(app: AppHandle, state: State<'_, Session>, ok: bool, detail: Str
             *log = None;
         }
         if !ok {
-            // Windows GUI 进程未必有 stderr。失败原因交给父进程读取，避免被 MCP 退出错误覆盖。
+            // Windows GUI 进程未必有 stderr。失败原因交给父进程读取，避免被子进程退出错误覆盖。
             if let Ok(dir) = profiles::directory(&app) {
                 let _ = profiles::save(&dir.join("smoke-failure.json"), &detail);
             }
@@ -408,17 +430,8 @@ fn main() {
         .manage(Session::default())
         .manage(sessions::Sessions::default())
         .manage(lab::MockHost::default())
-        .manage(mcp::Host::default())
         .invoke_handler(tauri::generate_handler![
             sessions::serial_ports,
-            sessions::mcp_read,
-            sessions::mcp_wait,
-            mcp::mcp_lab,
-            mcp::mcp_analyze,
-            mcp::mcp_skill,
-            mcp::import_template,
-            mcp::mcp_config,
-            mcp::mcp_reply,
             sessions::save_terminal,
             sessions::session_events,
             sessions::forget_session,
@@ -436,6 +449,7 @@ fn main() {
             encoded_length,
             sessions::session_serial,
             sessions::session_recent,
+            sessions::session_tail,
             sessions::session_frame,
             sessions::session_find,
             sessions::session_view,
@@ -443,9 +457,6 @@ fn main() {
             ftp::ftp_request,
             ftp_server::ftp_server,
             virtual_ports::virtual_ports,
-            ftp::ftp_session,
-            ftp::ftp_authorize,
-            ftp::ftp_export,
             profiles::profiles,
             settings::desktop_settings,
             maintenance::maintenance,
@@ -461,6 +472,7 @@ fn main() {
             smoke_pin,
             ssh::ssh_fingerprint,
             smoke_ports,
+            smoke_cli,
             boot,
             open_log,
             search_log,
@@ -468,17 +480,19 @@ fn main() {
             finish_smoke
         ])
         .on_window_event(|window, event| {
+            // 独立窗口只显示已有会话。关闭它不能触发主窗口的托盘、日志清理和全局断线。
+            if window.label() != "main" {
+                return;
+            }
             // 移动和缩放连续触发，只更新待写状态并由后台线程限频落盘；关闭和销毁同步写最后状态。
-            if window.label() == "main" {
-                match event {
-                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                        window_state::remember(window.app_handle());
-                    }
-                    tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
-                        window_state::flush(window.app_handle());
-                    }
-                    _ => {}
+            match event {
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                    window_state::remember(window.app_handle());
                 }
+                tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
+                    window_state::flush(window.app_handle());
+                }
+                _ => {}
             }
             if matches!(
                 event,
@@ -497,6 +511,11 @@ fn main() {
             }
             // 关闭时显式移除临时索引，不依赖进程退出时的全局析构顺序。
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                for (label, view) in window.app_handle().webview_windows() {
+                    if label.starts_with("terminal-") {
+                        let _ = view.destroy();
+                    }
+                }
                 system::release();
                 if let Err(e) = sessions::shutdown(&window.state::<sessions::Sessions>(), None) {
                     eprintln!("{e}");

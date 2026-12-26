@@ -11,7 +11,6 @@ import {
 } from 'vue'
 import { workspaceState } from './workspaceState'
 import { portsMonitor } from './serialPorts'
-import { desktopMcp } from './mcp'
 import { i18n } from '@renderer/locales'
 import { shortcutStore, restoreShortcuts } from './shortcuts'
 import { preferences, settingsStore } from './settings'
@@ -45,7 +44,6 @@ import {
 } from './workspaceLayout'
 import { resolveWorkspaceShortcut, runShortcutCommand } from './workspaceShortcuts'
 import { createFailureMonitor } from './workspaceMonitor'
-import { createWorkspaceMcpBridge } from './workspaceMcp'
 import { runWorkspaceSmoke } from './workspaceSmoke'
 
 const emit = defineEmits(['action', 'sent', 'ftpProfile'])
@@ -264,21 +262,6 @@ function leavePane(event) {
   if (!event.currentTarget.contains(event.relatedTarget)) dropZone.value = null
 }
 
-const mcp = desktopMcp(
-  createWorkspaceMcpBridge({
-    nextTick,
-    tabs,
-    terminals,
-    selected,
-    panels,
-    profiles,
-    portsMonitor,
-    storageReady,
-    add,
-    remove: (tab) => remove(tab, false)
-  })
-)
-
 const layoutContext = {
   tabs,
   add,
@@ -317,7 +300,6 @@ async function restore() {
     preserveLayout,
     storageReady,
     message,
-    mcp
   })
 }
 // 只依赖标签、配置和布局，不订阅帧、接收字节和用户输入。隐藏测试不读写真实存储。
@@ -421,7 +403,6 @@ const smokeContext = {
   profiles,
   changeProfiles,
   preferences,
-  mcp
 }
 function smoke() {
   return runWorkspaceSmoke(smokeContext)
@@ -429,7 +410,7 @@ function smoke() {
 
 const labTargets = computed(() => displayTabs.value.filter(t => !t.tool).map(t => ({
   key: t.key, name: t.name, id: t.session, connected: t.connected, color: t.color, nickname: t.nickname,
-  protocol: t.connectionType, encoding: panels.get(t.key)?.snapshot().endpoint.encoding
+  protocol: t.connectionType, baud: panels.get(t.key)?.snapshot().endpoint.baud, encoding: panels.get(t.key)?.snapshot().endpoint.encoding
 })))
 function tabStatus(tab, status) {
   if (status.connected && (!tab.connected || tab.session !== status.session)) {
@@ -607,7 +588,6 @@ defineExpose({
             :store="settingsStore"
             :syntax-requested="syntaxRequested"
             :enabled="enabled"
-            :mcp="mcp"
             @syntax-opened="syntaxRequested = false"
           />
           <ShortcutsPage v-else-if="tab.id === 'shortcuts'" :store="shortcutStore" />
@@ -668,7 +648,7 @@ defineExpose({
       </div>
     </div>
     <LabPanel
-      v-if="labRequest" v-show="labVisible" :request="labRequest" :sessions="labTargets"
+      v-if="labRequest" v-show="labVisible" :visible="labVisible" :request="labRequest" :sessions="labTargets"
       :selected="selected" :api="labApi" :storage-ready="storageReady"
       @close="labVisible = false" @status="labStatus = $event" />
   </div>

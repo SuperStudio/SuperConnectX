@@ -17,6 +17,7 @@ export interface Port {
   friendlyName?: string | null
   manufacturer?: string | null
   serialNumber?: string | null
+  preferenceKey?: string
   vendorId?: string | null
   productId?: string | null
 }
@@ -163,44 +164,6 @@ export interface Frame {
   text: string
 }
 
-export interface McpAnalyzeRule {
-  id: string
-  summary: string
-  pattern: string
-  level: string
-}
-
-export interface McpAnalyzeEvent {
-  eventId: string
-  level: string
-  summary: string
-  lineNumber: number
-  text: string
-  [key: string]: unknown
-}
-
-export interface McpSettings {
-  enabled: boolean
-  port: number
-  accessMode: 'read-only' | 'read-write' | 'full'
-  refreshTokenOnRestart?: boolean
-  allowExport?: boolean
-}
-
-export interface McpConfigResult {
-  settings: McpSettings
-  enabled: boolean
-  endpoint: string | null
-  token: string | null
-  [key: string]: unknown
-}
-
-export interface McpSkillTarget {
-  id: string
-  path: string
-  [key: string]: unknown
-}
-
 export interface FtpEntry {
   name: string
   dir: boolean
@@ -245,12 +208,6 @@ export interface FtpServerStatus {
   logins?: number
   online?: string[]
   events?: string[]
-  [key: string]: unknown
-}
-
-export interface FtpExportResult {
-  success: boolean
-  message: string
   [key: string]: unknown
 }
 
@@ -497,39 +454,10 @@ export interface SaveTerminalArgs {
   hours?: number
 }
 
-export interface McpReadArgs {
+export interface SessionTailArgs {
   id: number
   maxLines: number
   maxBytes: number
-}
-
-export interface McpWaitArgs {
-  id: number
-  text?: string
-  data?: number[]
-  pattern: string
-  regex: boolean
-  timeoutMs: number
-}
-
-export interface McpConfigArgs {
-  settings?: McpSettings | null
-  channel: DesktopChannel
-  rotate?: boolean
-}
-
-export interface McpReplyArgs {
-  request: string
-  result?: unknown
-}
-
-export interface McpAnalyzeArgs {
-  lines: string[]
-  rules: McpAnalyzeRule[]
-}
-
-export interface McpSkillArgs {
-  install: boolean
 }
 
 export interface FtpServerArgs {
@@ -537,16 +465,6 @@ export interface FtpServerArgs {
   options?: FtpServerOptions | null
   target?: string | null
   message?: string | null
-}
-
-export interface FtpAuthorizeArgs {
-  sessionId: string
-  localFilePath: string
-  remoteFileName: string
-}
-
-export interface FtpExportArgs {
-  ticket: string
 }
 
 export interface ProfilesArgs {
@@ -602,14 +520,7 @@ export interface FinishSmokeArgs {
 
 export interface DesktopCommandMap {
   serial_ports: { args: undefined; result: Scan }
-  mcp_read: { args: McpReadArgs; result: [string[], boolean] }
-  mcp_wait: { args: McpWaitArgs; result: [number | null, string] }
-  mcp_lab: { args: { phase: string }; result: void }
-  mcp_analyze: { args: McpAnalyzeArgs; result: [McpAnalyzeEvent[], boolean] }
-  mcp_skill: { args: McpSkillArgs; result: McpSkillTarget[] }
-  import_template: { args: undefined; result: JsonValue | null }
-  mcp_config: { args: McpConfigArgs; result: McpConfigResult }
-  mcp_reply: { args: McpReplyArgs; result: boolean }
+  session_tail: { args: SessionTailArgs; result: [string[], boolean] }
   save_terminal: { args: SaveTerminalArgs; result: boolean }
   session_events: {
     args: undefined
@@ -637,9 +548,6 @@ export interface DesktopCommandMap {
   ftp_request: { args: { request: FtpRequest }; result: FtpReply }
   ftp_server: { args: FtpServerArgs; result: FtpServerStatus }
   virtual_ports: { args: { action: string; params: JsonObject }; result: JsonObject[] }
-  ftp_session: { args: undefined; result: string | null }
-  ftp_authorize: { args: FtpAuthorizeArgs; result: string }
-  ftp_export: { args: FtpExportArgs; result: FtpExportResult }
   profiles: { args: ProfilesArgs; result: Report }
   desktop_settings: { args: DesktopSettingsArgs; result: Settings | null }
   maintenance: { args: MaintenanceArgs; result: MaintenanceResult }
@@ -654,6 +562,7 @@ export interface DesktopCommandMap {
   restoring: { args: undefined; result: boolean }
   smoke_pin: { args: undefined; result: string }
   ssh_fingerprint: { args: { host: string; port: number }; result: string }
+  smoke_cli: { args: { opened: boolean }; result: void }
   smoke_ports: { args: undefined; result: Record<string, number> }
   boot: { args: undefined; result: 'smoke' | 'desktop' | 'idle' }
   open_log: { args: { demo: boolean }; result: OpenLogSummary | null }

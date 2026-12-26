@@ -151,3 +151,28 @@ it('日志备注按端口名查找，兼容 Windows 命名空间和 macOS 旧节
   expect(lookup(remarks, '/dev/cu.a')).toBe('')
   expect(lookup({ '/dev/tty.a': '备注' }, '/dev/cu.a')).toBe('备注')
 })
+
+it('同一 USB 设备更换串口路径恢复参数，但连接目标使用新路径', async () => {
+  const { portsMonitor } = await import('../../native/desktop/ui/serialPorts.js')
+  let raw = '{}'
+  const key = '@usb/1A86/7523/X'
+  vi.stubGlobal('localStorage', {
+    getItem: () => raw,
+    setItem: (_k, value) => {
+      raw = value
+    }
+  })
+  const before = portsMonitor.devices.value
+  try {
+    await restoreSerial({})
+    portsMonitor.devices.value = [{ path: 'COM3', preferenceKey: key }]
+    await rememberSerial({ ...serialFor('COM3'), baud: 460800 }, {})
+    portsMonitor.devices.value = [{ path: 'COM8', preferenceKey: key }]
+    expect(serialFor('COM8')).toMatchObject({ name: 'COM8', baud: 460800 })
+    portsMonitor.devices.value = [{ path: 'COM8' }]
+    expect(serialFor('COM8').baud).toBe(9600)
+    expect(JSON.parse(raw)[key]).not.toHaveProperty('name')
+  } finally {
+    portsMonitor.devices.value = before
+  }
+})

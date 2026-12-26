@@ -34,7 +34,11 @@ pub fn shutdown(state: &Sessions, id: Option<u32>) -> Result<()> {
 
 fn finish(c: Connection) -> Result<()> {
     // 先关闭发送端，等待读线程处理完队列并刷盘，再允许重新打开同一端口。
-    c.screen.state.lock().map_err(err)?.revision += 1;
+    {
+        let mut screen = c.screen.state.lock().map_err(err)?;
+        screen.cli_share = None;
+        screen.revision += 1;
+    }
     c.screen.notify();
     drop(c.sender);
     c.worker

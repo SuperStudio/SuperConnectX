@@ -1,4 +1,4 @@
-//! 独立串口采集与离线日志检索。进程只读设备，不依赖 Electron 或 MCP。
+//! 独立串口采集与离线日志检索。进程只读设备，不依赖 桌面应用。
 use scx_log_engine as logs;
 
 use anyhow::{ensure, Context, Result};

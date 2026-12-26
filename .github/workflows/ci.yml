@@ -102,7 +102,7 @@ jobs:
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - name: 对比本平台 cx 与桌面端混合预设的实际封包
         run: npm run test:parity
-      - name: 桌面入口、签名、预设命令封包、MCP 二进制与权限测试
+      - name: 桌面入口、签名、预设命令封包、本机会话与旧入口移除测试
         run: npm run verify:desktop
       - name: Rust 核心、压测、兼容测试和类型检查
         run: npm run verify:core
@@ -110,10 +110,10 @@ jobs:
         if: runner.os != 'Windows'
         run: python -B scripts/python/test_serial_echo.py
       # verify:packaged → desktop.mjs package → scripts/desktop-ui-smoke.mjs 运行真实 WebView UI 回归。
-      - name: 桌面打包、隐藏窗口 UI 与 MCP 验收及 Rust 会话回归
+      - name: 桌面打包、隐藏窗口 UI 与本机会话验收及 Rust 会话回归
         if: runner.os != 'Linux'
         run: npm run verify:packaged
-      - name: 桌面打包、Xvfb 隐藏窗口 UI 与 MCP 验收及 Rust 会话回归
+      - name: 桌面打包、Xvfb 隐藏窗口 UI 与本机会话验收及 Rust 会话回归
         if: runner.os == 'Linux'
         # 只在本轮 Xvfb 内映射 GTK 窗口，让 WebKit 获得可进行真实命中测试的视口。
         run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- sh -c "SCX_LAB_DISPLAY=\$DISPLAY exec npm run verify:packaged"
@@ -126,7 +126,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: python -B scripts/python/test_install.py
-      - name: 汇总程序体积、日志回放和桌面 MCP
+      - name: 汇总程序体积、日志回放和桌面与 CLI 会话
         shell: bash
         env:
           PNPM_CACHE_HIT: ${{ steps.pnpm_setup.outputs.cache-hit }}
@@ -135,7 +135,7 @@ jobs:
           node --input-type=module <<'JS'
           import { appendFileSync, readFileSync } from 'node:fs'
           const report = JSON.parse(readFileSync('tests/report/desktop-smoke.json', 'utf8'))
-          const { uiBytes, executableBytes, replay, mcp, checks } = report
+          const { uiBytes, executableBytes, replay, sessions, checks } = report
           const cache = (hit) => process.env.SCX_CI_CACHE !== 'true'
             ? '已关闭'
             : hit === 'true' ? '精确命中' : '未精确命中'
@@ -146,10 +146,8 @@ jobs:
             '- pnpm 依赖缓存 ' + cache(process.env.PNPM_CACHE_HIT),
             '- 运行程序 ' + mb(executableBytes) + ' MB，已包含界面资源',
             '- 界面资源嵌入前 ' + mb(uiBytes) + ' MB',
-            '- MCP 只读、读写、完整权限分别开放 ' + [mcp.toolCounts.read, mcp.toolCounts.write, mcp.toolCounts.full].join(' / ') + ' 个工具',
-            '- MCP 完整权限启用 FTP 上传后开放 ' + mcp.toolCounts.upload + ' 个工具，校验临时文件内容',
-            '- MCP 设备回环编码 ' + mcp.encodings.join(' / '),
-            '- 串口回归 ' + (mcp.serialAliasTested ? '独占 PTY 和 COM 编号' : '内存回环'),
+            '- 串口回归 ' + (report.serial === 'pty' ? '独占 PTY 和 COM 编号' : '内存回环'),
+            '- CLI 互通 ' + (sessions.desktopSerial && sessions.cliBackground ? sessions.encodings.join(' / ') : 'Rust 进程与回环用例'),
             '- 重启并读取持久化配置 ' + checks.at(-1).durationMs + ' ms',
             '- 回放 ' + replay.rows + ' 行，用时 ' + replay.millis + ' ms，末批挂载 ' + replay.mounted + ' 行',
             ''
@@ -213,7 +211,7 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-2 xvfb xauth dbus-daemon
           python -B scripts/python/test_install.py
           dpkg-deb -x native/desktop/target/distribution/*.deb native/desktop/target/compat
-      - name: 重新执行真实窗口、PTY 和 MCP 回归
+      - name: 重新执行真实窗口、PTY 和 CLI 会话回归
         run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- sh -c "SCX_LAB_DISPLAY=\$DISPLAY exec node scripts/desktop.mjs linux-compat"
         env:
           NO_AT_BRIDGE: '1'

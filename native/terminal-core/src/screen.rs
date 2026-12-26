@@ -39,7 +39,7 @@ impl EmbeddedTerminal {
         self.term.scroll_display(Scroll::Bottom);
     }
 
-    // MCP 只读最后指定的行，不移动用户当前滚动位置，也不复制整个回滚区。
+    // 独立终端窗口 只读最后指定的行，不移动用户当前滚动位置，也不复制整个回滚区。
     pub fn tail(&self, limit: usize, max_bytes: usize) -> (Vec<String>, bool) {
         let grid = self.term.grid();
         let mut lines = Vec::new();

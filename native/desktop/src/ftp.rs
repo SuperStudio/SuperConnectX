@@ -245,7 +245,6 @@ pub async fn ftp_request(
                 |secret| connect(&host, port, &user, &secret),
             )?;
             let reply = list(&mut ftp)?;
-            GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             *guard = Some(ftp);
             return Ok(reply);
         }
@@ -309,93 +308,6 @@ fn upload_file(ftp: &mut Connection, mut file: File, name: &str) -> Result<Reply
     let mut reply = list(ftp)?;
     reply.message = format!("已上传 {n} 字节");
     Ok(reply)
-}
-
-// 会话 ID 只在控制连接存续期间有效。即使重连同一地址也不能继承旧租约。
-static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-fn ftp_id() -> String {
-    format!(
-        "ftp-{}",
-        GENERATION.load(std::sync::atomic::Ordering::SeqCst)
-    )
-}
-#[tauri::command]
-pub fn ftp_session(state: State<'_, Client>) -> Option<String> {
-    state.try_lock().ok()?.as_ref().map(|_| ftp_id())
-}
-struct Approval {
-    ticket: String,
-    session: String,
-    remote: String,
-    file: File,
-}
-static APPROVAL: Mutex<Option<Approval>> = Mutex::new(None);
-
-// 选择器可能打开很久。只保留用户实际选中的句柄，等待前端复查租约后再使用一次。
-#[tauri::command]
-pub async fn ftp_authorize(
-    app: AppHandle,
-    host: State<'_, crate::mcp::Host>,
-    session_id: String,
-    local_file_path: String,
-    remote_file_name: String,
-) -> Result<String> {
-    if !filename(&remote_file_name) || !host.export_allowed() || session_id != ftp_id() {
-        return Err("FTP 上传请求无效".into());
-    }
-    let file = tauri::async_runtime::spawn_blocking(move || -> Result<File> {
-        let path = pick(&app, None)?;
-        if path != Path::new(&local_file_path) || !path.symlink_metadata().map_err(err)?.is_file() {
-            return Err("选择的文件与上传请求不一致".into());
-        }
-        File::open(path).map_err(err)
-    })
-    .await
-    .map_err(err)??;
-    let ticket = crate::mcp::random_id()?;
-    *APPROVAL.lock().map_err(err)? = Some(Approval {
-        ticket: ticket.clone(),
-        session: session_id,
-        remote: remote_file_name,
-        file,
-    });
-    let expire = ticket.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        if let Ok(mut slot) = APPROVAL.lock() {
-            slot.take_if(|a| a.ticket == expire);
-        }
-    });
-    Ok(ticket)
-}
-
-#[tauri::command]
-pub async fn ftp_export(
-    state: State<'_, Client>,
-    host: State<'_, crate::mcp::Host>,
-    ticket: String,
-) -> Result<serde_json::Value> {
-    let client = state.inner().clone();
-    let host = host.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let approval = APPROVAL
-            .lock()
-            .map_err(err)?
-            .take_if(|a| a.ticket == ticket)
-            .ok_or("文件授权已过期")?;
-        let mut guard = client.try_lock().map_err(|_| "FTP 正忙")?;
-        if !host.export_allowed() || approval.session != ftp_id() {
-            return Err("FTP 会话或权限已变更".into());
-        }
-        let result = upload_file(
-            guard.as_mut().ok_or("FTP 未连接")?,
-            approval.file,
-            &approval.remote,
-        )?;
-        Ok(serde_json::json!({"success":true,"message":result.message}))
-    })
-    .await
-    .map_err(err)?
 }
 
 #[cfg(test)]

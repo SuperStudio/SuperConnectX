@@ -25,7 +25,7 @@ pub(super) struct History {
 
 impl History {
     pub(super) fn push(&mut self, text: String, tx: bool, time: &str, max_display_text: u32) {
-        // 日志写入 → 全量留给 MCP → 可见行才占用 UI 序号，恢复显示时不会补播或误报丢行。
+        // 日志写入 → 全量留给 独立终端窗口 → 可见行才占用 UI 序号，恢复显示时不会补播或误报丢行。
         if !self.hidden {
             self.seq += 1;
             self.visible += 1;
@@ -51,7 +51,7 @@ impl History {
         self.lines.clear();
         self.bytes = 0;
     }
-    // 仅返回工作区仍保留的行，不能通过 MCP 传入路径读取任意文件。
+    // 仅返回工作区仍保留的行，不能通过 独立终端窗口 传入路径读取任意文件。
     pub(super) fn tail(&self, limit: usize, max_bytes: usize) -> (Vec<String>, bool) {
         let mut remaining = max_bytes;
         let mut lines = Vec::new();

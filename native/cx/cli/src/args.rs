@@ -6,7 +6,7 @@ use std::{num::NonZeroU64, path::PathBuf, time::Duration};
     name = "cx",
     disable_version_flag = true,
     about = "SuperConnectX 串口、网络、桌面会话与日志工具",
-    after_help = "示例  cx 1 115200  |  cx send 1 AT --until OK  |  cx rec - -o demo.log  |  cx update --check"
+    after_help = "使用指南  cx guide  |  AI  cx guide agent --json  |  cx 1 115200  |  cx send 1 AT --until OK  |  cx rec - -o demo.log  |  cx update --check"
 )]
 pub struct Cli {
     /// 版本、目标架构、构建时间及提交
@@ -29,6 +29,8 @@ pub struct Cli {
 }
 #[derive(Subcommand)]
 pub enum Action {
+    #[command(flatten)]
+    Instruments(crate::instruments::Command),
     /// 显示版本、架构、编译时间、提交及编译器
     Version,
     /// 校验并执行 JSON 步骤，失败即停。--json-v2 输出逐步记录和汇总
@@ -142,15 +144,6 @@ pub enum Action {
         #[arg(long)]
         yes: bool,
     },
-    /// 通过本机桌面 MCP 查看和操作已有连接，令牌从 SCX_MCP_TOKEN 读取
-    Gui {
-        #[arg(value_parser=["ls","read","send"])]
-        action: String,
-        id: Option<String>,
-        text: Option<String>,
-        #[arg(long,default_value="32180",value_parser=clap::value_parser!(u16).range(1..))]
-        port: u16,
-    },
     /// 生成 Bash、Zsh、Fish、PowerShell 补全脚本
     Completion {
         #[arg(value_enum)]
@@ -161,6 +154,11 @@ pub enum Action {
         destination: String,
         #[arg(short,long,default_value="22",value_parser=clap::value_parser!(u16).range(1..))]
         port: u16,
+    },
+    /// 离线使用指南。agent 为 AI 操作说明，all 输出完整 Markdown
+    Guide {
+        #[arg(default_value="start",value_parser=crate::discover::GUIDE_TOPICS)]
+        topic: String,
     },
     /// 当前程序、系统、配置目录及更新来源
     Doctor,
@@ -189,11 +187,11 @@ pub enum Action {
     Info(PortArgs),
     /// 前台连接，简写 cx 1 115200。/exit 退出，/hex 发送单个 HEX 帧
     Open(Open),
-    /// 列出本用户在当前配置下的后台会话
+    /// 列出当前配置下可复用的桌面串口与 CLI 后台会话
     Ps,
     /// 只读附加，Ctrl+C 仅退出当前查看器
     Attach { id: String },
-    /// 查看后台会话最近的接收行
+    /// 查看桌面串口或后台会话最近的接收行
     Logs {
         id: String,
         #[arg(long, default_value = "100")]
@@ -222,7 +220,7 @@ pub enum Action {
     },
     /// 发送至串口或 tcp://、udp://、telnet://主机:端口，--dry-run 仅预览字节
     #[command(
-        after_help = "文本 cx send 1 AT --expect OK --timeout 3s\nHEX cx send 1 '01 03' --hex\n标准输入 cx send 1 --raw\n离线 cx send 1 AT --dry-run --json\n文本默认 CRLF，HEX 和原始输入默认无行尾。每帧最多 16 KiB，默认等待 2 秒，无条件时静默 200 ms 结束，回复上限 64 KiB。"
+        after_help = "复用桌面或后台串口 cx ps --json 后用 cx send --session ID AT --dry-run --json\n文本 cx send 1 AT --expect OK --timeout 3s\nHEX cx send 1 '01 03' --hex\n标准输入 cx send 1 --raw\n离线 cx send 1 AT --dry-run --json\n文本默认 CRLF，HEX 和原始输入默认无行尾。每帧最多 16 KiB，默认等待 2 秒，无条件时静默 200 ms 结束，回复上限 64 KiB。"
     )]
     Send(Send),
     /// 录制原始 RX，- 表示标准输入，拒绝覆盖已有文件
@@ -334,8 +332,8 @@ pub struct Open {
 }
 #[derive(Args)]
 pub struct Send {
-    /// 使用已打开的 CLI 会话，替代设备目标，不更改串口参数
-    #[arg(long,conflicts_with_all=["baud","encoding","data_bits","stop_bits","parity","flow","dtr","rts","write_timeout","open_timeout","dry_run"])]
+    /// 复用 CLI 后台或桌面串口，按 cx ps 的 ID 定位，不更改串口参数
+    #[arg(long,conflicts_with_all=["baud","encoding","data_bits","stop_bits","parity","flow","dtr","rts","write_timeout","open_timeout"])]
     pub session: Option<String>,
     #[command(flatten)]
     pub port: PortArgs,
@@ -417,7 +415,7 @@ fn units(s: &str, units: &[(&str, u64)], zero: bool) -> Result<u64, String> {
     }
     Err(format!("请输入正整数及支持的单位，收到 {s}"))
 }
-fn duration(s: &str) -> Result<Duration, String> {
+pub(crate) fn duration(s: &str) -> Result<Duration, String> {
     units(
         s,
         &[

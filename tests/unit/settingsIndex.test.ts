@@ -28,8 +28,6 @@ const dict: Record<string, string> = {
   'logSettings.cleanupNow': '立即清理',
   'logSettings.cleanupNowDesc': '删除过期的日志文件',
   'serialSettings.supportedBaudRates': '支持的波特率列表',
-  'mcpSettings.token': 'Bearer Token',
-  'mcpSettings.tokenDesc': '调用 MCP 服务使用的令牌',
   'settingsNav.syntax': '语法高亮'
 }
 const t: TranslateFn = (key) => dict[key] ?? key
@@ -54,8 +52,8 @@ describe('settingsIndex - searchSettings', () => {
   })
 
   it('英文匹配大小写不敏感', () => {
-    expect(searchSettings('TOKEN', t).hits[0].entry.id).toBe('mcp.token')
-    expect(searchSettings('Token', t).hits[0].entry.id).toBe('mcp.token')
+    expect(searchSettings('BAUD', t).hits[0].entry.id).toBe('serial.supportedBaudRates')
+    expect(searchSettings('Baud', t).hits[0].entry.id).toBe('serial.supportedBaudRates')
   })
 
   it('仅描述命中时标记为 field 2', () => {

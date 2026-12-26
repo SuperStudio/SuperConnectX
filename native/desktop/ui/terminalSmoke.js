@@ -144,7 +144,28 @@ export function createTerminalSmoke({
       await nextTick()
       if (!journal.follow.value) throw Error('恢复自动滚屏失败')
     }
-    await checkToolbar(false)
+    // Windows 无 PTY 时，回环只替代传输层，空枚举仍会让连接按钮进入离线态。
+    // 在所有平台先复现空枚举 → 插入测试端口 → 还原原列表，再走本平台的真实连接路径。
+    const devices = session.devices.value
+    const selected = session.name.value
+    const connectButton = () => root.value.querySelector('.connect.primary')
+    try {
+      session.name.value = 'scx-test-loop'
+      session.devices.value = []
+      await nextTick()
+      if (session.phase.value !== 'offline' || !connectButton()?.disabled)
+        throw Error('空枚举时连接按钮没有按离线状态禁用')
+      session.devices.value = [{ path: 'scx-test-loop' }]
+      await nextTick()
+      if (session.phase.value !== 'disconnected' || connectButton()?.disabled !== false)
+        throw Error('测试端口出现后未恢复连接操作')
+      await checkToolbar(false)
+    } finally {
+      session.devices.value = devices
+      session.name.value = selected
+      await nextTick()
+    }
+    if (devices.length) await checkToolbar(false)
     if (journal.journalView.value?.getEditor()) throw Error('未连接的空标签不应创建编辑器')
     await connection.connect()
     try {
@@ -424,19 +445,24 @@ export function createTerminalSmoke({
       const view = journal.journalView.value
       view.top()
       await nextTick()
-      view.append([1, 2].map(seq => ({seq, tx: false, time: '', text: '暂停期间 ' + seq})))
+      view.append([1, 2].map((seq) => ({ seq, tx: false, time: '', text: '暂停期间 ' + seq })))
       await nextTick()
       const unread = root.value.querySelector('.unseen-rows')
       if (!unread?.textContent.includes('2 条新消息')) throw Error('暂停后新增计数不正确')
       unread.click()
       await nextTick()
-      if (!journal.follow.value || view.unseen || unread.isConnected) throw Error('返回最新未清除新增提示')
+      if (!journal.follow.value || view.unseen || unread.isConnected)
+        throw Error('返回最新未清除新增提示')
       view.reset()
-      view.append([{seq:1,time:'23:59:59.880',text:'A'}, {seq:2,time:'00:00:00.020',text:'B'}])
+      view.append([
+        { seq: 1, time: '23:59:59.880', text: 'A' },
+        { seq: 2, time: '00:00:00.020', text: 'B' }
+      ])
       view.mark(1)
       view.mark(2)
       await nextTick()
-      if (!root.value.querySelector('.marks')?.textContent.includes('140 ms')) throw Error('跨日书签时间差错误')
+      if (!root.value.querySelector('.marks')?.textContent.includes('140 ms'))
+        throw Error('跨日书签时间差错误')
       view.reset()
       await nextTick()
       if (root.value.querySelector('.marks')) throw Error('清屏未清理书签')
@@ -500,17 +526,30 @@ export function createTerminalSmoke({
     input.value = '41'
     await nextTick()
     const assertCrlf = () => {
-      if (!root.value.querySelector('.hex-warning')?.textContent.includes('0D 0A') ||
-          serial.payload.value?.bytes !== '410D0A' ||
-          !root.value.querySelector('.crc-bar .byte-count')?.textContent.includes('3 B'))
+      if (
+        !root.value.querySelector('.hex-warning')?.textContent.includes('0D 0A') ||
+        serial.payload.value?.bytes !== '410D0A' ||
+        !root.value.querySelector('.crc-bar .byte-count')?.textContent.includes('3 B')
+      )
         throw Error('HEX 换行预览与附加字节不一致')
     }
     assertCrlf()
+    const previewToggle = root.value.querySelector('.preview-toggle')
+    previewToggle.click()
+    await waitUntil(
+      () => root.value.querySelector('.preview-wire')?.textContent.includes('41 0D 0A'),
+      deadlineAfter(3000),
+      { message: '实际发送字节预览缺少 CRLF' }
+    )
+    if (!root.value.querySelector('.preview-wire').textContent.includes('A··'))
+      throw Error('发送预览 ASCII 错误')
+    previewToggle.click()
     await toggle(newlineSwitch)
     await toggle(hexSwitch)
     if (serial.hex.value || serial.newline.value) throw Error('切回 STR 意外开启换行')
     await toggle(hexSwitch)
-    if (serial.newline.value || serial.payload.value?.bytes !== '41') throw Error('HEX 裸发被追加行尾')
+    if (serial.newline.value || serial.payload.value?.bytes !== '41')
+      throw Error('HEX 裸发被追加行尾')
     await toggle(newlineSwitch)
     assertCrlf()
     input.value = '313233343536373839'

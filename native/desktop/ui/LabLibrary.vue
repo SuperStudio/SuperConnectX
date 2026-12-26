@@ -13,7 +13,7 @@ const props = defineProps({
   request: Object,
   storageReady: Boolean
 })
-const emit = defineEmits(['close', 'error'])
+const emit = defineEmits(['close', 'error', 'generated'])
 const name = ref(''),
   layouts = ref([])
 const key = ref(null),
@@ -81,6 +81,18 @@ function applyAppearance() {
   props.api.rename(key.value, nickname.value, color.value)
   notify.success('已更新标签')
 }
+const selected = computed(() => props.targets.find((t) => t.key === key.value))
+async function detach() {
+  const tab = selected.value
+  if (!tab?.connected) return
+  try {
+    await window.__TAURI__.core.invoke('lab_tool', {
+      request: { action: 'terminalWindow', op: 'open', id: tab.id }
+    })
+  } catch (e) {
+    emit('error', e)
+  }
+}
 function choose(target) {
   const tab = props.targets.find((t) => t.key === target)
   key.value = tab?.key
@@ -88,6 +100,77 @@ function choose(target) {
   color.value = tab?.color || ''
 }
 const protocol = computed(() => props.current?.protocol)
+const slots = ref([])
+const editing = ref(false)
+const pinKey = computed(() => 'scx.pinnedCommands.v1.' + protocol.value)
+watch(
+  [pinKey, () => props.storageReady],
+  () => {
+    slots.value = read(pinKey.value).slice(0, 9)
+    editing.value = false
+  },
+  { immediate: true }
+)
+const shortcuts = computed(() => {
+  const choices = optionsFor(protocol.value)
+  const saved = []
+  for (const slot of slots.value) {
+    const row = choices.find((r) => r.id === slot?.id && r.groupId === slot?.groupId)
+    if (row && !saved.some((s) => s.row.id === row.id))
+      saved.push({ row, color: tabColors.includes(slot.color) ? slot.color : tabColors[0] })
+  }
+  return saved
+})
+function pinned(row) {
+  return row.type === protocol.value && shortcuts.value.some((s) => s.row.id === row.id)
+}
+function arrange(op, index, row) {
+  // 只按协议保存预设引用和颜色，不复制命令文本。删除预设后旧按钮失效。
+  const list = shortcuts.value.map(({ row: { id, groupId }, color }) => ({ id, groupId, color }))
+  if (op === 'add') {
+    if (pinned(row) || list.length >= 9 || row.type !== protocol.value) return
+    list.push({
+      id: row.id,
+      groupId: row.groupId,
+      color: tabColors[list.length % tabColors.length]
+    })
+  } else if (op === 'remove') list.splice(index, 1)
+  else if (op === 'color')
+    list[index].color = tabColors[(tabColors.indexOf(list[index].color) + 1) % tabColors.length]
+  else if (op === 'left' && index > 0) list.splice(index - 1, 0, ...list.splice(index, 1))
+  try {
+    persist(pinKey.value, list)
+    slots.value = list
+  } catch (e) {
+    emit('error', e)
+  }
+}
+function compose() {
+  try {
+    const rows = shortcuts.value.map((s) => s.row)
+    const steps = props.api.activePanel()?.scriptFromPresets(rows)
+    if (steps?.length) emit('generated', steps)
+  } catch (e) {
+    emit('error', e)
+  }
+}
+function quickKey(event) {
+  if (
+    props.page !== '命令' ||
+    event.isComposing ||
+    event.repeat ||
+    !event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
+    return
+  const digit = /^Digit([1-9])$/.exec(event.code)
+  const item = digit && shortcuts.value[Number(digit[1]) - 1]
+  if (!item) return
+  event.preventDefault()
+  fill(item.row)
+}
 const matches = (text) => text.toLowerCase().includes(query.value.toLowerCase().trim())
 const presets = computed(() =>
   Object.keys(commandProtocols)
@@ -164,6 +247,12 @@ async function update(action, text) {
     <select :value="key" aria-label="目标标签" @change="choose(Number($event.target.value))">
       <option v-for="t in targets" :key="t.key" :value="t.key">{{ t.name }}</option>
     </select>
+    <button
+      v-if="selected?.connected && !['ssh', 'telnet'].includes(selected.protocol)"
+      @click="detach"
+    >
+      独立窗口
+    </button>
     <input v-model="nickname" maxlength="48" placeholder="标签名称，留空恢复默认" />
     <div class="lab-row">
       <button
@@ -196,9 +285,32 @@ async function update(action, text) {
       ><button @click="manage('delete', item)">删除</button>
     </div>
   </div>
-  <div v-else>
+  <div v-else @keydown="quickKey">
     <input v-model="query" type="search" placeholder="搜索命令、分组、协议或历史" />
     <p>{{ current ? '填入 ' + current.name + '，按发送键执行' : '请选择终端后填入命令' }}</p>
+    <template v-if="shortcuts.length">
+      <h4>
+        快捷指令
+        <button @click="editing = !editing">{{ editing ? '完成' : '排列与颜色' }}</button>
+        <button v-if="!['ssh', 'telnet'].includes(protocol)" @click="compose">组合为脚本</button>
+      </h4>
+      <div class="lab-row">
+        <div v-for="({ row, color: accent }, i) in shortcuts" :key="row.id" class="quick">
+          <button
+            :title="row.label"
+            :style="{ borderLeft: '4px solid ' + accent }"
+            @click="fill(row)"
+          >
+            Alt+{{ i + 1 }}　{{ row.name || row.command.slice(0, 24) }}
+          </button>
+          <template v-if="editing">
+            <button :disabled="!i" @click="arrange('left', i)">前移</button>
+            <button @click="arrange('color', i)">换色</button>
+            <button @click="arrange('remove', i)">移除</button>
+          </template>
+        </div>
+      </div>
+    </template>
     <h4>
       发送历史 · {{ entries.length }}
       <button :disabled="!history.length" @click="update('clear')">清空</button>
@@ -215,6 +327,13 @@ async function update(action, text) {
     <h4>所有预设 · {{ presets.length }}</h4>
     <div v-for="(row, i) in presets.slice(0, visible)" :key="i" class="lab-line">
       <small>{{ commandProtocols[row.type] }} · {{ row.label }}</small>
+      <button
+        v-if="protocol === row.type"
+        :disabled="pinned(row) || shortcuts.length >= 9"
+        @click="arrange('add', 0, row)"
+      >
+        {{ pinned(row) ? '已固定' : '固定' }}
+      </button>
       <button class="plain" :disabled="protocol !== row.type" @click="fill(row)">
         {{ row.command }}
       </button>
@@ -224,3 +343,18 @@ async function update(action, text) {
     </button>
   </div>
 </template>
+<style scoped>
+.quick {
+  display: flex;
+  max-width: 100%;
+  gap: 3px;
+}
+.quick button:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quick button:not(:first-child) {
+  flex-shrink: 0;
+}
+</style>

@@ -1,6 +1,8 @@
 <script setup>
 import { computed, ref } from 'vue'
-import guide from '../../../doc/Tauri桌面端.md?raw'
+import desktopGuide from '../../../doc/Tauri桌面端.md?raw'
+import cliGuide from '../../../doc/cx使用指南.md?raw'
+const guide = desktopGuide + '\n' + cliGuide.replace(/^# .*\n/, '\n## CLI 使用指南\n')
 defineEmits(['online'])
 // 复用仓库内的操作说明，只渲染文本，不执行 Markdown 中的 HTML 或链接。
 const chapters = guide

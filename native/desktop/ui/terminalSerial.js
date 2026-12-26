@@ -103,6 +103,45 @@ export function createTerminalSerial({
     return legacyText.value ? encoded.value : byteCount(new TextEncoder().encode(text.value).length)
   })
 
+  const showPreview = ref(false)
+  watch(
+    session.kind,
+    () => {
+      showPreview.value = false
+    },
+    { flush: 'sync' }
+  )
+  const detail = ref(null)
+  // HEX 复用发送链已经算好的最终字节，文本交给与会话相同的 Rust 编码器。
+  watch(
+    [showPreview, hex, payload, text, encoding, preview],
+    ([open, binary, packet, value, codec, size], _, cleanup) => {
+      detail.value = null
+      if (!open || !size.bytes) return
+      let valid = true
+      const timer = setTimeout(async () => {
+        try {
+          const out = await invoke('lab_tool', {
+            request: {
+              action: 'preview',
+              text: binary ? packet.bytes : value,
+              encoding: codec,
+              hex: binary
+            }
+          })
+          if (valid) detail.value = out
+        } catch (e) {
+          if (valid) detail.value = { error: String(e) }
+        }
+      }, 60)
+      cleanup(() => {
+        valid = false
+        clearTimeout(timer)
+      })
+    },
+    { flush: 'sync' }
+  )
+
   function setSerial(e) {
     font.fontSize.value = terminalFontSize(e.fontSize)
     timestamp.value = e.showTimestamp ?? true
@@ -274,6 +313,8 @@ export function createTerminalSerial({
     logMode,
     payload,
     preview,
+    showPreview,
+    detail,
     setSerial,
     serialValue,
     chooseLine,

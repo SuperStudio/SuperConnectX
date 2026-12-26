@@ -32,9 +32,15 @@ pub fn connect(root: Option<PathBuf>, id: &str) -> Result<(Target, Remote)> {
     let dir = runtime(root, false)?;
     let mut socket = channel(&dir, id)?;
     let info = call(&mut socket, json!("info"))?;
-    ensure!(info["id"] == id && info["owner"] == "cx", "会话身份不符");
+    ensure!(
+        info["id"] == id && matches!(info["owner"].as_str(), Some("cx" | "desktop")),
+        "会话身份不符"
+    );
     let port = Port {
-        path: info["target"].as_str().unwrap().into(),
+        path: info["target"]
+            .as_str()
+            .ok_or_else(|| crate::problem(3, "无效的目标名称"))?
+            .into(),
         ..Default::default()
     };
     let target = Target {
@@ -47,7 +53,9 @@ pub fn connect(root: Option<PathBuf>, id: &str) -> Result<(Target, Remote)> {
         target,
         Remote {
             socket,
-            pos: info["next"].as_u64().unwrap(),
+            pos: info["next"]
+                .as_u64()
+                .ok_or_else(|| crate::problem(3, "无效的会话游标"))?,
             partial: false,
             uncertain: false,
         },
@@ -55,7 +63,10 @@ pub fn connect(root: Option<PathBuf>, id: &str) -> Result<(Target, Remote)> {
 }
 impl Remote {
     pub fn acquire(&mut self) -> Result<()> {
-        call(&mut self.socket, json!("lease"))?;
+        ensure!(
+            call(&mut self.socket, json!("lease"))?["leased"] == true,
+            "无效的会话占用回执"
+        );
         Ok(())
     }
 }
@@ -73,8 +84,15 @@ impl Link for Remote {
         self.uncertain = true;
         let v = call(&mut self.socket, json!({"send":STANDARD.encode(data)}))
             .map_err(io::Error::other)?;
-        self.pos = v["next"].as_u64().unwrap();
-        let written = v["sent"].as_u64().unwrap() as usize;
+        // 回执不完整时仍可能已写入，保持 uncertain，不能把错误报告成零写入。
+        let written = v["sent"]
+            .as_u64()
+            .filter(|&n| n <= data.len() as u64)
+            .ok_or_else(|| io::Error::other("无效的写入计数"))? as usize;
+        self.pos = v["next"]
+            .as_u64()
+            .filter(|&n| n >= self.pos)
+            .ok_or_else(|| io::Error::other("无效的写入起点"))?;
         self.uncertain = false;
         self.partial = written < data.len();
         Ok(written)
@@ -90,13 +108,25 @@ impl Read for Remote {
         if v["lost"] != 0 {
             return Err(io::Error::other("会话缓冲已滚动"));
         }
-        self.pos = v["next"].as_u64().unwrap();
-        let n = STANDARD
-            .decode_slice(v["base64"].as_str().unwrap(), buf)
-            .map_err(io::Error::other)?;
-        if n == 0 {
+        // 桌面写入前驱动队列可能尚有旧字节，边界在未来时不能把游标倒退到旧回复。
+        let next = v["next"]
+            .as_u64()
+            .ok_or_else(|| io::Error::other("无效的会话游标"))?;
+        let encoded = v["base64"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("缺少接收内容"))?;
+        if next <= self.pos && encoded.is_empty() {
+            // 桌面套接字可立即返回空快照，短暂退让，避免空闲等待持续占满 CPU。
+            std::thread::sleep(Duration::from_millis(5));
             return Err(io::ErrorKind::WouldBlock.into());
         }
+        let n = STANDARD
+            .decode_slice(encoded, buf)
+            .map_err(io::Error::other)?;
+        if next.checked_sub(self.pos) != Some(n as u64) {
+            return Err(io::Error::other("接收位置与内容不符"));
+        }
+        self.pos = next;
         Ok(n)
     }
 }

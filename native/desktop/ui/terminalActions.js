@@ -34,6 +34,19 @@ export function buildHex(input, ending, method, checksum) {
   return { bytes: bytes + suffix, checksum: suffix }
 }
 
+// 先用底栏的行尾和校验规则固化 HEX，生成的脚本必须裸发，避免执行时再次追加行尾或校验。
+export function presetSteps(rows, defaults, checksum) {
+  return rows.map((row) => {
+    const options = sendOptions(row, defaults.hex, defaults.newline, false)
+    const ending = options.newline ? defaults.ending : ''
+    const delayMs = row.delay ?? 0
+    if (!options.hex) return { send: row.command, eol: ending.toLowerCase() || 'none', delayMs }
+    const packet = buildHex(row.command, ending, options.crc ? defaults.crcMethod : '', checksum)
+    if (!packet) throw Error('请检查预设的 HEX 输入和长度')
+    return { send: packet.bytes, hex: true, eol: 'none', delayMs }
+  })
+}
+
 // 每个面板只允许一个尺寸请求在途。等待期间只提交最后的尺寸，避免旧字号晚到覆盖新网格。
 export function createResizeQueue(apply) {
   let generation = 0

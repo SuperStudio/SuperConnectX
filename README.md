@@ -27,16 +27,20 @@ Windows 和 Linux 的 `portable` 包解压到单独目录，保留 `superconnect
 
 - **桌面**　首次打开可先用「文件 → 临时终端」测试本机回环。串口默认显示全部类型，选择设备、波特率和校验位后连接。支持串口、TCP、UDP、Telnet、SSH、FTP 客户端与服务端、32 路终端、分屏和快捷键。
 - **查日志**　Ctrl+F 搜索当前终端。「日志过滤」支持正则筛选与多行复制。「工具 → 日志检索」可打开本地日志文件。终端背景跟随主题，可切换固定黑底。
-- **自动化**　独立版解压后直接运行 `./cx`，Windows 使用 `.\cx.exe`。加入 PATH 后可使用下面的命令。前三条不会访问串口，最后一条只检查版本。
+- **自动化**　独立版解压后直接运行 `./cx`，Windows 使用 `.\cx.exe`。加入 PATH 后可使用下面的命令。前五条均不打开串口，最后一条联网检查版本。
 
 ```sh
 cx -v
+cx guide
+cx guide agent --json
 cx doctor --json
 cx send 1 "01 03 00 00 00 02" --hex --crc modbus --dry-run
 cx update --check
 ```
 
-用 `cx capabilities --json` 和 `cx schema send --json` 查看参数。`cx open 1 -d` 创建可由多个 CLI 终端使用的本机会话，`cx ps --json` 查看 ID。详见[独立 CLI Skill](skills/superconnectx-cli/SKILL.md)。直接打开同一端口前请先断开原会话。使用 `cx gui ls` 可通过桌面 MCP 访问已有连接。网络收发、多步脚本、配置管理和 Shell 补全见[命令行手册](doc/cx命令行.md)。需要在已打开的桌面连接上自动化操作时，见[桌面 MCP](doc/MCP.md)，默认关闭。
+[离线使用指南](doc/cx使用指南.md)随 cx 提供，不用另装 Skill。AI 可以从 `cx capabilities --json` 发现指南，用 `cx guide agent --json` 获取参数示例和操作边界，用 `cx schema send --json` 核对当前版本的参数。
+
+桌面连上串口后，使用 `cx ps --json` 查会话 ID，`cx logs ID` 查看接收数据，`cx send --session ID AT --dry-run --json` 预演。核对命令后去掉 `--dry-run` 即可实发。同一系统账户、同一配置目录下的程序可直接收发，无需手动共享。若由 `cx open 1 -d` 持有串口，在「调试台 → CLI」即可查看。网络收发、多步脚本、配置管理和 Shell 补全见[命令行手册](doc/cx命令行.md)。从旧版自动化接口迁移见[串口命令迁移](doc/cx命令行.md#从旧版桌面接口迁移)。
 
 ## 从 1.x 迁移
 

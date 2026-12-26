@@ -46,6 +46,4 @@ export const enabled = (id) =>
   basic.has(id) ||
   id.startsWith('notifications.') ||
   id === 'serial' ||
-  id.startsWith('serial.') ||
-  id === 'mcp' ||
-  id.startsWith('mcp.')
+  id.startsWith('serial.')

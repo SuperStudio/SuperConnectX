@@ -1,6 +1,6 @@
 {
   "name": "@superx/superconnectx",
-  "version": "2.0.0-11",
+  "version": "2.0.0",
   "description": "SuperConnectX 共享 Vue 界面和协议兼容测试",
   "private": true,
   "author": "SuperStudio",

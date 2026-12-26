@@ -7,7 +7,14 @@
  */
 import { BrowserWindow } from 'electron'
 import ProtocolLogger from '../../utils/ProtocolLogger'
-import type { SessionSummary } from '../../../../../../../../apps/superconnectx/src/shared/mcp/McpTypes'
+interface SessionSummary {
+  sessionId: string
+  connectionType: string
+  name?: string
+  endpoint?: string
+  owner: 'user' | 'ai'
+  state: 'connecting' | 'connected' | 'closing' | 'closed'
+}
 
 export default class ConnectionStateManager {
   private receiveHexMap = new Map<string, boolean>()

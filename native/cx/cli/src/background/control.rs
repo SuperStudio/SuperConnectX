@@ -8,7 +8,6 @@ use anyhow::Result;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{
-    fs,
     io::{self, Write},
     path::PathBuf,
     thread,
@@ -17,15 +16,7 @@ use std::{
 
 pub fn list(root: Option<PathBuf>, json: bool) -> Result<()> {
     let dir = runtime(root, false)?;
-    let mut rows = vec![];
-    if dir.try_exists()? {
-        for e in fs::read_dir(&dir)? {
-            let id = e?.file_name().to_string_lossy().into_owned();
-            if let Ok(v) = channel(&dir, &id).and_then(|mut s| call(&mut s, json!("info"))) {
-                rows.push(v);
-            }
-        }
-    }
+    let rows = scx_core::local::list(&dir)?;
     output(json, json!(rows), serde_json::to_string_pretty(&rows)?)
 }
 pub fn control(root: Option<PathBuf>, id: &str, cmd: Value, json: bool) -> Result<()> {
@@ -36,13 +27,24 @@ pub fn control(root: Option<PathBuf>, id: &str, cmd: Value, json: bool) -> Resul
 pub fn logs(root: Option<PathBuf>, id: &str, tail: usize, follow: bool, json: bool) -> Result<()> {
     let mut stream = channel(&runtime(root, false)?, id)?;
     signals()?;
-    let end = call(&mut stream, json!("info"))?["next"].as_u64().unwrap();
+    let info = call(&mut stream, json!("info"))?;
+    anyhow::ensure!(info["id"] == id, "会话身份不符");
+    let end = info["next"]
+        .as_u64()
+        .ok_or_else(|| crate::problem(3, "无效的会话游标"))?;
     let mut pos = if tail == 0 { end } else { 0 };
     let mut first = true;
     loop {
         let mut value = call(&mut stream, json!({"offset":pos}))?;
-        pos = value["next"].as_u64().unwrap();
-        let mut bytes = STANDARD.decode(value["base64"].as_str().unwrap())?;
+        pos = value["next"]
+            .as_u64()
+            .filter(|&n| n >= pos)
+            .ok_or_else(|| crate::problem(3, "无效的会话游标"))?;
+        let mut bytes = STANDARD.decode(
+            value["base64"]
+                .as_str()
+                .ok_or_else(|| crate::problem(3, "缺少接收内容"))?,
+        )?;
         if first && tail > 0 {
             let begin = bytes
                 .split_inclusive(|b| *b == b'\n')
@@ -56,7 +58,7 @@ pub fn logs(root: Option<PathBuf>, id: &str, tail: usize, follow: bool, json: bo
             bytes.drain(..skip);
             value["base64"] = json!(STANDARD.encode(&bytes));
         }
-        if !bytes.is_empty() || !follow {
+        if !bytes.is_empty() || value["lost"] != 0 || !follow {
             if crate::events::enabled() {
                 crate::events::emit(if follow { "item" } else { "result" }, value, 0, "")?;
             } else if json {

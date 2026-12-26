@@ -71,7 +71,7 @@ impl Owner {
         let req = &job.request;
         if req == "info" {
             let mut row = self.info.clone();
-            row["next"] = json!(b.end);
+            row["next"] = json!(b.rx.end);
             row["recordError"] = json!(b.failure);
             row["recording"] = json!(b.record.is_some());
             return Ok(row);
@@ -109,7 +109,7 @@ impl Owner {
                 .as_u64()
                 .unwrap_or(MAX_REPLY as u64)
                 .min(MAX_REPLY as u64);
-            return Ok(b.snapshot(pos, max as usize));
+            return Ok(b.snapshot(pos, max as usize, req["lineEncoding"].as_str()));
         }
         if req == "lease" {
             if self.writer.upgrade().is_some() && !self.writer.ptr_eq(&job.lease) {
@@ -127,10 +127,10 @@ impl Owner {
             ensure!((1..=MAX_PACKET).contains(&frame.len()), "帧大小无效");
             // 已排队的输入也计入日志，但不属于随后发送的应答。
             let pending = self.port.available()? as u64;
-            let boundary = b.end + pending;
-            while b.end < boundary {
+            let boundary = b.rx.end + pending;
+            while b.rx.end < boundary {
                 ensure!(Instant::now() < job.deadline, "接收队列未就绪");
-                b.receive(&mut self.port, (boundary - b.end) as usize)?;
+                b.receive(&mut self.port, (boundary - b.rx.end) as usize)?;
             }
             let mut n = 0;
             while n < frame.len() {

@@ -122,7 +122,7 @@ fn flow_control(value: &str) -> Result<FlowControl, String> {
 }
 
 // 每次只更新用户选择的那一项，避免改编码时顺带改写波特率或驱动控制位。
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "field", content = "value", rename_all = "camelCase")]
 pub enum Update {
     Baud(u32),

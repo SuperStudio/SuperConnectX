@@ -18,7 +18,6 @@ export type SettingCategoryKey =
   | 'syntax'
   | 'history'
   | 'backup'
-  | 'mcp'
 
 /** 控件类型，仅用于描述与后续扩展（如设置 JSON 编辑），搜索本身不依赖 */
 export type SettingControl =
@@ -77,9 +76,6 @@ export const SETTINGS_GROUPS: SettingGroupEntry[] = [
   { id: 'history.general', category: 'history', titleKey: 'historySettings.title' },
   { id: 'backup.create', category: 'backup', titleKey: 'basicSettings.backup' },
   { id: 'backup.restore', category: 'backup', titleKey: 'basicSettings.restore' },
-  { id: 'mcp.service', category: 'mcp', titleKey: 'mcpSettings.serviceTitle' },
-  { id: 'mcp.access', category: 'mcp', titleKey: 'mcpSettings.accessTitle' },
-  { id: 'mcp.skill', category: 'mcp', titleKey: 'mcpSettings.skillTitle' }
 ]
 
 /* ------------------------------------------------------------------ */
@@ -465,129 +461,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     settingKey: 'backupInterval'
   },
 
-  // ---------------- mcp / 服务 ----------------
-  {
-    id: 'mcp.enable',
-    category: 'mcp',
-    group: 'mcp.service',
-    labelKey: 'mcpSettings.enable',
-    descKey: 'mcpSettings.enableDesc',
-    keywords: ['开关', '启用', 'enable', 'MCP'],
-    control: 'switch'
-  },
-  {
-    id: 'mcp.port',
-    category: 'mcp',
-    group: 'mcp.service',
-    labelKey: 'mcpSettings.port',
-    descKey: 'mcpSettings.portDesc',
-    keywords: ['端口', 'port', '监听', '32180'],
-    control: 'number'
-  },
-  {
-    id: 'mcp.accessMode',
-    category: 'mcp',
-    group: 'mcp.service',
-    labelKey: 'mcpSettings.accessMode',
-    descKey: 'mcpSettings.accessModeDesc',
-    keywords: ['权限', '只读', '读写', '全部', 'readonly', 'readwrite', 'full'],
-    control: 'custom'
-  },
-  {
-    id: 'mcp.allowExport',
-    category: 'mcp',
-    group: 'mcp.service',
-    labelKey: 'mcpSettings.allowExport',
-    descKey: 'mcpSettings.allowExportDesc',
-    keywords: ['导出', '文件上传', 'export', 'upload'],
-    control: 'switch'
-  },
-  {
-    id: 'mcp.status',
-    category: 'mcp',
-    group: 'mcp.service',
-    labelKey: 'mcpSettings.status',
-    keywords: ['状态', '运行中', 'status', 'running'],
-    control: 'custom'
-  },
 
-  // ---------------- mcp / 权限 ----------------
-  {
-    id: 'mcp.endpoint',
-    category: 'mcp',
-    group: 'mcp.access',
-    labelKey: 'mcpSettings.endpoint',
-    descKey: 'mcpSettings.endpointDesc',
-    keywords: ['地址', '接入地址', 'endpoint', 'url'],
-    control: 'input'
-  },
-  {
-    id: 'mcp.token',
-    category: 'mcp',
-    group: 'mcp.access',
-    labelKey: 'mcpSettings.token',
-    descKey: 'mcpSettings.tokenDesc',
-    keywords: ['令牌', '密钥', 'token', 'bearer', '鉴权'],
-    control: 'input',
-    conditional: true
-  },
-  {
-    id: 'mcp.rotateToken',
-    category: 'mcp',
-    group: 'mcp.access',
-    labelKey: 'mcpSettings.rotateToken',
-    descKey: 'mcpSettings.rotateTokenDesc',
-    keywords: ['重置令牌', '轮换', 'rotate', '重新生成'],
-    control: 'action'
-  },
-  {
-    id: 'mcp.refreshTokenOnRestart',
-    category: 'mcp',
-    group: 'mcp.access',
-    labelKey: 'mcpSettings.refreshTokenOnRestart',
-    descKey: 'mcpSettings.refreshTokenOnRestartDesc',
-    keywords: ['令牌','token','重启','固定'],
-    control: 'switch'
-  },
-  {
-    id: 'mcp.refresh',
-    category: 'mcp',
-    group: 'mcp.access',
-    labelKey: 'mcpSettings.refresh',
-    descKey: 'mcpSettings.refreshDesc',
-    keywords: ['刷新', '状态', 'refresh', 'reload'],
-    control: 'action'
-  },
-  {
-    id: 'mcp.importTemplate',
-    category: 'mcp',
-    group: 'mcp.access',
-    labelKey: 'mcpSettings.importTemplate',
-    descKey: 'mcpSettings.importTemplateDesc',
-    keywords: ['导入', '设备模板', '模板', 'template', 'import'],
-    control: 'action'
-  },
-
-  // ---------------- mcp / skill ----------------
-  {
-    id: 'mcp.installSkill',
-    category: 'mcp',
-    group: 'mcp.skill',
-    labelKey: 'mcpSettings.installSkill',
-    descKey: 'mcpSettings.installSkillDesc',
-    keywords: ['安装', '本机', 'skill', '扩展'],
-    control: 'action'
-  },
-  {
-    id: 'mcp.installTargets',
-    category: 'mcp',
-    group: 'mcp.skill',
-    labelKey: 'mcpSettings.installTargets',
-    descKey: 'mcpSettings.installTargetsDesc',
-    keywords: ['安装目录', '目标目录', 'targets', 'path'],
-    control: 'input',
-    conditional: true
-  }
 ]
 
 /* ------------------------------------------------------------------ */

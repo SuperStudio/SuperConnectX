@@ -1,5 +1,5 @@
 import { computed, getCurrentInstance, onBeforeUnmount, ref, watch } from 'vue'
-import { buildHex, sendOptions, createLoop } from './terminalActions'
+import { buildHex, sendOptions, createLoop, presetSteps } from './terminalActions'
 import { createInputHistory } from './inputHistory'
 import { terminalKey } from '../../../apps/superconnectx/src/renderer/src/features/terminal/TerminalInput'
 import { optionsFor } from './commands'
@@ -290,6 +290,14 @@ export function createTerminalSend({
     submit,
     presetClick,
     fillPreset,
+    scriptFromPresets(rows) {
+      return presetSteps(rows,{
+        hex:serial.hex.value,
+        newline:serial.newline.value,
+        ending:serial.ending.value,
+        crcMethod:serial.crcMethod.value
+      },checkData)
+    },
     repeat,
     stopLoop,
     resetProtocolState,

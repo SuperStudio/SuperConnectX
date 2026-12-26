@@ -160,7 +160,7 @@ impl Journal {
         self.options.timestamp = enabled
     }
 
-    // 仅返回工作区仍保留的行，不能通过 MCP 传入路径读取任意文件。
+    // 仅返回工作区仍保留的行，不能通过 独立终端窗口 传入路径读取任意文件。
     pub fn tail(&self, limit: usize, max_bytes: usize) -> (Vec<String>, bool) {
         self.history.tail(limit, max_bytes)
     }

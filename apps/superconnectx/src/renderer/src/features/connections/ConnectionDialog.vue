@@ -176,7 +176,7 @@
           <option v-for="n in TERMINAL_HISTORY_FIXED_TIERS" :key="n" :value="n">{{ n }} 行</option>
         </select>
       </el-form-item>
-      <el-form-item v-if="connectionId && kind !== 'ssh' && kind !== 'ftp'" label="MCP 连接 ID"
+      <el-form-item v-if="connectionId && kind !== 'ssh' && kind !== 'ftp'" label="连接 ID"
         ><code style="user-select: text">{{ connectionId }}</code></el-form-item
       >
       <div v-if="error" role="alert">{{ error }}</div>

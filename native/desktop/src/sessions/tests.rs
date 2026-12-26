@@ -1,7 +1,7 @@
 use super::files::publish_export;
 use super::screen::{append_recent, Display, Screen};
 use super::state::Sessions;
-use super::transport::{confirm, run, Packet, Work};
+use super::transport::{confirm, run, Ack, Packet, Work};
 use super::*;
 use crate::journal::{Journal, SharedFiles};
 use crate::serial::Update;
@@ -34,7 +34,7 @@ fn packet(data: Vec<u8>) -> Work {
         direct: false,
         data,
         text: None,
-        done: tokio::sync::oneshot::channel().0,
+        done: Ack::Desktop(tokio::sync::oneshot::channel().0),
     })
 }
 
@@ -98,7 +98,7 @@ fn redaction_applies_to_ack_journal_and_export_but_not_hex() {
                 direct: false,
                 data: data.to_vec(),
                 text: text.map(str::to_owned),
-                done,
+                done: Ack::Desktop(done),
             },
             &screen,
         )
@@ -143,7 +143,7 @@ fn failed_transport_drops_pending_ack_and_queue() {
         direct: false,
         data: vec![1],
         text: Some("early".into()),
-        done,
+        done: Ack::Desktop(done),
     }))
     .unwrap();
     let screen = Display::default();

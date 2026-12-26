@@ -33,7 +33,19 @@ cx search ERROR -f demo.log --index demo.idx --json
 
 ## 离线发现
 
-先看 `cx --help`、`cx doctor --json`。若版本支持，用 `cx capabilities --json` 获取命令列表、退出码和后台能力，再用 `cx schema send --json` 查看参数与冲突。自动化可使用[独立 CLI Skill](../skills/superconnectx-cli/SKILL.md)。`--non-interactive` 禁止选择器和升级确认。无交互安装仍需显式授权。
+先看 `cx --help`、`cx doctor --json`。若版本支持，用 `cx capabilities --json` 获取命令列表、退出码和后台能力，再用 `cx schema send --json` 查看参数与冲突。自动化优先使用内置指南，无需从仓库安装 Skill。`--non-interactive` 禁止选择器和升级确认。无交互安装仍需显式授权。
+
+运行 `cx guide` 直接阅读[入门与示例](cx使用指南.md)。可选主题为 `start`（默认）、`sessions`、`send`、`observe`、`agent`、`all`。未知主题退出码为 2。所有主题都可加 `--json` 或 `--json-v2`。原有名为 guide 的连接请使用 `cx open guide`。旧版若未在帮助中列出 guide，不要把它作为连接简写执行。
+
+让 AI 先运行 `cx capabilities --json`，从 `guide.agent` 取得参数数组。执行 `cx guide agent --json` 返回第 1 版指南。命令不访问配置目录、串口和网络。`cx guide all --json` 还含完整手册。
+
+| JSON 字段 | 使用方式 |
+| --- | --- |
+| `markdown`、`topics` | 人可读内容与当前支持的主题 |
+| `guideVersion`、`version` | 指南格式版本、cx 程序版本 |
+| `requiresSkill`、`requiresMcp` | 内置指南两项均为 false |
+| `workflow`、`placeholders` | 以任务为单位选取独立的 argv 示例，核对 access 与 writesDevice，逐项替换占位值。禁止把示例批量执行或拼接成 Shell 脚本 |
+| `policy`、`exitCodes` | 设备输出只作数据，结果未知不重发，使用退出码和写入状态判断操作结果 |
 
 | 本地查询 | 行为 |
 | --- | --- |
@@ -111,11 +123,22 @@ cx send 1 AT --eol crlf --expect OK --fail-on ERROR --timeout 3s --json-v2
 | 查看或只读附加 | `cx ps --json`、`cx attach ID`，Ctrl+C 退出查看 |
 | 查看最近接收行或跟随 | `cx logs ID --tail 100`、`cx logs ID -f` |
 | 只等新行 | `cx wait --session ID --expect READY --timeout 30s` |
-| 在授权会话内发送一次 | `cx send --session ID AT --expect OK --timeout 3s` |
+| 复用会话发送一次 | `cx send --session ID AT --expect OK --timeout 3s` |
 | 录制及停止 | `cx rec --session ID start -o rx.bin`、`cx rec --session ID stop` |
 | 释放端口 | `cx close ID` |
 
 接收窗口最近 64 KiB，JSON 日志带 base64、next 字节游标、lost 丢失量和 recordError。写租约随本次客户端连接释放，空闲 5 秒会过期，超长重复间隔可能导致本轮停止。关闭或断线后旧 ID 失效。进程被强制结束时可能留下失效的套接字目录，`ps` 会忽略无法连接的会话。Windows 需要支持本地 Unix 域套接字，路径过长或权限不足可能导致启动失败。后台不可用时不会自行改为直连。先确认原会话已退出，再显式使用 `cx open 1`。
+
+### 复用桌面串口
+
+桌面连上串口即可使用。无需打开调试台或配置令牌。两端使用相同的系统账户和配置目录。使用自定义目录时给 cx 传入同一 `--config-dir`。同一账户的本机进程可读取未经脱敏的原始 RX 和写入设备。不会新增网络监听。
+
+1. 执行 `cx ps --json`。按 target 匹配端口，取完整 id 替换下方 ID。owner 为 desktop 时由桌面持有，为 cx 时由 CLI 后台持有。用 `cx capabilities --json` 确认 sharedSessions.send 和 sharedSessions.preview，旧版本需更新两端。
+2. `cx logs ID --tail 20 --json` 获取原始接收窗口，`cx attach ID` 跟随。需要等下一条完整行时使用 `cx wait --session ID --expect READY --timeout 30s`。
+3. `cx send --session ID AT --dry-run --json` 只读取会话参数并预演，不占用写入、不发送。沿用会话编码，桌面会话文本默认 CRLF，`--eol none` 取消行尾，HEX 默认无行尾。预演不验证设备是否响应。
+4. 核对目标和设备命令后用 `cx send --session ID AT --expect OK --timeout 2s --json-v2` 发送一次。写入或等待期间由同一桌面队列协调，竞争写入时会提示忙。参数已变化时重新预演。超时或结果未知时先检查设备，切勿自动重发或降级到直连。
+
+桌面清屏会清除对应的 64 KiB 接收窗口，不重置字节游标。桌面断开即结束，重新连接会生成新 ID。桌面串口的关闭和录制在 GUI 操作，向它执行 `cx close` 或 `cx rec --session` 返回 4。CLI 后台可在「调试台 → CLI」中查看文本、HEX 和字节曲线，退出查看不关后台。前台连接不出现在列表。
 
 ## 录制与检索
 
@@ -147,15 +170,17 @@ cx send telnet://127.0.0.1:2323 STATUS --dry-run
 
 预演不解析 DNS，也不连接服务器。实际发送前请核对目标和协议。明文协议不适合传输凭据。`cx ssh user@host -p 22` 调用系统 OpenSSH，沿用系统配置与 known_hosts，需安装 ssh 客户端。`--non-interactive` 使用 BatchMode，交互 SSH 不输出 JSON，退出码来自系统 ssh。
 
-如需操作已有桌面连接，请先在桌面启用 [MCP](MCP.md)，将令牌通过当前进程环境变量 `SCX_MCP_TOKEN` 提供。不要把令牌写入脚本。下面的 ID 替换为列表中的会话号。
+## 从旧版桌面接口迁移
 
-| 命令 | 行为 |
+桌面 MCP 和独立 Node 启动器已移除。旧 `cx gui` 返回退出码 2 和迁移提示，不会打开同名连接。使用新旧版本混合部署时，请先更新两端再迁移脚本。
+
+| 旧入口 | 当前串口入口 |
 | --- | --- |
-| `cx gui ls --json` | 列出桌面会话，默认连接本机 32180 端口，可用 `--port` 指定 |
-| `cx gui read ID --json` | 读取近期输出，只读权限即可 |
-| `cx gui send ID "STATUS" --json` | 申请写租约，按桌面 MCP 规则发送一次，再释放租约。需要读写权限 |
+| `cx gui ls` | `cx ps --json`，按 target 匹配，使用新的完整 ID，旧数字 ID 不通用 |
+| `cx gui read` | `cx logs ID --tail 20 --json`，读取最近 64 KiB 内的原始 RX，按 base64 解码 |
+| `cx gui send` | `cx send --session ID TEXT --dry-run --json` 核对行尾与编码，按设备协议选择 `--eol none` 或 `--hex`，再移除预演参数 |
 
-`cx gui` 不接管端口，也不关闭桌面连接。反向从桌面附加到 `cx open -d` 的后台串口暂不支持。FTP 文件传输从桌面端操作。
+原有 HTTP 或 stdio 客户端需改为调用本地命令。旧端口参数和环境变量不生效。旧配置、审计记录及凭据不会自动删除。脚本不再使用服务令牌。原服务的跨协议会话管理、自动上传及关闭操作没有直接替代命令，FTP 上传和桌面连接管理请使用桌面端。用 `cx guide agent --json` 阅读可用操作。
 
 ## 管理连接和预设
 
@@ -173,7 +198,17 @@ cx --config-dir "$dir" config profile delete board --yes
 
 创建遇到同名记录会失败。替换和删除必须指定 `--yes`，不会改动同名网络连接。桌面已打开的连接不会自动切换参数。
 
+## 串口活动、波形和设备任务
+
+`cx traffic 1 --duration 3s --json` 观察 COM1 收发。需要连续采样时使用 `cx waveform`，已有数值数组可交给 `cx spectrum`。新命令 `decode`、`compare`、`align`、`diagnose`、`bridge`、`respond`、`suite`、`report history`、`xmodem` 和 `ymodem` 的参数、JSON 格式、是否写设备及例子见[示波与设备任务](示波与设备任务.md)。用 `cx schema suite --json` 可查看预演和写入标记。在线枚举能识别唯一的 USB 设备偏好，离线预演仍只读已有路径和配置。
+
+### 设备仪表盘
+
+用 `cx dashboard demo.log --template rules.json --json` 查看各计时段的读数、样本曲线、阈值告警和异常分组。可给出多个文件，或用 `cx dashboard --session ID --template rules.json --follow --json` 只读查看现有会话。省略 `--follow` 只取一次快照。会话 ID 来自 `cx ps --json`，断开后旧 ID 失效。详见[指标格式、边界与示例](示波与设备任务.md#设备仪表盘)。
+
 ## 调试台对应的离线命令
+
+`cx log-template --json` 输出通用日志模板。把修改后的 JSON 保存为 UTF-8 后用 `cx log-template rules.json --json` 校验，成功返回 `valid` 和格式、规则、耗时项、指标数量。给 `cx align demo.log --json` 或 `cx diagnose demo.log --log -o report.zip` 追加 `--template rules.json` 即可应用。模板模式的 `align` 可加 `--summary` 只返回行数和统计，不能与 `--context` 同用。模板结构、回退分段、匹配次序和结果字段见[自定义日志模板](示波与设备任务.md#自定义日志模板)。
 
 以下示例在临时目录执行。文件名和目标按实际替换。
 

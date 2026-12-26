@@ -21,8 +21,17 @@ export function buildWorkspaceSnapshot({
       tabs: tabs.value.map((t) => ({
         fixed: fixed.value.has(t.id),
         ...(t.tool
-          ? { tool: t.protocol ? 'commands' : t.id, protocol: t.protocol, returnTo: index(t.returnTo) }
-          : { nickname: t.nickname, color: t.color, label: t.label, ...panels.get(t.key)?.snapshot() })
+          ? {
+              tool: t.protocol ? 'commands' : t.id,
+              protocol: t.protocol,
+              returnTo: index(t.returnTo)
+            }
+          : {
+              nickname: t.nickname,
+              color: t.color,
+              label: t.label,
+              ...panels.get(t.key)?.snapshot()
+            })
       })),
       selected: index(selected.value),
       previous: index(previousTerminal.value),
@@ -116,8 +125,7 @@ export async function restoreWorkspace({
   storage,
   storageReady,
   preserveLayout,
-  message,
-  mcp
+  message
 }) {
   const legacy = await invoke('legacy_preferences').catch(() => ({}))
   restoreShortcuts(legacy.shortcuts)
@@ -127,7 +135,8 @@ export async function restoreWorkspace({
     let layout = workspaceState(saved, tools)
     if (saved !== null && !layout) {
       layout = recoverWorkspace(saved, tools)
-      if (layout) message.value = '已跳过 ' + (saved.tabs.length - layout.tabs.length) + ' 个无效标签'
+      if (layout)
+        message.value = '已跳过 ' + (saved.tabs.length - layout.tabs.length) + ' 个无效标签'
       else {
         if (preserveLayout) preserveLayout.value = true
         message.value = '无法读取工作区布局'
@@ -139,7 +148,4 @@ export async function restoreWorkspace({
     message.value = '无法读取工作区布局'
   }
   storageReady.value = true
-  mcp.restore().catch((e) => {
-    message.value = 'MCP 启动失败，' + String(e)
-  })
 }

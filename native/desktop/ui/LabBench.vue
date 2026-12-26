@@ -83,6 +83,7 @@ onMounted(() =>
 )
 
 const trace = shallowRef({ version: 1, frames: [], dropped: 0 })
+defineExpose({trace})
 const frames = computed(() => trace.value.frames)
 const candidates = computed(() =>
   props.online.filter((t) => !['ssh', 'telnet'].includes(t.protocol))

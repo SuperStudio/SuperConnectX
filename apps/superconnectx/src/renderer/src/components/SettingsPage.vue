@@ -583,143 +583,6 @@
 
         </div>
 
-        <!-- MCP -->
-        <div v-else-if="activeCategory === 'mcp'" class="settings-group">
-          <SettingGroup id="mcp.service" :title="t('mcpSettings.serviceTitle')">
-            <SettingItem id="mcp.enable">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.enable') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.enableDesc') }}</span>
-              </div>
-              <el-switch v-model="mcpSettings.enabled" class="terminal-switch" @change="saveMcpSettings" />
-            </SettingItem>
-            <SettingItem id="mcp.port">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.port') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.portDesc') }}</span>
-              </div>
-              <el-input-number v-model="mcpSettings.port" :min="1024" :max="65535" size="small" @change="saveMcpSettings" />
-            </SettingItem>
-            <SettingItem id="mcp.accessMode">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.accessMode') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.accessModeDesc') }}</span>
-              </div>
-              <el-radio-group v-model="mcpSettings.accessMode" class="mode-radio-group" size="small" @change="saveMcpSettings">
-                <el-radio-button label="read-only">{{ t('mcpSettings.modeReadOnly') }}</el-radio-button>
-                <el-radio-button label="read-write">{{ t('mcpSettings.modeReadWrite') }}</el-radio-button>
-                <el-radio-button label="full">{{ t('mcpSettings.modeFull') }}</el-radio-button>
-              </el-radio-group>
-            </SettingItem>
-            <SettingItem v-if="!props.enabled || props.enabled('mcp.allowExport')" id="mcp.allowExport">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.allowExport') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.allowExportDesc') }}</span>
-              </div>
-              <el-switch
-                v-model="mcpSettings.allowExport"
-                class="terminal-switch"
-                :disabled="mcpSettings.accessMode !== 'full'"
-                @change="saveMcpSettings"
-              />
-            </SettingItem>
-            <SettingItem id="mcp.status">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.status') }}</span>
-              </div>
-              <el-tag size="small" effect="dark" class="mcp-status-tag" :class="{ 'is-enabled': mcpStatus.enabled }">
-                {{ mcpStatus.enabled ? t('mcpSettings.statusRunning') : t('mcpSettings.statusDisabled') }}
-              </el-tag>
-            </SettingItem>
-          </SettingGroup>
-
-          <SettingGroup id="mcp.access" :title="t('mcpSettings.accessTitle')">
-            <SettingItem id="mcp.endpoint">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.endpoint') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.endpointDesc') }}</span>
-              </div>
-              <div class="path-input-wrapper">
-                <el-input :model-value="mcpConfig.endpoint || t('mcpSettings.endpointDisabled')" readonly size="small" class="path-input mcp-path-input" />
-                <el-button size="small" class="btn-primary path-btn" :disabled="!mcpConfig.endpoint" @click="copyMcpConfig">{{ t('mcpSettings.copy') }}</el-button>
-              </div>
-            </SettingItem>
-            <SettingItem v-if="mcpConfig.token" id="mcp.token">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.token') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.tokenDesc') }}</span>
-              </div>
-              <div class="path-input-wrapper">
-                <el-input type="password" :model-value="mcpConfig.token" readonly size="small" show-password class="path-input mcp-path-input" />
-                <el-button size="small" class="btn-primary path-btn" @click="copyMcpConfig">{{ t('mcpSettings.copy') }}</el-button>
-              </div>
-            </SettingItem>
-            <SettingItem id="mcp.rotateToken">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.rotateToken') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.rotateTokenDesc') }}</span>
-              </div>
-              <el-button size="small" class="btn-primary" :disabled="!mcpStatus.enabled" @click="rotateMcpToken">
-                {{ t('mcpSettings.rotateTokenButton') }}
-              </el-button>
-            </SettingItem>
-            <SettingItem id="mcp.refreshTokenOnRestart">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.refreshTokenOnRestart') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.refreshTokenOnRestartDesc') }}</span>
-              </div>
-              <!-- 样式测试依赖该开关属性顺序；此处仅保留原有 class/v-model 排列。 -->
-              <!-- eslint-disable vue/attributes-order -->
-              <el-switch
-                class="terminal-switch"
-                v-model="mcpSettings.refreshTokenOnRestart"
-                @change="saveMcpSettings"
-              />
-              <!-- eslint-enable vue/attributes-order -->
-            </SettingItem>
-            <SettingItem id="mcp.refresh">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.refresh') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.refreshDesc') }}</span>
-              </div>
-              <el-button size="small" class="btn-primary" @click="loadMcpConfig">{{ t('mcpSettings.refreshButton') }}</el-button>
-            </SettingItem>
-            <SettingItem id="mcp.importTemplate">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.importTemplate') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.importTemplateDesc') }}</span>
-              </div>
-              <el-button size="small" class="btn-primary" @click="importMcpTemplate">{{ t('mcpSettings.importTemplateButton') }}</el-button>
-            </SettingItem>
-          </SettingGroup>
-
-          <SettingGroup id="mcp.skill" :title="t('mcpSettings.skillTitle')">
-            <SettingItem id="mcp.installSkill">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.installSkill') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.installSkillDesc') }}</span>
-              </div>
-              <div class="path-input-wrapper">
-                <el-button size="small" class="btn-primary path-btn" @click="installMcpSkill">{{ t('mcpSettings.installSkillButton') }}</el-button>
-                <el-button size="small" class="btn-primary path-btn" @click="copySkillGitCommand">{{ t('mcpSettings.copyGitCommand') }}</el-button>
-                <el-button size="small" class="btn-primary path-btn" @click="copyCliInstallCommand">{{ t('mcpSettings.copyCliCommand') }}</el-button>
-              </div>
-            </SettingItem>
-            <SettingItem v-if="mcpSkillInfo.targets.length" id="mcp.installTargets">
-              <div class="setting-label">
-                <span class="label-text">{{ t('mcpSettings.installTargets') }}</span>
-                <span class="label-desc">{{ t('mcpSettings.installTargetsDesc') }}</span>
-              </div>
-              <el-input
-                :model-value="mcpSkillInfo.targets.map((item) => item.path).join(' | ')"
-                readonly
-                size="small"
-                class="mcp-path-input mcp-path-input-wide"
-              />
-            </SettingItem>
-          </SettingGroup>
-        </div>
-
         <!-- 搜索态：全部无命中时的空态（无命中的分类已从导航隐藏） -->
         <div v-if="isFiltering && searchResultCount === 0" class="settings-search-empty">
           <p class="empty-text">{{ t('settings.noResults') }}</p>
@@ -749,7 +612,6 @@ import { useSettingsPersistence } from '../features/settings/useSettingsPersiste
 import { useSerialBaudRates } from '../features/settings/useSerialBaudRates'
 import { useSettingsLog } from '../features/settings/useSettingsLog'
 import { useSettingsBackup } from '../features/settings/useSettingsBackup'
-import { useMcpSettings } from '../features/settings/useMcpSettings'
 import { TERMINAL_HISTORY_FIXED_TIERS } from '../../../shared/TerminalHistory'
 
 const SyntaxHighlightPage = defineAsyncComponent(async () => {
@@ -764,11 +626,6 @@ const { t, locale } = useI18n()
 const emit = defineEmits<{ 'syntax-opened': [] }>()
 const props = defineProps<{
   syntaxRequested?: boolean
-  mcp?: Pick<Window['mcpApi'],'getSkillInstallInfo'|'rotateToken'|'saveSettings'> & {
-    status: () => Promise<{ settings: Awaited<ReturnType<Window['mcpApi']['getSettings']>>; enabled: boolean; endpoint: string|null; token:string|null }>
-    importTemplate: () => Promise<{name:string;version:number}|undefined>
-    installSkill: () => Promise<{installed: Array<{path:string}>}>
-  }
   store?: Pick<Window['storageApi'], 'getBackupList'|'getNextBackupDate'|'restoreBackup'|'performBackup'|'getSettings' | 'getDefaultSettings' | 'saveSettings' | 'getAppSettings' | 'saveAppSettings'> & {
     cleanupLogs:Window['connectApi']['cleanupLogs']
     chooseLogDirectory:()=>Promise<string|null>
@@ -889,21 +746,6 @@ const {
   handleSettingsUpdated
 } = useSerialBaudRates({ settings, isLoading, t, baudRateInputRef })
 
-const {
-  mcpStatus,
-  mcpConfig,
-  mcpSettings,
-  mcpSkillInfo,
-  loadMcpConfig,
-  saveMcpSettings,
-  importMcpTemplate,
-  copyMcpConfig,
-  rotateMcpToken,
-  installMcpSkill,
-  copySkillGitCommand,
-  copyCliInstallCommand
-} = useMcpSettings({ mcp: props.mcp, t })
-
 // 历史最大条数滑块只在拖动结束后写回 settings；赋值语句形式由设置索引测试校验。
 const handleCommandHistoryMaxCountChange = (value: number): void => {
   settings.value.commandHistoryMaxCount = value
@@ -938,7 +780,6 @@ onMounted(async () => {
   await loadDefaultSettings()
   await loadSettings()
   await loadActiveCategory()
-  if (!props.enabled || props.enabled('mcp')) await loadMcpConfig()
 })
 
 onUnmounted(() => {
@@ -1396,15 +1237,5 @@ onUnmounted(() => {
 
 .next-backup-value.today {
   color: var(--settings-next-backup-today);
-}
-
-
-.mcp-path-input {
-  width: 280px;
-}
-
-.mcp-path-input-wide {
-  width: 420px;
-  max-width: 100%;
 }
 </style>

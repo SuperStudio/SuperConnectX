@@ -24,16 +24,19 @@
 // - screen：Screen/Frame/Display 的可见状态、帧快照与 revision/唤醒；
 // - transport：每连接写队列 Work、Packet、Connection 与唯一 worker run/confirm；
 // - open：创建会话、登记资源并启动 worker；ports：串口枚举；
-// - commands：串口参数/发送、MCP 读取与等待、最近字节、帧、查找与视图命令；
+// - sharing：桌面串口自动发布、同一写队列的占用与应答边界；
+// - commands：串口参数/发送、尾部读取与调试台应答、最近字节、帧、查找与视图命令；
 // - files：日志打开、保存导出与覆盖保护；lifecycle：关闭、失败查询、遗忘与关窗确认。
 // 现有 desktop 单测、sessions 会话测试与隐藏窗口回放/录制/查找回归必须持续通过。
 
 mod commands;
 mod files;
+pub(crate) mod instruments;
 mod lifecycle;
 mod open;
 mod ports;
 mod screen;
+pub(crate) mod sharing;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -59,8 +62,8 @@ pub(crate) use scx_core::capture::create as new_log;
 pub(crate) use scx_core::ports::resolve_port;
 
 pub use commands::{
-    lab_feed, lab_step, mcp_read, mcp_wait, session_find, session_frame, session_recent,
-    session_send, session_serial, session_view,
+    lab_feed, lab_step, session_find, session_frame, session_recent, session_send, session_serial,
+    session_tail, session_view,
 };
 pub(crate) use files::open_path;
 pub use files::{open_journal, save_terminal};
@@ -80,13 +83,13 @@ pub use transport::Connection;
 // 的路径解析 `__cmd__*` / `__tauri_command_name_*`，因此这里随公开命令一起重导出。
 #[allow(unused_imports)]
 pub use commands::{
-    __cmd__lab_feed, __cmd__lab_step, __cmd__mcp_read, __cmd__mcp_wait, __cmd__session_find,
-    __cmd__session_frame, __cmd__session_recent, __cmd__session_send, __cmd__session_serial,
+    __cmd__lab_feed, __cmd__lab_step, __cmd__session_find, __cmd__session_frame,
+    __cmd__session_recent, __cmd__session_send, __cmd__session_serial, __cmd__session_tail,
     __cmd__session_view, __tauri_command_name_lab_feed, __tauri_command_name_lab_step,
-    __tauri_command_name_mcp_read, __tauri_command_name_mcp_wait,
     __tauri_command_name_session_find, __tauri_command_name_session_frame,
     __tauri_command_name_session_recent, __tauri_command_name_session_send,
-    __tauri_command_name_session_serial, __tauri_command_name_session_view,
+    __tauri_command_name_session_serial, __tauri_command_name_session_tail,
+    __tauri_command_name_session_view,
 };
 #[allow(unused_imports)]
 pub use files::{

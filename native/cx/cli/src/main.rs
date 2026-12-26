@@ -7,7 +7,7 @@ mod device;
 mod discover;
 mod editor;
 mod events;
-mod gui;
+mod instruments;
 mod network;
 mod request;
 mod script;
@@ -116,6 +116,10 @@ fn parse() -> Result<Cli> {
             name.clone()
         });
     }
+    // 旧命令不能退化为同名连接简写，否则旧脚本可能意外打开设备。
+    if name == "gui" {
+        return Err(invalid("旧版 gui 命令已移除，请用 cx ps --json 和 cx send --session ID，详见 cx guide sessions"));
+    }
     if let Some(arg) = argv.get(index) {
         let a = arg.to_string_lossy();
         if !a.starts_with('-') && a != "help" && definition.find_subcommand(a.as_ref()).is_none() {
@@ -180,6 +184,9 @@ fn run(cli: Cli) -> Result<u8> {
     }
     match cli.command {
         Some(Action::Version) => unreachable!(),
+        Some(Action::Instruments(command)) => {
+            return instruments::run(command, cli.config_dir, json)
+        }
         Some(Action::Mock { file, port }) => bench::mock(file, port, json)?,
         Some(Action::Replay {
             file,
@@ -305,12 +312,6 @@ fn run(cli: Cli) -> Result<u8> {
             name,
             yes,
         }) => config::run(cli.config_dir, kind, action, name, yes, json)?,
-        Some(Action::Gui {
-            action,
-            id,
-            text,
-            port,
-        }) => gui::run(action, id, text, port, json)?,
         Some(Action::Completion { shell }) => {
             let mut buf = Vec::new();
             clap_complete::generate(shell, &mut Cli::command(), "cx", &mut buf);
@@ -327,6 +328,7 @@ fn run(cli: Cli) -> Result<u8> {
             }
             return network::ssh(&destination, port, cli.non_interactive);
         }
+        Some(Action::Guide { topic }) => discover::guide(&topic, json)?,
         Some(Action::Capabilities) => discover::describe(None, json)?,
         Some(Action::Schema { command }) => discover::describe(Some(command), json)?,
         Some(Action::Profile { action, name }) => {
@@ -472,7 +474,7 @@ fn run(cli: Cli) -> Result<u8> {
             v["managed"] = json!(update::managed(&exe));
             v["sessionMode"] = json!("direct");
             v["backgroundSessions"] = json!(true);
-            output(json,v,format!("{}\n程序  {}\n配置  {}\n更新  https://github.com/{REPO}/releases\n签名  {}\n会话  独占直连",version_text(),exe.display(),config.display(),update::enabled()))?;
+            output(json,v,format!("{}\n程序  {}\n配置  {}\n更新  https://github.com/{REPO}/releases\n签名  {}\n会话  直连、CLI 后台与桌面串口复用（cx ps --json）",version_text(),exe.display(),config.display(),update::enabled()))?;
         }
         Some(Action::Ls { long, fixture, .. }) => {
             device::list(cli.config_dir, fixture, long, json, false)?
