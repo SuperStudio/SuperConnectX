@@ -39,6 +39,19 @@ export const commandStorage = {
     await tail
     return book.value.commands.map((c) => ({ ...c }))
   },
+  async replaceGroupCommands(groupId, expected, rows) {
+    try {
+      const saved = await changeBook({ action: 'replaceRows', groupId, expected, rows })
+      return saved.commands
+        .filter((row) => row.groupId === groupId)
+        .sort((a, b) => a.seqNum - b.seqNum)
+        .map((row) => ({ ...row }))
+    } catch (error) {
+      // 其他窗口或 CLI 可能已修改同一组。刷新发送侧快照，读取也失败时仍保留上次确认值。
+      await changeBook({ action: 'list' }).catch(() => {})
+      throw error
+    }
+  },
   addCommandGroup: (group) => changeBook({ action: 'addGroup', group }),
   updateCommandGroup: (group) => changeBook({ action: 'editGroup', group }),
   deleteCommandGroup: (id) => changeBook({ action: 'deleteGroup', id }),

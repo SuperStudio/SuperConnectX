@@ -60,6 +60,7 @@
       <div class="connection-list-scroll">
         <div class="connection-groups">
           <!-- 串口分组（常驻显示：无串口时保留刷新入口和空态提示） -->
+          <slot name="portChanges" />
           <SerialPortGroup
             :serial-ports="serialPorts"
             :filtered-serial-ports="filteredSerialPorts"

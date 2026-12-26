@@ -10,6 +10,7 @@ mod ftp;
 mod ftp_access;
 mod ftp_server;
 mod journal;
+mod lab;
 mod legacy_import;
 #[cfg(any(target_os = "linux", test))]
 mod linux_serial;
@@ -366,6 +367,19 @@ fn finish_smoke(app: AppHandle, state: State<'_, Session>, ok: bool, detail: Str
     }
 }
 
+// 离线预览复用实际发送的编码器。只返回长度或编码错误，不访问会话、日志或设备。
+#[tauri::command]
+fn encoded_length(encoding: String, text: String) -> Result<usize, String> {
+    if text.len() > 65536 {
+        return Err("每次最多发送 16 KiB".into());
+    }
+    let codec = serial::Codec::new(&serial::Params {
+        encoding,
+        ..Default::default()
+    })?;
+    Ok(codec.encode(&text)?.len())
+}
+
 fn main() {
     // 安装器只维护当前用户的 PATH，处理完即退出，不初始化 WebView 或设备。
     #[cfg(windows)]
@@ -393,6 +407,7 @@ fn main() {
         .manage(ftp_server::Host::default())
         .manage(Session::default())
         .manage(sessions::Sessions::default())
+        .manage(lab::MockHost::default())
         .manage(mcp::Host::default())
         .invoke_handler(tauri::generate_handler![
             sessions::serial_ports,
@@ -415,6 +430,10 @@ fn main() {
             desktop_ui::desktop_action,
             sessions::session_open,
             sessions::session_send,
+            lab::lab_tool,
+            sessions::lab_feed,
+            sessions::lab_step,
+            encoded_length,
             sessions::session_serial,
             sessions::session_recent,
             sessions::session_frame,
@@ -521,6 +540,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_uses_serial_codec_and_never_opens_a_session() {
+        assert_eq!(encoded_length("gbk".into(), "中\r\n".into()).unwrap(), 4);
+        assert_eq!(encoded_length("utf16be".into(), "😀".into()).unwrap(), 4);
+        assert!(encoded_length("ascii".into(), "中".into()).is_err());
+        assert!(encoded_length("unknown".into(), "x".into()).is_err());
+        assert!(encoded_length("gbk".into(), "a".repeat(65537)).is_err());
+    }
 
     fn indexed(bytes: &[u8]) -> Log {
         let cache = tempfile::tempdir().unwrap();

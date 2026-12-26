@@ -319,6 +319,13 @@ export function createTerminalViewport({
     epoch++
   }
   const selection = {
+    all() {
+      if (!lastPainted) return
+      const [cols, rows] = lastPainted.size
+      const end = cols * rows - 1
+      drag = { start: 0, end, pointer: null, frame: lastPainted, ...screenSelection(lastPainted, cols, rows, 0, end) }
+      renderFrame(lastPainted)
+    },
     get drag() {
       return drag
     },

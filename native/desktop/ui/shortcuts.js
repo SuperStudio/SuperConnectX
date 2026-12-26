@@ -2,6 +2,8 @@
 const definitions = {
   'Tab:newConnection': ['新建连接', 'Ctrl N'],
   'Tab:close': ['关闭当前标签', 'Ctrl W'],
+  'Tab:reopen': ['恢复最近关闭的标签', 'Ctrl Shift Y'],
+  'Tab:focusOther': ['切换分屏焦点', 'F6'],
   'Tab:toggleConnection': ['打开/断开当前连接', 'Ctrl D'],
   'Tab:toggleAllConnections': ['打开/断开全部连接', 'Ctrl Shift D'],
   'Terminal:find': ['搜索终端', 'Ctrl F'],
@@ -31,6 +33,7 @@ const definitions = {
 const macKeys = {
   'Tab:newConnection': 'Meta N',
   'Tab:close': 'Meta W',
+  'Tab:reopen': 'Meta Shift Y',
   'Tab:toggleConnection': 'Ctrl D',
   'Tab:toggleAllConnections': 'Ctrl Shift D',
   'Terminal:find': 'Meta F',

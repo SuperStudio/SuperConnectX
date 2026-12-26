@@ -1,4 +1,4 @@
-import { workspaceState } from './workspaceState'
+import { recoverWorkspace, workspaceState } from './workspaceState'
 
 export const workspaceStorageKey = 'scx.workspace.v1'
 
@@ -20,11 +20,14 @@ export function buildWorkspaceSnapshot({
     {
       tabs: tabs.value.map((t) => ({
         fixed: fixed.value.has(t.id),
-        ...(t.tool ? { tool: t.id } : { label: t.label, ...panels.get(t.key)?.snapshot() })
+        ...(t.tool
+          ? { tool: t.protocol ? 'commands' : t.id, protocol: t.protocol, returnTo: index(t.returnTo) }
+          : { nickname: t.nickname, color: t.color, label: t.label, ...panels.get(t.key)?.snapshot() })
       })),
       selected: index(selected.value),
       previous: index(previousTerminal.value),
       pinned: index(pinned.value),
+      secondary: tabs.value.flatMap((tab, i) => (tab.secondary ? [i] : [])),
       direction: direction.value,
       ratio: ratio.value
     },
@@ -76,14 +79,21 @@ export async function applyWorkspaceLayout(
   for (const item of layout.tabs) {
     if (item.tool) {
       // 非活动工具页延迟挂载，避免在首屏初始化编辑器。
-      tabs.value.push(toolTab(item.tool))
+      tabs.value.push(toolTab(item.tool, item.protocol))
     } else {
       add()
-      tabs.value.at(-1).label = item.label
+      const tab = tabs.value.at(-1)
+      tab.label = item.label
+      if (item.nickname) tab.nickname = item.nickname
+      if (item.color) tab.color = item.color
     }
     if (item.fixed) fixed.value.add(tabs.value.at(-1).id)
   }
   const key = (index) => tabs.value[index]?.key ?? null
+  for (const [i, item] of layout.tabs.entries()) {
+    if (item.returnTo !== undefined) tabs.value[i].returnTo = key(item.returnTo)
+  }
+  for (const i of layout.secondary) tabs.value[i].secondary = true
   previousTerminal.value = key(layout.previous)
   pinned.value = key(layout.pinned)
   selected.value = key(layout.selected) ?? 0
@@ -105,6 +115,7 @@ export async function restoreWorkspace({
   restoreLayout,
   storage,
   storageReady,
+  preserveLayout,
   message,
   mcp
 }) {
@@ -113,8 +124,18 @@ export async function restoreWorkspace({
   await sidebar.value.restore(legacy)
   try {
     const saved = JSON.parse(storage.getItem(workspaceStorageKey) || 'null')
-    await restoreLayout(workspaceState(saved, tools))
+    let layout = workspaceState(saved, tools)
+    if (saved !== null && !layout) {
+      layout = recoverWorkspace(saved, tools)
+      if (layout) message.value = '已跳过 ' + (saved.tabs.length - layout.tabs.length) + ' 个无效标签'
+      else {
+        if (preserveLayout) preserveLayout.value = true
+        message.value = '无法读取工作区布局'
+      }
+    }
+    await restoreLayout(layout)
   } catch {
+    if (preserveLayout) preserveLayout.value = true
     message.value = '无法读取工作区布局'
   }
   storageReady.value = true

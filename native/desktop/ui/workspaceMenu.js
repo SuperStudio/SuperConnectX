@@ -4,7 +4,8 @@ import {
   buildTabMenuKeys,
   closeRangeTabs,
   groupFixedFirst,
-  moveTabOrder
+  moveTabOrder,
+  paneId
 } from './workspaceTabs'
 
 // 标签菜单操作归本控制器：右键菜单绑定命中的标签，等待选择期间焦点变化不能改变目标。
@@ -18,9 +19,9 @@ export function createTabMenuController({
   sidebar,
   message,
   translate,
-  select,
   remove,
-  split,
+  splitToNewPanel,
+  appearance,
   openMenu = nativeMenu
 }) {
   function groupTabs() {
@@ -38,8 +39,9 @@ export function createTabMenuController({
     else remove(tab)
   }
   function closeRange(tab, which) {
-    // 与旧版一致不等待逐个移除，每个标签自己处理锁定会话的关闭流程。
-    for (const t of closeRangeTabs(tabs.value, fixed.value, tab, which)) remove(t)
+    // 先确定整批目标，避免关闭最后一页自动合并后误删另一栏。
+    const peers = tabs.value.filter((t) => paneId(t) === paneId(tab))
+    for (const t of closeRangeTabs(peers, fixed.value, tab, which)) remove(t)
   }
   function move(t, first) {
     if (!t) return
@@ -51,15 +53,15 @@ export function createTabMenuController({
     if (key === 'close') remove(tab)
     else if (key === 'editRemark' && tab.comName)
       sidebar.value.editRemark({ port: { path: tab.comName } })
-    else if (key === 'splitToNewPanel' && !tab.tool) {
-      pinned.value = null
-      select(tab.key)
-      split('row')
-    }
+    else if (key === 'splitToNewPanel' && pinned.value === null && tabs.value.length > 1)
+      splitToNewPanel(tab)
   }
   // 只处理明确处于目标状态的会话。串行执行，避免多个文件选择器同时弹出。
-  async function toggleAll(connect) {
-    for (const tab of [...terminals.value]) {
+  async function toggleAll(connect, side) {
+    // 全局快捷键不限定栏。右键只处理触发时在该栏、且轮到它时仍在该栏的终端。
+    const targets = terminals.value.filter((tab) => !side || paneId(tab) === side)
+    for (const tab of targets) {
+      if (!tabs.value.includes(tab) || (side && paneId(tab) !== side)) continue
       if (!tab.busy && tab.locked !== connect) await panels.get(tab.key)?.toggle()
     }
   }
@@ -68,18 +70,29 @@ export function createTabMenuController({
     event.stopPropagation()
     const tab = tabs.value.find((t) => t.id === (clicked?.id || String(selected.value)))
     if (!tab) return
-    const all = tabs.value.some((t) => t.locked) ? 'disconnectAll' : 'connectAll'
+    const side = paneId(tab)
+    const wasSplit = pinned.value !== null
+    const hasLocked = terminals.value.some((t) => paneId(t) === side && t.locked)
+    const all = hasLocked ? 'disconnectAll' : 'connectAll'
     const keys = buildTabMenuKeys(tab, {
-      hasLocked: tabs.value.some((t) => t.locked),
+      hasLocked,
+      canSplit: !wasSplit && tabs.value.length > 1,
       isFixed: fixed.value.has(tab.id)
     })
     const items = buildTabMenuItems(keys, translate)
+    if (appearance && !tab.tool) items.push(null, ['appearance', '重命名与颜色…', true])
     // 绑定右键命中的标签。等待菜单选择期间，焦点变化不能让关闭、移动作用到其他设备。
     openMenu(
       items,
       (key) => {
-        if (!tabs.value.includes(tab)) return
-        if (key === all) return toggleAll(key === 'connectAll')
+        if (
+          !tabs.value.includes(tab) ||
+          paneId(tab) !== side ||
+          wasSplit !== (pinned.value !== null)
+        )
+          return
+        if (key === 'appearance') return appearance(tab)
+        if (key === all) return toggleAll(key === 'connectAll', side)
         if (key === 'pin' || key === 'unpin') return pin(tab)
         if (key === 'moveToFirst' || key === 'moveToLast') return move(tab, key === 'moveToFirst')
         if (key.startsWith('close') && key !== 'close')

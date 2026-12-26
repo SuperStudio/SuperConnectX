@@ -31,6 +31,34 @@ export function restoredConfigMatches(preferences, items, book) {
   )
 }
 
+// 从 SSH 页导入只含串口命令的夹具，后台串口页应刷新，前台搜索框不能重建。
+async function replayCommandImport(panel, nextTick) {
+  panel.showTool('commands')
+  const com = '[data-panel-key="commands"]'
+  const ssh = '[data-panel-key="commands-ssh"]'
+  const picker = () => document.querySelector(com + ' select[aria-label="命令协议"]')
+  await waitUntil(picker, deadlineAfter(4000), { message: '串口命令页未加载' })
+  picker().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  const choices = document.querySelectorAll('.scx-choice [role=option]')
+  const option = [...choices].find((item) => item.textContent === 'SSH')
+  if (!option) throw Error('命令协议列表缺少 SSH')
+  option.click()
+  await nextTick()
+  const search = document.querySelector(ssh + ' .sidebar-search input')
+  search.value = '保留筛选'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  document.querySelector(ssh + ' .commands .tools button').click()
+  await waitUntil(() => document.querySelector(com + ' .cell-command input'), deadlineAfter(4000), {
+    message: '导入 ZIP 后后台串口命令页未刷新'
+  })
+  if (!search.isConnected || search.value !== '保留筛选' || !search.getClientRects().length)
+    throw Error('导入 ZIP 丢失 SSH 页的筛选或焦点')
+  document.querySelector('[data-tab-id="commands-ssh"] .tab-action-btn').click()
+  await nextTick()
+  document.querySelector('[data-tab-id="commands"]').click()
+  await nextTick()
+}
+
 // 沿用 master 的设置搜索场景，使用当前分支独立的通知分类验证命中、无结果和清空。
 async function checkSettingsSearch(tick) {
   const bar = document.querySelector('.settings-search-bar')
@@ -383,15 +411,9 @@ export async function runAppSmoke({
     await nextTick()
     if (document.querySelector('.settings-page')) throw Error('设置标签关闭失败')
     detail = '命令导入、去重或编辑器挂载失败'
-    await changeBook({ action: 'import' })
+    await replayCommandImport(panel.value, nextTick)
     const book = await changeBook({ action: 'import' })
     if (book.commands.length !== 1 || book.commands[0].groupId !== book.groups[0].groupId) return
-    panel.value.showTool('commands')
-    const deadline = performance.now() + 4000
-    while (!document.querySelector('.command-editor .cell-command input')) {
-      if (performance.now() > deadline) return
-      await sleep(25)
-    }
     if (document.querySelector('.command-editor .group-name').textContent !== '测试命令组') return
     detail = '编辑命令后保存失败'
     const cell = document.querySelector('.command-editor .cell-command input')
@@ -402,6 +424,25 @@ export async function runAppSmoke({
     cell.dispatchEvent(new Event('change', { bubbles: true }))
     await nextTick()
     if ((await changeBook({ action: 'list' })).commands[0].command !== cell.value) return
+    detail = '批量复制、粘贴和撤销落盘失败'
+    const toolbar = document.querySelector('.command-editor .toolbar')
+    const savedRows = async (count) => {
+      await waitUntil(() => toolbar.querySelector('[data-status="saved"]') &&
+        document.querySelectorAll('.command-editor .cell-command input').length === count,
+        deadlineAfter(4000), { message: '命令表没有确认 ' + count + ' 行' })
+      const saved = await changeBook({action:'list'})
+      if (saved.commands.length !== count || saved.commands.some(row => row.command !== 'AT+TEST'))
+        throw Error('命令表与持久化内容不一致')
+    }
+    await savedRows(1)
+    document.querySelector('.command-editor .el-table__body .el-checkbox__original').click()
+    await nextTick()
+    toolbar.querySelector('.copy-rows').click()
+    await nextTick()
+    toolbar.querySelector('.paste-rows').click()
+    await savedRows(2)
+    toolbar.querySelector('.undo-rows').click()
+    await savedRows(1)
     detail = '命令表独立 HEX、换行与 CRC 保存失败'
     const [binary, newline, crc] = document.querySelectorAll(
       '.command-editor .preset-options input'
@@ -409,14 +450,26 @@ export async function runAppSmoke({
     if (!binary || !newline.checked || !crc.disabled) return
     binary.click()
     await nextTick()
-    if (newline.checked || crc.disabled) return
+    if (!newline.checked || crc.disabled) return
+    await savedRows(1)
+    const first = (await changeBook({ action: 'list' })).commands[0]
+    if (!first.hexMode || !first.appendNewline) return
+    newline.click()
+    await nextTick()
+    await savedRows(1)
     crc.click()
     await nextTick()
+    await savedRows(1)
     const saved = (await changeBook({ action: 'list' })).commands[0]
     if (!saved.hexMode || saved.appendNewline !== false || !saved.appendCrc) return
     binary.click()
     await nextTick()
-    if (!newline.checked || !crc.disabled || crc.checked) return
+    if (newline.checked || !crc.disabled || crc.checked) return
+    await savedRows(1)
+    newline.click()
+    await nextTick()
+    if (!newline.checked || binary.checked) return
+    await savedRows(1)
     for (const id of ['commands', 'ascii', 'logs']) {
       document.querySelector('[data-tab-id=' + id + '] .tab-action-btn').click()
       await nextTick()

@@ -504,6 +504,7 @@
     "editRemark": "编辑备注",
     "tabPinned": "此选项卡已固定，请先取消固定",
     "splitToNewPanel": "分屏显示",
+    "dragToMove": "拖拽到此处移动标签",
     "dragToSplit": "拖拽到此处分屏"
   },
   "dialog": {
@@ -734,6 +735,15 @@
     "invalidHexFormat": "无效的HEX格式"
   },
   "commandEditor": {
+    "copyRows": "复制",
+    "pasteRows": "粘贴",
+    "undoRows": "撤销",
+    "deleteRows": "删除所选",
+    "confirmBatch": "确认删除选中的 {count} 条命令？",
+    "saving": "保存中…",
+    "saved": "已保存",
+    "failed": "保存失败，已还原",
+    "retry": "重试",
     "title": "命令编辑器",
     "newGroup": "新建分组",
     "searchPlaceholder": "搜索分组...",

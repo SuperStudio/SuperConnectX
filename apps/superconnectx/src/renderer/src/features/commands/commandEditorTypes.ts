@@ -33,6 +33,7 @@ export interface CommandStorage {
   updateCommandGroup(group: CommandGroup): Promise<unknown>
   deleteCommandGroup(groupId: number): Promise<unknown>
   getPresetCommands(): Promise<PresetCommand[]>
+  replaceGroupCommands?(groupId: number, expected: PresetCommand[], rows: PresetCommand[]): Promise<PresetCommand[]>
   addPresetCommand(command: PresetCommandInput): Promise<PresetCommand | null | undefined>
   updatePresetCommand(command: PresetCommand): Promise<unknown>
   deletePresetCommand(id: number): Promise<unknown>

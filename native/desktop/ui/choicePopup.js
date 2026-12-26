@@ -39,7 +39,9 @@ export function installChoicePopup(doc = document) {
     // 系统菜单可能跟随系统深浅色，底栏长短列表必须共用应用主题弹层。
     // 高级设置会挂到 body，需显式覆盖它和共用串口参数的连接对话框。
     if (
-      !field.closest('.bottom-controls, .serial-advanced, .connection-dialog, .baud-picker, .notification-settings') &&
+      !field.closest(
+        '.bottom-controls, .serial-advanced, .connection-dialog, .baud-picker, .notification-settings, .commands'
+      ) &&
       choices.length <= 8 &&
       Math.max(rect.top, innerHeight - rect.bottom) > choices.length * 28 + 22 &&
       choices.every((o) => o.text.length <= 25)

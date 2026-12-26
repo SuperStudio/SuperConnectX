@@ -315,6 +315,34 @@ describe('commandEditorSettings 按协议偏好', () => {
     expect(mocks.saveAppSettings).toHaveBeenCalledTimes(1)
   })
 
+  it('两栏并发保存分组和选中行不会互相覆盖，写入失败后仍可继续保存', async () => {
+    const { storage, mocks, state } = createFakeStorage()
+    const pending = deferred<boolean>()
+    mocks.saveAppSettings.mockImplementationOnce(async (settings) => {
+      await pending.promise
+      state.settings = settings
+      return true
+    })
+    const writes = [
+      saveProtocolValue(storage, SELECTED_GROUP_ID_KEY, 'ssh', 3),
+      saveProtocolValue(storage, SELECTED_GROUP_ID_KEY, 'tcp', 4),
+      saveProtocolValue(storage, CURRENT_COMMAND_ID_KEY, 'tcp', 9)
+    ]
+    await flushPromises()
+    pending.resolve(true)
+    await Promise.all(writes)
+    expect(state.settings).toEqual({
+      [SELECTED_GROUP_ID_KEY]: { ssh: 3, tcp: 4 },
+      [CURRENT_COMMAND_ID_KEY]: { tcp: 9 }
+    })
+    mocks.saveAppSettings.mockRejectedValueOnce(new Error('write'))
+    await Promise.all([
+      saveProtocolValue(storage, SELECTED_GROUP_ID_KEY, 'ssh', 17),
+      saveProtocolValue(storage, SELECTED_GROUP_ID_KEY, 'tcp', 8)
+    ])
+    expect(state.settings[SELECTED_GROUP_ID_KEY]).toEqual({ ssh: 3, tcp: 8 })
+  })
+
   it('旧格式数字或数组以及空设置都会转换为按协议 map', async () => {
     const legacy = createFakeStorage({ settings: { [SELECTED_GROUP_ID_KEY]: 9 } })
     await saveProtocolValue(legacy.storage, SELECTED_GROUP_ID_KEY, 'telnet', null)
@@ -368,6 +396,20 @@ describe('useCommandGroups 分组管理与对话框', () => {
     expect(setup.groups.groups.value.map((g) => g.groupId)).toEqual([1, 2, 3])
     expect(setup.selectedGroupId.value).toBe(2)
     expect(setup.loadCommands).toHaveBeenCalledTimes(1)
+    expect(setup.mocks.saveAppSettings).not.toHaveBeenCalled()
+  })
+
+  it('导入后保留当前分组和搜索词，已选分组被筛掉时仍刷新其命令', async () => {
+    const setup = setupGroups({
+      groups: [group1, group2],
+      settings: { [SELECTED_GROUP_ID_KEY]: { telnet: 1 } }
+    })
+    setup.selectedGroupId.value = 2
+    setup.groups.searchKeyword.value = 'G1'
+    await setup.groups.loadGroups()
+    expect(setup.groups.filteredGroups.value).toEqual([group1])
+    expect(setup.selectedGroupId.value).toBe(2)
+    expect(setup.loadCommands).toHaveBeenCalledOnce()
     expect(setup.mocks.saveAppSettings).not.toHaveBeenCalled()
   })
 
@@ -575,6 +617,144 @@ describe('useCommandGroups 分组管理与对话框', () => {
   })
 })
 
+describe('整组保存、批量操作与失败恢复', () => {
+  async function atomicRows() {
+    const setup = setupRows({ commands: baseCommands })
+    const write = vi.fn(async (id: number, expected: PresetCommand[], rows: PresetCommand[]) => {
+      const saved = setup.state.commands
+        .filter((row) => row.groupId === id)
+        .sort((a, b) => a.seqNum - b.seqNum)
+      expect(saved).toEqual(expected)
+      const next = rows
+        .map((row) => ({ ...row, id: row.id || setup.state.nextCommandId++ }))
+        .sort((a, b) => a.seqNum - b.seqNum)
+      setup.state.commands = [...setup.state.commands.filter((row) => row.groupId !== id), ...next]
+      return next.map((row) => ({ ...row }))
+    })
+    setup.storage.replaceGroupCommands = write
+    await setup.rows.loadCommands()
+    return { ...setup, write }
+  }
+
+  it('无变化不写，单次编辑只写一次，失败恢复发送值并可重试', async () => {
+    const { rows, write, emit } = await atomicRows()
+    await rows.updateCommand(rows.commands.value[0])
+    expect(write).not.toHaveBeenCalled()
+    write.mockRejectedValueOnce(Error('只读'))
+    rows.commands.value[0].command = 'retry'
+    await rows.updateCommand(rows.commands.value[0])
+    expect(rows.commands.value[0].command).toBe('AT+2')
+    expect(rows.saveStatus.value).toBe('failed')
+    expect(emit).not.toHaveBeenCalled()
+    await rows.retrySave()
+    expect(rows.commands.value[0].command).toBe('retry')
+    expect(rows.saveStatus.value).toBe('saved')
+    await rows.updateCommand(rows.commands.value[0])
+    expect(write).toHaveBeenCalledTimes(2)
+  })
+
+  it('连续拖动按最新顺序提交整组，失败不让后续写入覆盖旧数据', async () => {
+    const { rows, write, state } = await atomicRows()
+    const first = rows.saveOrder([...rows.commands.value].reverse())
+    const second = rows.saveOrder([...rows.commands.value].reverse())
+    await Promise.all([first, second])
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(rows.commands.value.map((row) => row.name)).toEqual(['B', 'A'])
+    expect(state.commands.filter((row) => row.groupId === 10)).toEqual(rows.commands.value)
+    write.mockRejectedValueOnce(Error('旧快照'))
+    await rows.saveOrder([...rows.commands.value].reverse())
+    expect(rows.commands.value.map((row) => row.name)).toEqual(['B', 'A'])
+    expect(rows.saveStatus.value).toBe('failed')
+  })
+
+  it('首笔写入失败取消依赖它的后续提交，重试保留最后一次输入', async () => {
+    const { rows, write } = await atomicRows()
+    write.mockRejectedValueOnce(Error('只读'))
+    const first = rows.saveOrder([...rows.commands.value].reverse())
+    rows.commands.value[0].name = 'last'
+    const second = rows.updateCommand(rows.commands.value[0])
+    await Promise.all([first, second])
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(rows.commands.value.map((row) => row.name)).toEqual(['B', 'A'])
+    await rows.retrySave()
+    expect(rows.commands.value.map((row) => row.name)).toEqual(['last', 'B'])
+    expect(write).toHaveBeenCalledTimes(2)
+  })
+
+  it('连续拖动后立即切组，两次已接受的顺序都写回原组，不改新组', async () => {
+    const { rows, write, state, selectedGroupId } = await atomicRows()
+    const first = rows.saveOrder([...rows.commands.value].reverse())
+    const second = rows.saveOrder([...rows.commands.value].reverse())
+    selectedGroupId.value = 20
+    await rows.loadCommands()
+    await Promise.all([first, second])
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(state.commands.filter((row) => row.groupId === 10).map((row) => row.name)).toEqual([
+      'B',
+      'A'
+    ])
+    expect(rows.commands.value.map((row) => row.name)).toEqual(['C'])
+    expect(rows.canUndo.value).toBe(false)
+  })
+
+  it('旧快照冲突重新显示已落盘内容，禁止盲目重试或撤销覆盖外部更新', async () => {
+    const { rows, write, state } = await atomicRows()
+    rows.commands.value[0].command = 'old'
+    await rows.updateCommand(rows.commands.value[0])
+    state.commands.find((row) => row.id === 2)!.command = 'newer'
+    write.mockRejectedValueOnce(Error('版本冲突'))
+    rows.commands.value[0].command = 'stale'
+    await rows.updateCommand(rows.commands.value[0])
+    await rows.retrySave()
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(rows.commands.value[0].command).toBe('newer')
+    expect(rows.canUndo.value).toBe(false)
+  })
+
+  it('勾选复制保留延迟与选项，取消不删除，批量删除和撤销只改本组', async () => {
+    const { rows, write, confirm, selectedGroupId } = await atomicRows()
+    rows.selectRows([...rows.commands.value].reverse())
+    rows.copyRows()
+    await rows.pasteRows()
+    expect(rows.commands.value.map((row) => row.delay)).toEqual([20, 10, 20, 10])
+    expect(rows.commands.value[2].id).not.toEqual(2)
+    rows.selectRows(rows.commands.value.slice(0, 2))
+    confirm.mockRejectedValueOnce('cancel')
+    await rows.deleteSelected()
+    expect(write).toHaveBeenCalledTimes(1)
+    await rows.deleteSelected()
+    expect(rows.commands.value).toHaveLength(2)
+    await rows.undoRows()
+    expect(rows.commands.value.map((row) => row.name)).toEqual(['B', 'A', 'B', 'A'])
+    await rows.undoRows()
+    expect(rows.commands.value.map((row) => row.name)).toEqual(['B', 'A'])
+    rows.handleRowClick(rows.commands.value[1])
+    await rows.insertCommandAbove()
+    await rows.addCommand()
+    expect(rows.commands.value.map((row) => row.name)).toEqual(['B', '', 'A', ''])
+    await rows.deleteCommand(rows.commands.value[1])
+    expect(rows.commands.value.map((row) => row.name)).toEqual(['B', 'A', ''])
+    selectedGroupId.value = 20
+    await rows.loadCommands()
+    expect(rows.canUndo.value).toBe(false)
+    expect(rows.commands.value[0].hexMode).toBe(true)
+  })
+
+  it('等待写盘期间切组，迟到回执不能污染新组选区或撤销记录', async () => {
+    const { rows, write, selectedGroupId } = await atomicRows()
+    const pending = deferred<PresetCommand[]>()
+    write.mockReturnValueOnce(pending.promise)
+    const task = rows.addCommand()
+    expect(rows.saveStatus.value).toBe('saving')
+    selectedGroupId.value = 20
+    await rows.loadCommands()
+    pending.resolve([])
+    await task
+    expect(rows.commands.value.map((row) => row.name)).toEqual(['C'])
+    expect(rows.canUndo.value).toBe(false)
+  })
+})
+
 describe('useCommandRows 命令加载、CRUD 与选项', () => {
   it('按分组过滤排序并恢复当前协议选中命令，随后初始化拖拽', async () => {
     const setup = setupRows({
@@ -584,6 +764,7 @@ describe('useCommandRows 命令加载、CRUD 与选项', () => {
     await setup.rows.loadCommands()
     expect(setup.rows.commands.value.map((c) => c.id)).toEqual([2, 1])
     expect(setup.rows.currentRow.value?.id).toBe(1)
+    expect(setup.tableRef.setCurrentRow).toHaveBeenCalledWith(setup.rows.commands.value[1])
     expect(setup.initSortable).toHaveBeenCalledTimes(1)
     expect(setup.nextTickMock).toHaveBeenCalledTimes(1)
   })
@@ -615,6 +796,29 @@ describe('useCommandRows 命令加载、CRUD 与选项', () => {
     expect(failSettings.rows.commands.value.map((c) => c.id)).toEqual([2, 1])
     expect(failSettings.rows.currentRow.value).toBeNull()
     expect(failSettings.initSortable).toHaveBeenCalledTimes(1)
+  })
+
+  it('切组或删除所选行后立即取消旧选区，不会按旧序号插入新命令', async () => {
+    const setup = setupRows({
+      commands: baseCommands,
+      settings: { [CURRENT_COMMAND_ID_KEY]: { telnet: 1 } }
+    })
+    await setup.rows.loadCommands()
+    setup.selectedGroupId.value = 20
+    const load = setup.rows.loadCommands()
+    expect(setup.rows.currentRow.value).toBeNull()
+    expect(setup.rows.commands.value).toEqual([])
+    await load
+    expect(setup.rows.currentRow.value).toBeNull()
+    await setup.rows.insertCommandAbove()
+    expect(setup.mocks.addPresetCommand).not.toHaveBeenCalled()
+    const row = setup.rows.commands.value[0]
+    setup.rows.handleRowClick(row)
+    await setup.rows.deleteCommand(row)
+    expect(setup.rows.currentRow.value).toBeNull()
+    await setup.rows.insertCommandAbove()
+    expect(setup.mocks.updatePresetCommand).not.toHaveBeenCalled()
+    expect(setup.mocks.addPresetCommand).not.toHaveBeenCalled()
   })
 
   it('切分组时晚到的旧命令结果不会覆盖新分组', async () => {
@@ -738,7 +942,7 @@ describe('useCommandRows 命令加载、CRUD 与选项', () => {
     expect(fail.emit).not.toHaveBeenCalled()
   })
 
-  it('发送选项联动 HEX/换行/CRC 并持久化', async () => {
+  it('切换 HEX 保留换行，仅文本模式关闭 CRC 并持久化', async () => {
     const setup = setupRows({ commands: baseCommands })
     const row: PresetCommand = {
       id: 10,
@@ -752,8 +956,12 @@ describe('useCommandRows 命令加载、CRUD 与选项', () => {
     }
     setup.rows.changeOption(row, 'hexMode', checkboxEvent(true))
     await flushPromises()
-    expect(row).toMatchObject({ hexMode: true, appendNewline: false, appendCrc: false })
-
+    expect(row).toMatchObject({ hexMode: true, appendNewline: true, appendCrc: false })
+    expect(setup.mocks.updatePresetCommand).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hexMode: true, appendNewline: true })
+    )
+    setup.rows.changeOption(row, 'appendNewline', checkboxEvent(false))
+    await flushPromises()
     setup.rows.changeOption(row, 'appendCrc', checkboxEvent(true))
     await flushPromises()
     expect(row).toMatchObject({ hexMode: true, appendNewline: false, appendCrc: true })
@@ -765,8 +973,18 @@ describe('useCommandRows 命令加载、CRUD 与选项', () => {
     setup.rows.changeOption(row, 'hexMode', checkboxEvent(false))
     await flushPromises()
     expect(row).toMatchObject({ hexMode: false, appendNewline: true, appendCrc: false })
-    expect(setup.mocks.updatePresetCommand).toHaveBeenCalledTimes(4)
-    expect(setup.emit).toHaveBeenCalledTimes(4)
+    expect(setup.mocks.updatePresetCommand).toHaveBeenCalledTimes(5)
+    expect(setup.emit).toHaveBeenCalledTimes(5)
+    for (const hexMode of [false, true]) {
+      const legacy = { ...row, hexMode, appendNewline: undefined }
+      setup.rows.changeOption(legacy, 'hexMode', checkboxEvent(!hexMode))
+      await flushPromises()
+      // 旧记录没有行尾字段，切换前复选框显示文本开、HEX 关，点击后保持原样。
+      expect(legacy.appendNewline).toBe(!hexMode)
+      setup.rows.changeOption(legacy, 'hexMode', checkboxEvent(hexMode))
+      await flushPromises()
+      expect(legacy.appendNewline).toBe(!hexMode)
+    }
 
     const boundary: PresetCommand = {
       id: 11,
@@ -852,6 +1070,28 @@ describe('useCommandRows 命令加载、CRUD 与选项', () => {
     ])
     expect(setup.rows.currentRow.value?.id).toBe(1000)
     expect(setup.emit).toHaveBeenCalledWith('presetCommandsChanged', 'telnet', null)
+  })
+
+  it('插入命令等待调序期间切组，新增仍落在原组且不重载新组', async () => {
+    const setup = setupRows({ commands: baseCommands })
+    await setup.rows.loadCommands()
+    setup.rows.handleRowClick(setup.rows.commands.value[1])
+    const shifted = deferred<PresetCommand>()
+    setup.mocks.updatePresetCommand.mockReturnValueOnce(shifted.promise)
+    const insert = setup.rows.insertCommandAbove()
+    expect(setup.mocks.updatePresetCommand).toHaveBeenCalledTimes(1)
+    setup.selectedGroupId.value = 20
+    await setup.rows.loadCommands()
+    const nextRows = setup.rows.commands.value
+    shifted.resolve({ ...baseCommands[0], seqNum: 3 })
+    await insert
+    expect(setup.mocks.addPresetCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ groupId: 10, seqNum: 2 })
+    )
+    expect(setup.rows.commands.value).toBe(nextRows)
+    expect(nextRows.map((row) => row.id)).toEqual([3])
+    expect(setup.rows.currentRow.value).toBeNull()
+    expect(setup.mocks.getPresetCommands).toHaveBeenCalledTimes(2)
   })
 
   it('插入命令缺少当前行不执行，序号更新失败时不再新增', async () => {
@@ -952,6 +1192,23 @@ describe('useCommandSortable 拖拽排序生命周期与回退', () => {
       controller
     }
   }
+
+  it('独立拖动控制器按展示顺序提交整组，不会交错写单行', async () => {
+    const { storage, commands, controller, mocks } = setupSortable()
+    let disk = sortableCommands
+    storage.replaceGroupCommands = vi.fn(async (_id, expected, rows) => {
+      expect(expected).toEqual(disk)
+      disk = rows
+      return rows
+    })
+    await Promise.all([
+      controller.handleDragEnd({ oldIndex: 0, newIndex: 1 }),
+      controller.handleDragEnd({ oldIndex: 2, newIndex: 0 })
+    ])
+    expect(mocks.updatePresetCommand).not.toHaveBeenCalled()
+    expect(disk.map((row) => row.name)).toEqual(['C', 'B', 'A'])
+    expect(commands.value).toEqual(disk)
+  })
 
   it('reorderCommandList 处理正常移动与索引缺失、相等、越界、空列表', () => {
     const source = ['a', 'b', 'c']
@@ -1097,6 +1354,24 @@ describe('useCommandSortable 拖拽排序生命周期与回退', () => {
     )
     expect(reloadFail.commands.value.map((c) => c.id)).toEqual([1, 2, 3])
     expect(reloadFail.emit).not.toHaveBeenCalled()
+  })
+
+  it('切组后旧拖拽成功或失败都不覆盖新分组', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    for (const fails of [false, true]) {
+      const setup = setupSortable()
+      const pending = deferred<unknown>()
+      setup.mocks.updatePresetCommand.mockReturnValueOnce(pending.promise)
+      const drag = setup.controller.handleDragEnd({ oldIndex: 0, newIndex: 2 })
+      setup.commands.value = [{ ...baseCommands[2] }]
+      if (fails) pending.reject(new Error('db'))
+      else pending.resolve(undefined)
+      await drag
+      expect(setup.commands.value).toEqual([baseCommands[2]])
+      expect(setup.reloadCommands).not.toHaveBeenCalled()
+      expect(setup.emit).not.toHaveBeenCalled()
+    }
+    expect(errorSpy).toHaveBeenCalledOnce()
   })
 
   it('卸载后晚到拖拽结果不再回写命令或广播', async () => {

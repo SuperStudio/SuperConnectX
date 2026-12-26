@@ -23,12 +23,30 @@ pub enum Change {
     List,
     Import,
     Local,
-    AddGroup { group: Group },
-    EditGroup { group: Group },
-    DeleteGroup { id: u32 },
-    Add { command: Preset },
-    Edit { command: Preset },
-    Delete { id: u32 },
+    AddGroup {
+        group: Group,
+    },
+    EditGroup {
+        group: Group,
+    },
+    DeleteGroup {
+        id: u32,
+    },
+    Add {
+        command: Preset,
+    },
+    Edit {
+        command: Preset,
+    },
+    Delete {
+        id: u32,
+    },
+    ReplaceRows {
+        #[serde(rename = "groupId")]
+        group_id: u32,
+        expected: Vec<Preset>,
+        rows: Vec<Preset>,
+    },
 }
 fn next(ids: impl Iterator<Item = u32>) -> Result<u32> {
     ids.max()
@@ -127,6 +145,47 @@ impl ImportBook for Book {
         Ok(())
     }
 }
+// 持有共享库锁 → 对比该组快照 → 校验编号、分配新编号 → 交给 update 统一校验并原子写盘。
+// 只比较目标组，其他协议或其他组在 CLI 中更新不应阻塞这次编辑。
+fn replace_rows(
+    book: &mut Book,
+    group_id: u32,
+    expected: Vec<Preset>,
+    mut rows: Vec<Preset>,
+) -> Result<()> {
+    if !book.groups.iter().any(|group| group.group_id == group_id) {
+        return Err("命令组已删除".into());
+    }
+    let mut saved: Vec<_> = book
+        .commands
+        .iter()
+        .filter(|row| row.group_id == group_id)
+        .collect();
+    saved.sort_by_key(|row| row.seq_num);
+    if serde_json::to_value(&saved).map_err(err)? != serde_json::to_value(expected).map_err(err)? {
+        return Err("命令组已变更，请刷新后重新编辑".into());
+    }
+    let mut ids: HashSet<_> = saved.iter().map(|row| row.id).collect();
+    let mut max_id = book
+        .commands
+        .iter()
+        .map(|row| row.id)
+        .max()
+        .unwrap_or_default();
+    for row in &mut rows {
+        if row.group_id != group_id || (row.id != 0 && !ids.remove(&row.id)) {
+            return Err("命令编号重复或不属于当前组".into());
+        }
+        if row.id == 0 {
+            max_id = max_id.checked_add(1).ok_or("编号已耗尽")?;
+            row.id = max_id;
+        }
+    }
+    book.commands.retain(|row| row.group_id != group_id);
+    book.commands.extend(rows);
+    Ok(())
+}
+
 fn update(path: &Path, change: Change, source: Option<&Path>) -> Result<Book> {
     let _guard = LOCK.lock().map_err(err)?;
     let _library = scx_core::storage::lock(path.parent().ok_or("缺少配置目录")?, "library.lock")?;
@@ -176,6 +235,11 @@ fn update(path: &Path, change: Change, source: Option<&Path>) -> Result<Book> {
                 .ok_or("命令已删除")?;
             *old = command
         }
+        Change::ReplaceRows {
+            group_id,
+            expected,
+            rows,
+        } => replace_rows(&mut book, group_id, expected, rows)?,
         Change::Delete { id } => book.commands.retain(|c| c.id != id),
     }
     book.validate()?;
@@ -213,6 +277,42 @@ pub async fn command_book(app: AppHandle, change: Change) -> Result<Book> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replace_group_is_atomic_and_rejects_stale_or_foreign_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("target.json");
+        let row = |id, group| serde_json::json!({"id":id,"groupId":group,"name":"名称","command":"AT","seqNum":id});
+        let original = serde_json::json!({
+            "groups":[{"groupId":1,"name":"A","connectionType":"com"},{"groupId":2,"name":"B","connectionType":"ssh"}],
+            "commands":[row(1,1),row(2,1),row(3,2)]
+        });
+        std::fs::write(&path, original.to_string()).unwrap();
+        let change = |rows| {
+            serde_json::from_value::<Change>(serde_json::json!({
+                "action":"replaceRows", "groupId":1, "expected":[row(1,1),row(2,1)], "rows":rows
+            }))
+            .unwrap()
+        };
+        let before = std::fs::read(&path).unwrap();
+        for rows in [
+            vec![row(1, 1), row(1, 1)],
+            vec![row(1, 1), row(3, 1)],
+            vec![row(1, 2)],
+        ] {
+            assert!(update(&path, change(rows), None).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+        let book = update(&path, change(vec![row(2, 1), row(0, 1), row(1, 1)]), None).unwrap();
+        assert_eq!(
+            book.commands.iter().map(|c| c.id).collect::<Vec<_>>(),
+            [3, 2, 4, 1]
+        );
+        let saved = std::fs::read(&path).unwrap();
+        assert!(update(&path, change(vec![]), None).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+    }
+
     #[test]
     fn upstream_331_import_merges_by_protocol_and_name_without_overwriting_first_group() {
         let tmp = tempfile::tempdir().unwrap();

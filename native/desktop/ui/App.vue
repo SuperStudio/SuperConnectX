@@ -166,7 +166,7 @@ onBeforeUnmount(() => {
     <template #titlebar>
       <WindowTitleBar :is-maximized="false" :show-window-controls="false">
         <template #left>
-          <DesktopMenu :has-tabs="panel?.hasTabs" @action="menuAction" />
+          <DesktopMenu :has-tabs="panel?.hasTabs" :can-reopen="panel?.canReopen" :is-split="panel?.isSplit" @action="menuAction" />
         </template>
         <template #right>
           <LayoutToggle
@@ -216,10 +216,12 @@ onBeforeUnmount(() => {
           <span v-if="panel?.counters" class="session-counters" :title="panel.counters.summary">
             <span class="rx">RX {{ panel.counters.rx }}</span>
             <span class="tx">TX {{ panel.counters.tx }}</span>
+            <span class="rates">{{ panel.rates }}</span>
           </span></template
         >
         <template #right
-          ><span v-if="lastSent" class="command-status">已发送 {{ lastSent }}</span
+          ><button v-if="panel" class="lab-entry" :class="{running: panel.labStatus}" @click="panel.openLab()">调试台{{ panel.labStatus }}</button>
+          <span v-if="lastSent" class="command-status">已发送 {{ lastSent }}</span
           ><span v-else class="summary">SuperConnectX {{ version }}</span></template
         >
       </StatusBar>
@@ -239,12 +241,15 @@ onBeforeUnmount(() => {
       >
         <template #doc><Guide @online="openLink(wiki)" /></template>
         <template #ascii><AsciiTable /></template>
-        <template #commands="{ protocol, active: commandsActive }"
-          ><CommandPage
-            :key="protocol + commandRevision"
-            :initial="protocol"
+        <template #commands="{ protocol, openProtocol, active: commandsActive }">
+          <CommandPage
+            :revision="commandRevision"
+            :protocol="protocol"
             :active="commandsActive"
-        /></template>
+            @open-protocol="openProtocol"
+            @imported="commandRevision++"
+          />
+        </template>
         <template #ftpServer
           ><FtpServer :profile="ftpProfile" @consumed="ftpProfile = null"
         /></template>
@@ -381,6 +386,10 @@ body {
     justify-content: flex-end;
   }
 }
+.lab-entry { font: inherit; color: inherit; border: 0; cursor: pointer; background: transparent; padding: 0 7px; }
+.lab-entry:hover { text-decoration: underline; }
+.lab-entry.running { background: #137d71; color: white; }
+@media (max-width: 1180px) { .rates { display: none; } }
 .session-counters {
   display: inline-flex;
   gap: 10px;

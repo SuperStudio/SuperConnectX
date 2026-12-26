@@ -92,6 +92,7 @@ pub async fn session_open(
             _ => None,
         };
         let keep_recent = matches!(&endpoint, Endpoint::Serial { .. });
+        let capture_allowed = !matches!(&endpoint, Endpoint::Ssh { .. } | Endpoint::Telnet { .. });
         let port = match endpoint {
             Endpoint::Serial { name, baud, params } => {
                 let ports = list()?;
@@ -134,6 +135,7 @@ pub async fn session_open(
             _ => None,
         };
         let mut initial = Screen::new(grid, journal, codec, keep_recent);
+        initial.capture_allowed = capture_allowed;
         initial.grid.resize(cols, rows);
         let screen = Arc::new(Display::new(initial));
         let (sender, worker) = spawn_worker(port, screen.clone(), out)?;

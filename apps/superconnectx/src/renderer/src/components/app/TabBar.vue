@@ -28,7 +28,7 @@
       <template v-if="getConnectionTab(workbenchTab.id)">
         <el-tooltip :content="getConnectionTab(workbenchTab.id).comName || getTitle(getConnectionTab(workbenchTab.id))" placement="top" effect="dark" :enterable="false" :show-after="TOOLTIP_SHOW_AFTER">
           <span class="tab-title-content">
-            <span class="tab-device-name">{{ getTitle(getConnectionTab(workbenchTab.id)) }}</span>
+            <span class="tab-device-name" :style="{color: getConnectionTab(workbenchTab.id).alert ? '#e55538' : getConnectionTab(workbenchTab.id).color}"><b v-if="getConnectionTab(workbenchTab.id).alert" aria-label="日志告警">! </b>{{ getTitle(getConnectionTab(workbenchTab.id)) }}</span>
             <span v-if="getConnectionTab(workbenchTab.id).detail" class="tab-remark">{{ getConnectionTab(workbenchTab.id).detail }}</span>
             <el-tooltip v-if="getConnectionTab(workbenchTab.id).connectionType === 'com' && getConnectionTab(workbenchTab.id).comName && serialRemarks[getConnectionTab(workbenchTab.id).comName]" :content="serialRemarks[getConnectionTab(workbenchTab.id).comName]" placement="top" effect="dark" :enterable="false" :show-after="TOOLTIP_SHOW_AFTER">
               <span class="tab-remark">{{ serialRemarks[getConnectionTab(workbenchTab.id).comName] }}</span>
@@ -39,7 +39,7 @@
     </template>
     <template #action="{ tab: workbenchTab }">
       <el-tooltip :content="workbenchTab.pinned ? $t('tabs.unpin') : $t('tabs.close')" placement="top" effect="dark" :enterable="false" :show-after="TOOLTIP_SHOW_AFTER">
-        <span class="tab-action-btn" :class="{ pinned: workbenchTab.pinned }" @click.stop="$emit('togglePinByButton', workbenchTab.id)" />
+        <span class="tab-action-btn" @mousedown.stop.prevent :class="{ pinned: workbenchTab.pinned }" @click.stop="$emit('togglePinByButton', workbenchTab.id)" />
       </el-tooltip>
     </template>
   </WorkbenchTabBar>

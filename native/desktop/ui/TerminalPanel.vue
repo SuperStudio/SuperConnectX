@@ -1,9 +1,11 @@
 <script setup>
 import { notify } from '../../../apps/superconnectx/src/renderer/src/notifications'
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { i18n } from '@renderer/locales'
 import { showChoiceMenu } from './choicePopup'
-import { serialActionItems } from './nativeMenu'
+import { confirmPaste } from './lab'
+import { ElMessageBox } from 'element-plus'
+import { nativeMenu, serialActionItems } from './nativeMenu'
 import SerialLog from './SerialLog.vue'
 import CredentialChoice from './CredentialChoice.vue'
 import Profiles from './Profiles.vue'
@@ -49,6 +51,7 @@ const { invoke } = window.__TAURI__.core
 const emit = defineEmits([
   'status',
   'commands',
+  'convert',
   'syntax',
   'sent',
   'label',
@@ -266,6 +269,7 @@ const {
   configLocked,
   logMode,
   payload,
+  preview,
   serialValue,
   selectSerial,
   updateSerial,
@@ -359,6 +363,7 @@ const {
   recentEncoding,
   recentText,
   reconnectEnabled,
+  reconnectSeconds,
   endpoint,
   refresh,
   verifyHost,
@@ -427,13 +432,46 @@ watch([id, busy, kind, name, phase], () =>
 watch(configError, (text) => {
   if (text && !more.value) notify.error(text)
 })
+async function pasteText(text, target = id.value) {
+  return confirmPaste(text, target, () => props.active && id.value,
+    lines => ElMessageBox.confirm('内容带换行，可能立即执行命令，共 ' + lines + ' 行。继续粘贴？', '多行粘贴'),
+    value => direct(terminalPaste(value, runtime.bracketed)))
+}
+function terminalMenu(event) {
+  const target = id.value
+  const value = viewport.selection.value
+  nativeMenu([['copy', '复制', !!value], ['paste', '粘贴', !!target], ['all', '全选当前屏幕'], null, ['clear', '清屏']], async action => {
+    if (!bottom.root.value || id.value !== target) return
+    try {
+      if (action === 'copy') await navigator.clipboard.writeText(value)
+      if (action === 'paste') await pasteText(await navigator.clipboard.readText(), target)
+      if (action === 'all') viewport.selection.all()
+      if (action === 'clear') await clear()
+    } catch (e) { report(e) }
+  }, { left: event.clientX, bottom: event.clientY }).catch(report)
+}
+function restoreTemplate(item) {
+  restoreOffline(item)
+  // 协议变更的 watcher 会清空旧分组，待它执行后再选模板分组。
+  if (item.commandGroup) nextTick(() => { selectedGroup.value = item.commandGroup })
+}
 defineExpose({
+  historyRows() {
+    if (!allowHistory.value) return []
+    send.readHistory()
+    return send.inputHistory.value.slice()
+  },
+  readFavorites: send.readFavorites,
+  saveRows(rows, favorites) {
+    if (allowHistory.value) send.storeHistory(rows, favorites)
+  },
+  fill: send.fillPreset,
   rx,
   tx,
   summary,
   address: session.address,
-  snapshot,
-  restoreOffline,
+  snapshot: () => ({ ...snapshot(), commandGroup: group.value }),
+  restoreOffline: restoreTemplate,
   setBottomHeight,
   measureBottom,
   smoke,
@@ -471,6 +509,7 @@ defineExpose({
         @pointerdown.prevent="startSelection"
         @pointermove="selectCells"
         @pointerup="selectCells($event, true)"
+        @contextmenu.prevent="terminalMenu"
         @pointercancel="clearSelection"
         @copy="copyCells"
         @keydown="keydown"
@@ -491,6 +530,7 @@ defineExpose({
         :wrap="wrap"
         :filter="filter"
         :follow="follow"
+        @convert="emit('convert', $event)"
         @filter="filter = $event"
         @follow="followEnd"
       />
@@ -512,10 +552,16 @@ defineExpose({
         @copy="copyCells"
         @input="commit"
         @compositionend="commit"
-        @paste.prevent="
-          direct(terminalPaste($event.clipboardData.getData('text/plain'), bracketed))
-        "
+        @paste.prevent="pasteText($event.clipboardData.getData('text/plain'))"
       ></textarea>
+      <button
+        v-if="logMode && !follow && journalView?.unseen"
+        type="button"
+        class="scx-button unseen-rows"
+        @click="followEnd(true)"
+      >
+        ↓ {{ journalView.unseen }} 条新消息，回到最新
+      </button>
       <div class="scroll-wrapper" role="group" aria-label="滚动终端">
         <button
           type="button"
@@ -648,6 +694,7 @@ defineExpose({
             <el-icon><Close v-if="id" /><Refresh v-else /></el-icon
             >{{ busy ? stateText[phase] : id ? message('disconnect') : message('connect') }}
           </button>
+          <span v-if="reconnectSeconds" class="retry-countdown">{{ reconnectSeconds }} 秒后重连</span>
           <button type="button" class="scx-button btn-cancel clear-btn" @click="clear">
             <el-icon><Delete /></el-icon>{{ message('clear') }}
           </button>
@@ -1112,12 +1159,7 @@ defineExpose({
               inline-prompt
               size="small"
               aria-label="发送格式"
-              @change="
-                (enabled) => {
-                  if (enabled) newline = false
-                  persistSerial()
-                }
-              "
+              @change="persistSerial"
             />
           </div>
           <div class="input-wrapper">
@@ -1125,7 +1167,8 @@ defineExpose({
               v-model="input"
               class="command-input"
               aria-label="发送内容"
-              :placeholder="hex ? '例如 48 69 0D 0A' : $t('desktop.prompt')"
+              :aria-invalid="!!preview.error"
+              :placeholder="hex ? (newline ? '例如 48 69' : '例如 48 69 0D 0A') : $t('desktop.prompt')"
               spellcheck="false"
               @keydown="inputKey"
               @pointerdown="hideHistory"
@@ -1148,15 +1191,21 @@ defineExpose({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            class="scx-button primary btn-primary send-btn"
-            :disabled="!id || failed || busy || sending || !input.trim()"
-            @click="submit()"
-          >
-            <el-icon><Promotion /></el-icon>{{ message('send') }}
-          </button>
+          <div class="send-actions">
+            <span v-if="!hex && !preview.error" class="byte-count">
+              {{ preview.bytes == null ? '…' : preview.bytes + ' B' }}
+            </span>
+            <button
+              type="button"
+              class="scx-button primary btn-primary send-btn"
+              :disabled="!id || failed || busy || sending || !input.trim() || !!preview.error"
+              @click="submit()"
+            >
+              <el-icon><Promotion /></el-icon>{{ message('send') }}
+            </button>
+          </div>
         </div>
+        <div v-if="preview.error" class="send-error" role="status">{{ preview.error }}</div>
         <div v-if="hex" class="crc-bar">
           <el-switch v-model="crcEnabled" size="small" active-text="CRC" />
           <select
@@ -1170,7 +1219,7 @@ defineExpose({
             </option>
           </select>
           <span v-if="crcEnabled">{{ payload?.checksum || '—' }}</span>
-          <span v-if="payload">发送 {{ payload.bytes.length / 2 }} B</span>
+          <span v-if="payload" class="byte-count">发送 {{ preview.bytes }} B</span>
         </div>
       </div>
     </div>
@@ -1213,6 +1262,37 @@ defineExpose({
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+.unseen-rows {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 1px solid var(--accent-blue);
+  border-radius: 16px;
+  padding: 5px 12px;
+  white-space: nowrap;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  z-index: 8;
+}
+.send-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.byte-count, .retry-countdown {
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.send-error {
+  padding-top: 4px;
+  font-size: 12px;
+  color: var(--el-color-danger);
 }
 .screen {
   order: -1;

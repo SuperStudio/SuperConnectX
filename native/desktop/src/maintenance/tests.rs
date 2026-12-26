@@ -18,8 +18,11 @@ fn snapshot_restore_and_private_cleanup() {
     let dir = tmp.path();
     let path = dir.join("commands.json");
     save(&path, &json!({"groups":[],"commands":[]})).unwrap();
-    let ui = json!({"scx.sent.serial":["AT"],"scx.shortcuts":[{"action":"Tab:newConnection","keys":["Ctrl","N"]}]});
+    let ui = json!({"scx.workspaces.v1":[{"name":"测试","layout":{"tabs":[{"endpoint":{"kind":"loop"}}]}}],
+        "scx.frequent.v1":[["profile:测试"],[],[]],"scx.stars.serial":[0],"scx.sent.serial":["AT"],"scx.shortcuts":[{"action":"Tab:newConnection","keys":["Ctrl","N"]}]});
     assert!(snapshot(dir, &json!({"scx.sent.ssh":["secret"]}), &Value::Null).is_err());
+    assert!(check_ui(&json!({"scx.workspaces.v1":[{"name":"测试","layout":{"tabs":[{"endpoint":{"kind":"ssh","password":"private"}}]}}]})).is_err());
+    assert!(check_ui(&json!({"scx.stars.ssh":[1]})).is_err());
     let date = snapshot(dir, &ui, &Value::Null).unwrap();
     assert_eq!(list(dir).unwrap().len(), 1);
     assert!(next_date(dir, 7).unwrap() > Local::now().date_naive());

@@ -94,28 +94,34 @@ export function historyMatches(list, draft) {
 }
 
 // 断线 → 有限退避 → 核对原连接 → 尝试重连。关页、手动操作和改目标均使旧任务失效。
-export function createReconnect(eligible, attempt, exhausted) {
+export function createReconnect(eligible, attempt, exhausted, countdown = () => {}) {
   let generation = 0,
     timer
   function cancel() {
     generation++
     clearTimeout(timer)
+    countdown(0)
   }
   function start() {
     cancel()
     const ticket = generation
     function schedule(count) {
-      timer = setTimeout(
-        async () => {
-          if (ticket !== generation || !eligible()) return
-          const connected = await attempt()
-          // 失败回执晚到时，取消、手动连接或切换目标的旧任务不能再提醒。
-          if (connected || ticket !== generation) return
-          if (count < 5) schedule(count + 1)
-          else exhausted()
-        },
-        1000 * 2 ** count
-      )
+      // 用截止时间计算剩余秒数，后台计时器降频后不会额外等待一轮。
+      const deadline = Date.now() + 1000 * 2 ** count
+      async function tick() {
+        const remainingMs = Math.max(0, deadline - Date.now())
+        countdown(Math.ceil(remainingMs / 1000))
+        if (remainingMs) {
+          timer = setTimeout(tick, Math.min(1000, remainingMs))
+          return
+        }
+        if (ticket !== generation || !eligible()) return
+        const connected = await attempt()
+        if (connected || ticket !== generation) return
+        if (count < 5) schedule(count + 1)
+        else exhausted()
+      }
+      void tick()
     }
     schedule(0)
   }

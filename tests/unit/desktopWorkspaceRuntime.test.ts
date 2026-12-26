@@ -13,6 +13,8 @@ import {
   workspaceStorageKey
 } from '../../native/desktop/ui/workspaceLayout.js'
 import { createWorkspaceSessions } from '../../native/desktop/ui/workspaceSessions.js'
+import { selectWorkspaceTab } from '../../native/desktop/ui/workspaceTabs.js'
+import { createToolLabels, createWorkspaceTools } from '../../native/desktop/ui/workspaceTools.js'
 import { createWorkspaceMcpBridge, sessionSummary } from '../../native/desktop/ui/workspaceMcp.js'
 import { createFailureMonitor } from '../../native/desktop/ui/workspaceMonitor.js'
 import { runWorkspaceSmoke } from '../../native/desktop/ui/workspaceSmoke.js'
@@ -23,11 +25,73 @@ afterEach(() => {
 })
 
 describe('工作区布局持久化', () => {
+  it('坏工具和重复标签只跳过该项，分屏、固定页、返回位置按新下标恢复', async () => {
+    const restoreLayout = vi.fn()
+    const message = ref('')
+    const saved = {
+      tabs: [
+        { tool: 'missing' },
+        { endpoint: { kind: 'ssh', password: 'secret' }, fixed: true },
+        { tool: 'commands', protocol: 'bad' },
+        { tool: 'doc', returnTo: 1 },
+        { tool: 'doc' },
+        { endpoint: { kind: 'loop' } }
+      ],
+      selected: 3,
+      pinned: 5,
+      previous: 1,
+      secondary: [2, 5]
+    }
+    await restoreWorkspace({
+      invoke: async () => ({}),
+      restoreShortcuts: vi.fn(),
+      sidebar: { value: { restore: vi.fn() } },
+      tools: { commands: '命令', doc: '文档' },
+      restoreLayout,
+      storage: { getItem: () => JSON.stringify(saved) },
+      storageReady: ref(false),
+      message,
+      mcp: { restore: async () => undefined }
+    })
+    const layout = restoreLayout.mock.calls[0][0]
+    expect(layout).toMatchObject({ selected: 1, previous: 0, pinned: 2, secondary: [2] })
+    expect(layout.tabs).toMatchObject([
+      { fixed: true, endpoint: { kind: 'ssh' } },
+      { tool: 'doc', returnTo: 0 },
+      { endpoint: { kind: 'loop' } }
+    ])
+    expect(JSON.stringify(layout)).not.toContain('secret')
+    expect(message.value).toContain('3')
+  })
+
+  it('所有标签损坏时不以空布局覆盖原存储，仍允许后台服务启动', async () => {
+    for (const raw of ['{', '{"tabs":[{"tool":"removed"}]}']) {
+      const preserveLayout = ref(false)
+      const storageReady = ref(false)
+      const mcp = { restore: vi.fn(async () => undefined) }
+      await restoreWorkspace({
+        invoke: async () => ({}),
+        restoreShortcuts: vi.fn(),
+        sidebar: { value: { restore: vi.fn() } },
+        tools: {},
+        restoreLayout: vi.fn(),
+        storage: { getItem: () => raw },
+        storageReady,
+        preserveLayout,
+        message: ref(''),
+        mcp
+      })
+      expect(preserveLayout.value).toBe(true)
+      expect(storageReady.value).toBe(true)
+      expect(mcp.restore).toHaveBeenCalledOnce()
+    }
+  })
+
   it('快照包含离线连接、固定与分屏位置，工具标签不带连接数据', () => {
     const tabs = ref([
       { id: 'doc', key: 'doc', tool: true, title: '使用说明' },
       { id: '1', key: 1, title: '终端', connectionType: 'serial', label: '端口' },
-      { id: '2', key: 2, title: '终端', connectionType: 'ssh', label: '主机' }
+      { id: '2', key: 2, title: '终端', connectionType: 'ssh', label: '主机', secondary: true }
     ])
     const panels = new Map([
       [1, { snapshot: () => ({ endpoint: { kind: 'serial', name: '/dev/cu.a', baud: 115200 } }) }],
@@ -48,6 +112,7 @@ describe('工作区布局持久化', () => {
       selected: 2,
       previous: 1,
       pinned: 1,
+      secondary: [2],
       direction: 'column',
       ratio: 0.65
     })
@@ -160,7 +225,7 @@ describe('工作区布局持久化', () => {
       nextTick
     })
 
-    expect(toolTab).toHaveBeenCalledWith('doc')
+    expect(toolTab).toHaveBeenCalledWith('doc', undefined)
     expect(add).toHaveBeenCalledTimes(2)
     expect(tabs.value.map((t) => t.key)).toEqual(['doc', 1, 2])
     expect(tabs.value[0]).toMatchObject({ id: 'doc', key: 'doc', tool: true })
@@ -168,6 +233,7 @@ describe('工作区布局持久化', () => {
     expect([...fixed.value].sort()).toEqual(['2', 'doc'])
     expect(previousTerminal.value).toBe(2)
     expect(pinned.value).toBe(2)
+    expect(tabs.value.map((t) => !!t.secondary)).toEqual([true, true, false])
     expect(selected.value).toBe(1)
     expect(direction.value).toBe('column')
     expect(ratio.value).toBe(0.6)
@@ -389,6 +455,77 @@ function sessionsSetup(overrides = {}) {
 }
 
 describe('工作区标签会话生命周期', () => {
+  it('中键关闭沿用固定与断开保护，恢复只用白名单快照和新的离线会话', async () => {
+    const setup = sessionsSetup()
+    const { sessions, tabs, fixed, panels, invoke } = setup
+    sessions.add()
+    const tab = tabs.value[0]
+    const restoreOffline = vi.fn()
+    panels.set(1, {
+      snapshot: () => ({
+        endpoint: { kind: 'ssh', host: 'host', password: 'secret' },
+        input: 'draft',
+        session: 7
+      })
+    })
+    panels.set(2, { restoreOffline })
+    fixed.value.add(tab.id)
+    await sessions.remove(tab)
+    expect(sessions.canReopen.value).toBe(false)
+    fixed.value.clear()
+    await sessions.remove(tab)
+    expect(sessions.canReopen.value).toBe(true)
+    await sessions.reopen()
+    expect(tabs.value[0].key).toBe(2)
+    expect(restoreOffline.mock.calls[0][0].endpoint).toEqual({ kind: 'ssh', host: 'host' })
+    expect(restoreOffline.mock.calls[0][0]).not.toHaveProperty('input')
+    expect(invoke).not.toHaveBeenCalled()
+    await sessions.remove(tabs.value[0], false)
+    expect(sessions.canReopen.value).toBe(false)
+  })
+
+  it('恢复 SSH 只从匹配的保存配置取指纹，恢复串口复用现有实例', async () => {
+    const profiles = ref([
+      { label: 'saved', endpoint: { kind: 'ssh', host: 'example', port: 22, pin: 'trusted' } }
+    ])
+    const { sessions, tabs, panels, selected } = sessionsSetup({ profiles })
+    sessions.add()
+    tabs.value[0].label = 'saved'
+    panels.set(1, {
+      snapshot: () => ({ endpoint: { kind: 'ssh', host: 'example', port: 22, pin: 'untrusted' } })
+    })
+    const restoreOffline = vi.fn()
+    panels.set(2, {
+      restoreOffline,
+      snapshot: () => ({ endpoint: { kind: 'serial', name: 'COM2' } })
+    })
+    await sessions.remove(tabs.value[0])
+    await sessions.reopen()
+    expect(restoreOffline.mock.calls[0][0].endpoint.pin).toBe('trusted')
+    await sessions.remove(tabs.value[0])
+    sessions.add()
+    tabs.value[0].comName = 'COM2'
+    sessions.add()
+    await sessions.reopen()
+    expect(tabs.value).toHaveLength(2)
+    expect(selected.value).toBe(3)
+  })
+
+  it('恢复命令页保留协议并复用已开标签，右栏双击新建留在右栏', async () => {
+    const openCommands = vi.fn()
+    const { sessions, tabs, pinned } = sessionsSetup({ openCommands, tools: { commands: '命令' } })
+    sessions.add()
+    pinned.value = 1
+    sessions.add(true, true)
+    expect(tabs.value.at(-1).secondary).toBe(true)
+    const tool = { tool: true, id: 'commands-ssh', key: 'commands-ssh', protocol: 'ssh' }
+    tabs.value.push(tool)
+    await sessions.remove(tool)
+    await sessions.reopen()
+    expect(openCommands).toHaveBeenCalledWith('ssh', expect.anything())
+    expect(sessions.canReopen.value).toBe(false)
+  })
+
   it('新增回环标签遵守并发上限和激活选项', () => {
     const ctx = sessionsSetup()
     expect(ctx.sessions.add()).toBe(true)
@@ -699,10 +836,10 @@ describe('工作区标签会话生命周期', () => {
     expect(becameFixed.tabs.value.some((item) => item.key === 1)).toBe(true)
   })
 
-  it('成功关闭清理分屏和上一标签，并按原位置选择后续标签', async () => {
+  it('成功关闭清理分屏和上一标签，关闭活动终端后按旧版选中末页', async () => {
     const ctx = sessionsSetup()
     const one = { key: 1, id: '1', locked: true, session: 10 }
-    const two = { key: 2, id: '2', locked: false }
+    const two = { key: 2, id: '2', locked: false, secondary: true }
     ctx.tabs.value = [one, two]
     ctx.selected.value = 2
     ctx.pinned.value = 1
@@ -726,7 +863,7 @@ describe('工作区标签会话生命周期', () => {
     selectedCtx.tabs.value = [a, b, c]
     selectedCtx.selected.value = 2
     await selectedCtx.sessions.remove(b)
-    expect(selectedCtx.select).toHaveBeenCalledWith(1)
+    expect(selectedCtx.select).toHaveBeenCalledWith(3)
     expect(selectedCtx.tabs.value.map((t) => t.key)).toEqual([1, 3])
 
     const emptyCtx = sessionsSetup()
@@ -756,6 +893,96 @@ describe('工作区标签会话生命周期', () => {
     await toolUnselected.sessions.remove(doc)
     expect(toolUnselected.select).not.toHaveBeenCalled()
     expect(toolUnselected.tabs.value).toEqual([plain])
+  })
+
+  it('从另一栏打开工具再切换工具，关闭时回到被覆盖的终端且不抢另一栏焦点', async () => {
+    const ctx = sessionsSetup()
+    const { tabs, selected, pinned, sessions } = ctx
+    ctx.select.mockImplementation((key) => selectWorkspaceTab(ctx, key))
+    tabs.value = [
+      { key: 1, id: '1' },
+      { key: 2, id: '2', secondary: true },
+      { key: 3, id: '3' },
+      { key: 'doc', id: 'doc', tool: true },
+      { key: 'ascii', id: 'ascii', tool: true }
+    ]
+    selected.value = 2
+    pinned.value = 1
+    const [first, right, , doc, ascii] = tabs.value
+    ctx.select(doc.key)
+    ctx.select(ascii.key)
+    ctx.select(right.key)
+    await sessions.remove(ascii)
+    expect([selected.value, pinned.value]).toEqual([2, 1])
+    ctx.select(doc.key)
+    ctx.select(right.key)
+    ctx.select(doc.key)
+    await sessions.remove(doc)
+    expect([selected.value, pinned.value]).toEqual([first.key, right.key])
+  })
+
+  it('分屏保存并重建协议、固定状态和返回终端，原终端已关闭时安全补位', async () => {
+    const ctx = sessionsSetup()
+    const { tabs, selected, pinned, fixed, sessions, panels } = ctx
+    const tools = createToolLabels()
+    ctx.select.mockImplementation((key) => selectWorkspaceTab(ctx, key))
+    const { toolTab } = createWorkspaceTools({ ...ctx, tools, translate: (_, fallback) => fallback })
+    const layoutCtx = {
+      ...ctx, tools, toolTab, add: sessions.add, profiles: ref([]), direction: ref('row'), ratio: ref(0.5)
+    }
+    for (let i = 1; i <= 3; i++) {
+      sessions.add(false)
+      panels.set(i, { snapshot: () => ({ endpoint: { kind: 'loop' } }) })
+    }
+    tabs.value.push(toolTab('commands', 'ssh'), toolTab('commands', 'udp'))
+    tabs.value[1].secondary = true
+    tabs.value[4].secondary = true
+    selected.value = 1
+    pinned.value = 2
+    ctx.select(tabs.value[3].key)
+    ctx.select(tabs.value[4].key)
+    fixed.value.add(tabs.value[4].id)
+    const saved = buildWorkspaceSnapshot(layoutCtx)
+    expect(saved?.tabs.slice(3)).toEqual([
+      { tool: 'commands', protocol: 'ssh', fixed: false, returnTo: 0 },
+      { tool: 'commands', protocol: 'udp', fixed: true, returnTo: 1 }
+    ])
+    tabs.value = []
+    fixed.value.clear()
+    selected.value = 0
+    pinned.value = null
+    await applyWorkspaceLayout(workspaceState(JSON.parse(JSON.stringify(saved)), tools), layoutCtx)
+    const [first, second, third, ssh, udp] = tabs.value
+    expect(first.key).toBe(4)
+    expect([selected.value, pinned.value]).toEqual(['commands-udp', 'commands-ssh'])
+    expect(fixed.value.has(udp.id)).toBe(true)
+    expect(ssh.returnTo).toBe(first.key)
+    expect(udp.returnTo).toBe(second.key)
+    await sessions.remove(first)
+    await sessions.remove(ssh)
+    expect([selected.value, pinned.value]).toEqual([udp.key, third.key])
+    fixed.value.clear()
+    await sessions.remove(udp)
+    expect([selected.value, pinned.value]).toEqual([second.key, third.key])
+  })
+
+  it('分屏关闭可见标签优先在原侧补位，直到空侧才合并', async () => {
+    const ctx = sessionsSetup()
+    ctx.tabs.value = [
+      { key: 1, id: '1' },
+      { key: 2, id: '2', secondary: true },
+      { key: 3, id: '3' },
+      { key: 4, id: '4', secondary: true }
+    ]
+    ctx.selected.value = 3
+    ctx.pinned.value = 2
+    await ctx.sessions.remove(ctx.tabs.value[1])
+    expect([ctx.selected.value, ctx.pinned.value]).toEqual([3, 4])
+    await ctx.sessions.remove(ctx.tabs.value[1])
+    expect([ctx.selected.value, ctx.pinned.value]).toEqual([1, 4])
+    await ctx.sessions.remove(ctx.tabs.value[0])
+    expect([ctx.selected.value, ctx.pinned.value]).toEqual([4, null])
+    expect(ctx.tabs.value[0].secondary).toBeFalsy()
   })
 
   it('同步重命名同源标签，仅对已连接串口发送断开', async () => {

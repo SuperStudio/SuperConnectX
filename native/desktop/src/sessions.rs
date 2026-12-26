@@ -59,8 +59,8 @@ pub(crate) use scx_core::capture::create as new_log;
 pub(crate) use scx_core::ports::resolve_port;
 
 pub use commands::{
-    mcp_read, mcp_wait, session_find, session_frame, session_recent, session_send, session_serial,
-    session_view,
+    lab_feed, lab_step, mcp_read, mcp_wait, session_find, session_frame, session_recent,
+    session_send, session_serial, session_view,
 };
 pub(crate) use files::open_path;
 pub use files::{open_journal, save_terminal};
@@ -80,8 +80,9 @@ pub use transport::Connection;
 // 的路径解析 `__cmd__*` / `__tauri_command_name_*`，因此这里随公开命令一起重导出。
 #[allow(unused_imports)]
 pub use commands::{
-    __cmd__mcp_read, __cmd__mcp_wait, __cmd__session_find, __cmd__session_frame,
-    __cmd__session_recent, __cmd__session_send, __cmd__session_serial, __cmd__session_view,
+    __cmd__lab_feed, __cmd__lab_step, __cmd__mcp_read, __cmd__mcp_wait, __cmd__session_find,
+    __cmd__session_frame, __cmd__session_recent, __cmd__session_send, __cmd__session_serial,
+    __cmd__session_view, __tauri_command_name_lab_feed, __tauri_command_name_lab_step,
     __tauri_command_name_mcp_read, __tauri_command_name_mcp_wait,
     __tauri_command_name_session_find, __tauri_command_name_session_frame,
     __tauri_command_name_session_recent, __tauri_command_name_session_send,

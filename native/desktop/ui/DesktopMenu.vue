@@ -3,7 +3,7 @@ import { onBeforeUnmount, ref, onMounted, nextTick } from 'vue'
 import { editableLog } from './journalEdit'
 import { blackTerminal } from './terminalTheme'
 import logoImage from '@renderer/assets/icon.png'
-defineProps({ hasTabs: Boolean })
+defineProps({ hasTabs: Boolean, isSplit: Boolean, canReopen: Boolean })
 // macOS 红绿灯叠在内容上。留出按钮宽度，菜单才不会被挡住。
 const mac = /Mac/.test(navigator.platform)
 const emit = defineEmits(['action'])
@@ -12,6 +12,7 @@ const menus = {
   文件: {
     create: '新建连接',
     add: '临时终端',
+    reopen: '恢复最近关闭的标签',
     migrate: '从本机旧版迁移',
     supercom: '从 SuperCom 导入',
     legacyBackup: '导入旧版备份目录',
@@ -33,6 +34,8 @@ const menus = {
     commands: '预设命令'
   },
   工具: {
+    lab: '调试台',
+    palette: '命令与历史  Ctrl+Shift+P',
     settings: '设置',
     shortcuts: '快捷键',
     ...(/Mac/.test(navigator.platform) ? { enableCx: '启用终端命令 cx…' } : {}),
@@ -48,6 +51,7 @@ const menus = {
     toggleMode: '串口日志 / 终端模式',
     toggleBottom: '切换底部面板',
     toggleSidebar: '切换侧栏',
+    focusOther: '切换分屏焦点',
     row: '左右分屏',
     column: '上下分屏'
   },
@@ -55,8 +59,6 @@ const menus = {
 }
 const active = ref('')
 const requiresTab = new Set([
-  'row',
-  'column',
   'showFind',
   'font',
   'fontSize',
@@ -193,7 +195,10 @@ onBeforeUnmount(() => {
           :key="key"
           role="menuitem"
           :data-action="key"
-          :disabled="!hasTabs && requiresTab.has(key)"
+          :disabled="
+            (key === 'reopen' && !canReopen) || (key === 'focusOther' && !isSplit) ||
+            !hasTabs && (requiresTab.has(key) || (!isSplit && ['row', 'column'].includes(key)))
+          "
           @click="choose(key)"
         >
           <span>{{

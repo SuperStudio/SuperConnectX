@@ -4,7 +4,7 @@ import { portLabel, portsMonitor } from './serialPorts'
 import { stateText } from './connectionState'
 import { shortcutStore } from './shortcuts'
 import { maxSessions, workspaceState } from './workspaceState'
-import { sleep } from './wait'
+import { deadlineAfter, sleep, waitUntil } from './wait'
 
 export async function runWorkspaceSmoke(ctx) {
   const {
@@ -115,9 +115,22 @@ export async function runWorkspaceSmoke(ctx) {
   await nextTick()
   if (tabs.value.length !== 2) throw Error('快捷键新建标签失败')
   const first = panels.get(tabs.value[0].key)
+  // 单独 click 无法复现关闭按钮的 mousedown 冒泡导致先切页的问题。
+  const secondKey = selected.value
+  add(false)
+  await nextTick()
+  const tabButton = (id) => document.querySelector('[data-tab-id="' + id + '"]')
+  const closeButton = tabButton(tabs.value.at(-1).id).querySelector('.tab-action-btn')
+  closeButton.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+  if (selected.value !== secondKey) throw Error('按下后台关闭按钮切换了当前页')
+  closeButton.click()
+  await nextTick()
+  if (selected.value !== secondKey || tabs.value.length !== 2)
+    throw Error('关闭后台标签抢走了活动页')
+  await replayPaneDrag(ctx, tabButton, shortcutEvent)
   const tab = document.querySelector('[data-tab-id]')
   const { clickMenu, chooseNativeItem } = await import('./replay')
-  await clickMenu(tab, 'pin', ['close', 'moveToLast', 'splitToNewPanel'], 'contextmenu')
+  await clickMenu(tab, 'pin', ['close', 'moveToLast', 'splitToNewPanel', 'appearance'], 'contextmenu')
   await nextTick()
   if (!fixed.value.has(tabs.value[0].id)) throw Error('标签固定失败')
   select(tabs.value[0].key)
@@ -157,7 +170,8 @@ export async function runWorkspaceSmoke(ctx) {
   if (divider.getAttribute('aria-valuenow') !== '55') throw Error('分屏比例按键无效')
   const firstPanel = document.querySelector('[data-panel-key="' + pinned.value + '"]')
   // 标题菜单移走焦点后仍应只修改固定面板。快捷键可恢复默认值。
-  const otherPanel = panels.get(selected.value)
+  const otherKey = selected.value
+  const otherPanel = panels.get(otherKey)
   const otherSize = otherPanel.snapshot().fontSize
   firstPanel.dispatchEvent(new Event('pointerdown', { bubbles: true }))
   const editMenu = document.querySelector('[data-menu="编辑"]')
@@ -167,6 +181,16 @@ export async function runWorkspaceSmoke(ctx) {
   await nextTick()
   if (firstPanel.dataset.fontSize !== '18' || otherPanel.snapshot().fontSize !== otherSize)
     throw Error('分屏字号菜单修改了错误的终端')
+  const beforeWrap = first.snapshot().wrap
+  const otherWrap = otherPanel.snapshot().wrap
+  await clickMenu(editMenu, 'toggleWrap')
+  await nextTick()
+  if (first.snapshot().wrap === beforeWrap || otherPanel.snapshot().wrap !== otherWrap)
+    throw Error('分屏菜单换行串到另一侧')
+  window.dispatchEvent(await shortcutEvent('Terminal:toggleWordWrap'))
+  await nextTick()
+  if (first.snapshot().wrap !== beforeWrap || otherPanel.snapshot().wrap !== otherWrap)
+    throw Error('分屏换行快捷键未跟随操作侧')
   window.dispatchEvent(await shortcutEvent('Terminal:zoomReset'))
   await nextTick()
   if (firstPanel.dataset.fontSize !== '14' || otherPanel.snapshot().fontSize !== otherSize)
@@ -236,9 +260,11 @@ export async function runWorkspaceSmoke(ctx) {
   if (Math.abs(resetBars[0].height - 320) < 1) throw Error('分屏底栏双击未重置高度')
   split('column')
   await nextTick()
-  if (getComputedStyle(document.querySelector('.panes')).flexDirection !== 'column')
-    throw Error('上下分屏失败')
+  const lower = document.querySelector('[data-panel-key="' + otherKey + '"]')
+  if (lower.getBoundingClientRect().top < firstPanel.getBoundingClientRect().bottom + 32)
+    throw Error('上下分屏未给第二栏留出标签高度')
   await assertSplitBottomAligned('上下')
+  lower.dispatchEvent(new Event('pointerdown', { bubbles: true }))
   split('column')
   await nextTick()
   if (pinned.value !== null || first !== panels.get(tabs.value[0].key))
@@ -460,6 +486,16 @@ export async function runWorkspaceSmoke(ctx) {
     if (performance.now() > until) throw Error('侧栏回环启动失败')
     await invoke('profiles', { change: { action: 'list' } })
   }
+  await nextTick()
+  const recent = document.querySelector('.frequent')
+  const favorite = recent?.querySelector('button[aria-label="收藏"]')
+  if (!favorite || !recent.textContent.includes(test.label)) throw Error('最近连接未同步')
+  favorite.click()
+  await nextTick()
+  if (!recent.querySelector('button[aria-label="取消收藏"]')) throw Error('设备收藏未保留')
+  recent.querySelector('button[title="置顶"]').click()
+  await nextTick()
+  if (!recent.querySelector('button[title="取消置顶"]')) throw Error('设备置顶未保留')
   await panels.get(selected.value).toggle()
   // 走真实的编辑弹窗和提交事件，确认 Rust 落盘后才检查筛选结果。
   await sidebar.value.edit(test)
@@ -510,6 +546,8 @@ export async function runWorkspaceSmoke(ctx) {
   split('row')
   showTool('doc')
   await nextTick()
+  tabs.value[0].nickname = '调试设备'
+  tabs.value[0].color = '#17977a'
   const saved = JSON.stringify(snapshot())
   fixed.value.clear()
   for (const tab of [...tabs.value]) await remove(tab)
@@ -518,15 +556,448 @@ export async function runWorkspaceSmoke(ctx) {
   await nextTick()
   if (
     selected.value !== 'doc' ||
-    pinned.value !== tabs.value[0].key ||
+    pinned.value !== tabs.value[1].key ||
+    !tabs.value[1].secondary ||
+    !document.querySelector('.tool-pane[data-pane="panel-0"]')?.getClientRects().length ||
     ratio.value !== 0.55 ||
     !fixed.value.has(tabs.value[0].id) ||
-    panels.get(pinned.value).snapshot().fontSize !== 15 ||
+    tabs.value[0].nickname !== '调试设备' || tabs.value[0].color !== '#17977a' ||
+    panels.get(tabs.value[0].key).snapshot().fontSize !== 15 ||
     tabs.value.some((t) => t.session || t.locked)
   )
     throw Error('离线工作区恢复失败')
   await remove(tabs.value.at(-1))
   await nextTick()
-  if (selected.value !== tabs.value[1].key) throw Error('工具关闭后未返回原活动标签')
+  if (selected.value !== tabs.value[0].key || pinned.value !== tabs.value[1].key)
+    throw Error('关闭工具页没有恢复同栏终端或影响了另一栏')
   return true
+}
+
+// 复用真实回环与菜单，验证从 UI 到共享核心的往返以及离线预演不产生写入。
+// 后台 WebView 可以一直不派发动画帧，Vue 的确认框因此停在 enter-from 或 leave-from。
+// 测试期间保留原生帧调度，用计时器给未收到帧的回调补一次机会。两条路径只执行一次，
+// 仍要等真实遮罩消失并检查后续菜单命中，不能手动移除弹层。
+async function withDialogFrames(action) {
+  const request = window.requestAnimationFrame
+  const cancel = window.cancelAnimationFrame
+  const pending = new Map()
+  const release = (id) => {
+    cancel.call(window, id)
+    clearTimeout(pending.get(id))
+    pending.delete(id)
+  }
+  window.requestAnimationFrame = (callback) => {
+    const run = (time) => {
+      if (!pending.has(id)) return
+      release(id)
+      callback(time)
+    }
+    const id = request.call(window, run)
+    pending.set(
+      id,
+      setTimeout(() => run(performance.now()), 32)
+    )
+    return id
+  }
+  window.cancelAnimationFrame = release
+  try {
+    await action()
+  } finally {
+    window.requestAnimationFrame = request
+    window.cancelAnimationFrame = cancel
+  }
+}
+
+async function replayLab({ openLab, invoke, nextTick, session, original, terminal, clickMenu }) {
+  openLab('监视')
+  await waitUntil(() => document.querySelector('.lab .targets input'), deadlineAfter(6000), {
+    message: '调试台目标未挂载'
+  })
+  const lab = document.querySelector('.lab')
+  const checkbox = lab.querySelector('.targets input')
+  if (!checkbox.checked) checkbox.click()
+  await nextTick()
+  lab.querySelector('button.primary').click()
+  await waitUntil(
+    () => lab.querySelector('header').textContent.includes('停止监视'),
+    deadlineAfter(3000)
+  )
+  const [packet] = await invoke('lab_tool', {
+    request: {
+      action: 'prepare',
+      encoding: 'utf8',
+      variables: [],
+      steps: [{ send: 'temp=42', expect: 'temp=42' }]
+    }
+  })
+  await invoke('lab_feed', { id: session, action: 'capture' })
+  const verdict = await invoke('lab_step', { id: session, packet: { ...packet, keepReply: true } })
+  if (verdict.status !== 'passed' || !verdict.reply?.includes('temp=42'))
+    throw Error('调试台回环等待应答失败')
+  const data = await invoke('lab_feed', { id: session, action: 'finish' })
+  const generated = await invoke('lab_tool', {
+    request: { action: 'recording', data, script: true }
+  })
+  if (
+    data.frames.length !== 2 ||
+    !data.frames[0].tx ||
+    data.frames[1].tx ||
+    generated[0]?.send !== '74 65 6D 70 3D 34 32 0D 0A'
+  )
+    throw Error('抓包转脚本字节不符')
+  await waitUntil(
+    () => lab.querySelector('.scope')?.textContent.includes('当前 42'),
+    deadlineAfter(5000),
+    { message: '调试台回环曲线未更新' }
+  )
+  lab.querySelector('header button').click()
+  await nextTick()
+  const press = (name) => {
+    const button = [...lab.querySelectorAll('button')].find((b) => b.textContent.trim() === name)
+    if (!button || button.disabled) throw Error('调试台按钮不可用 ' + name)
+    button.click()
+  }
+  await waitUntil(() => original.tx > 0, deadlineAfter(3000), { message: '回环未收到写回执' })
+  const sentBytes = original.tx
+  press('模拟')
+  await nextTick()
+  press('启动模拟器')
+  await waitUntil(() => lab.querySelector('.simulator-address'), deadlineAfter(4000), {
+    message: '本机模拟器未启动'
+  })
+  const port = Number(lab.querySelector('.simulator-address').textContent.split(':')[1])
+  // 测试窗口只允许连父进程指定的端口。这里检查实际监听状态，动态端口的 TCP 收发由 MockHost 原生用例覆盖。
+  const hostStatus = () => invoke('lab_tool', { request: { action: 'simulator', op: 'status' } })
+  if (!port || (await hostStatus()) !== port) throw Error('模拟器地址与实际监听端口不一致')
+  press('停止模拟器')
+  await waitUntil(() => !lab.querySelector('.simulator-address'), deadlineAfter(4000))
+  if ((await hostStatus()) !== null) throw Error('模拟器未释放监听')
+  press('抓包')
+  await nextTick()
+  press('开始抓包')
+  await waitUntil(
+    () => lab.querySelector('header').textContent.includes('抓包中'),
+    deadlineAfter(4000)
+  )
+  const response = await invoke('lab_step', { id: session, packet })
+  if (response.status !== 'passed' || response.reply) throw Error('回环应答或默认隐私设置错误')
+  press('停止抓包')
+  await waitUntil(() => lab.querySelectorAll('.lab-block').length === 2, deadlineAfter(4000), {
+    message: '未展示双向抓包'
+  })
+  press('转为脚本')
+  await waitUntil(
+    () => lab.querySelector('.lab-step input')?.value === generated[0].send,
+    deadlineAfter(4000),
+    { message: '录制内容未转到脚本编辑器' }
+  )
+  // 生成的脚本是原始 HEX，恢复普通文本步骤以继续核对默认行尾。
+  const hex = lab.querySelector('.lab-step input[type=checkbox]')
+  if (!hex.checked) throw Error('录制步骤应保留原始字节')
+  hex.click()
+  const ending = lab.querySelector('.lab-step select')
+  ending.selectedIndex = 0
+  ending.dispatchEvent(new Event('change', { bubbles: true }))
+  await nextTick()
+  await waitUntil(() => original.tx > sentBytes, deadlineAfter(3000), {
+    message: '没有收到录制用发送回执'
+  })
+  const recordedBytes = original.tx
+  press('脚本')
+  await nextTick()
+  const step = lab.querySelector('.lab-step input')
+  step.value = 'AT'
+  step.dispatchEvent(new Event('input', { bubbles: true }))
+  await nextTick()
+  press('预演')
+  await waitUntil(
+    () => lab.querySelector('pre')?.textContent.includes('4 B'),
+    deadlineAfter(3000),
+    { message: '脚本预演未包含 CRLF' }
+  )
+  press('报文')
+  await nextTick()
+  press('生成 / 解析')
+  await waitUntil(() => lab.textContent.includes('01 03 00 00 00 02 C4 0B'), deadlineAfter(3000), {
+    message: 'Modbus 生成的请求错误'
+  })
+  const offline = await invoke('lab_tool', {
+    request: {
+      action: 'trace',
+      files: ['[12:01:00] OK', '[12:02:00] OK'],
+      compare: true,
+      ignoreTime: true
+    }
+  })
+  if (offline.length || original.tx !== recordedBytes) throw Error('离线对比错误或发生写入')
+  press('脚本')
+  await nextTick()
+  lab.querySelector('[aria-label="定时压测"]').click()
+  lab.querySelector('[aria-label="报告包含应答"]').click()
+  await nextTick()
+  const fill = (selector, value) => {
+    const field = lab.querySelector(selector)
+    field.value = value
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  press('24 小时')
+  await nextTick()
+  const duration = '[aria-label="压测时长（秒）"]'
+  if (lab.querySelector(duration).value !== '86400') throw Error('24 小时压测快捷设置错误')
+  fill(duration, '1')
+  fill('[placeholder^="完整成功行"]', 'AT')
+  await nextTick()
+  await withDialogFrames(async () => {
+    press('开始压测')
+    const confirm = () => document.querySelector('.el-message-box__btns .el-button--primary')
+    await waitUntil(
+      () => confirm()?.getClientRects().length && !confirm().closest('.fade-in-linear-enter-from'),
+      deadlineAfter(4000),
+      { message: '压测没有要求确认' }
+    )
+    if (
+      original.tx !== recordedBytes ||
+      !confirm().closest('.el-message-box').textContent.includes('压测 1 秒')
+    )
+      throw Error('未确认即发送或时长错误')
+    confirm().click()
+    await waitUntil(() => !confirm()?.getClientRects().length, deadlineAfter(5000), {
+      message: () => '压测确认框未退出 ' + confirm()?.closest('.el-overlay')?.className
+    })
+  })
+  await waitUntil(
+    () => lab.querySelector('details .lab-line')?.textContent.includes('AT'),
+    deadlineAfter(6000),
+    { message: '定时压测未结束或漏掉应答' }
+  )
+  if (!lab.textContent.includes('成功 100%') || !lab.textContent.includes('P95'))
+    throw Error('压测统计结果错误')
+  await waitUntil(() => original.tx === recordedBytes + 4, deadlineAfter(3000), {
+    message: '到期后仍在下发或发送字节错误'
+  })
+  lab.querySelector('header button:last-child').click()
+  await nextTick()
+  if (lab.offsetWidth || lab.querySelector('header').textContent.includes('停止监视'))
+    throw Error('收起或停止监视失败')
+  await waitUntil(() => original.rx > 0, deadlineAfter(3000), { message: '回环未渲染接收计数' })
+  await clickMenu(
+    terminal.querySelector('canvas'),
+    'all',
+    ['copy', 'paste', 'clear'],
+    'contextmenu'
+  )
+  let copied = ''
+  const copy = new Event('copy', { bubbles: true, cancelable: true })
+  Object.defineProperty(copy, 'clipboardData', {
+    value: {
+      setData: (_, value) => {
+        copied = value
+      }
+    }
+  })
+  terminal.querySelector('.keyboard').dispatchEvent(copy)
+  if (!copied.includes('temp=42')) throw Error('右键全选未包含回环文本')
+  terminal
+    .querySelector('.keyboard')
+    .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+}
+
+// 隐藏窗口没有系统拖动会话。只替代 DataTransfer，仍通过真实标签、工作区和 Vue 事件链移动。
+async function replayPaneDrag({ tabs, panels, selected, add, nextTick, invoke, openLab }, tabButton, shortcutEvent) {
+  const [left, right] = tabs.value
+  const original = panels.get(right.key)
+  await original.toggle()
+  await nextTick()
+  const session = right.session
+  if (!session) throw Error('拖放测试未建立回环连接')
+  const workspace = document.querySelector('.panes')
+  const fileDrop = new Event('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(fileDrop, 'dataTransfer', { value: { types: ['Files'] } })
+  workspace.dispatchEvent(fileDrop)
+  if (!fileDrop.defaultPrevented) throw Error('外部文件可能覆盖当前工作区')
+  const drag = async (tab, target) => {
+    const source = tabButton(tab.id)
+    const data = new Map()
+    const transfer = {
+      types: [],
+      setData(type, value) {
+        data.set(type, value)
+        this.types.push(type)
+      },
+      getData: (type) => data.get(type),
+      setDragImage() {}
+    }
+    const fire = (element, type) => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: target.getBoundingClientRect().right - 8
+      })
+      Object.defineProperty(event, 'dataTransfer', { value: transfer })
+      element.dispatchEvent(event)
+    }
+    fire(source, 'mousedown')
+    fire(source, 'dragstart')
+    fire(target, 'dragover')
+    await nextTick()
+    if (!workspace.querySelector('.split-drop-zone')) throw Error('缺少分屏拖动提示')
+    fire(target, 'drop')
+    fire(source, 'dragend')
+    await nextTick()
+    if (workspace.querySelector('.split-drop-zone')) throw Error('放下后仍有分屏提示')
+  }
+  const panel = (tab) => document.querySelector('[data-panel-key="' + tab.key + '"]')
+  // 用真实菜单回调选择全屏，不读写系统剪贴板。切换后会话 ID 和画布实例保持不变。
+  const { clickMenu } = await import('./replay')
+  for (const [key, target] of [['1',left],['2',right]]) {
+    window.dispatchEvent(new KeyboardEvent('keydown',{key,ctrlKey:true,cancelable:true}))
+    await nextTick()
+    if (selected.value !== target.key) throw Error('数字快捷键未选中第 ' + key + ' 个标签')
+  }
+  await replayLab({ openLab, invoke, nextTick, session, original, terminal: panel(right), clickMenu })
+  await drag(right, panel(right))
+  if (workspace.querySelectorAll('.tabs-nav').length !== 2 || !right.secondary)
+    throw Error('向右拖动未生成独立标签栏')
+  // 只改网格可见性，最大化往返和 F6 切焦点都不能重建或重连。
+  const twice = (target) => target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  twice(tabButton(right.id))
+  await nextTick()
+  if (panel(left).getClientRects().length || workspace.querySelector('.pane-divider') ||
+      panel(right).clientWidth < workspace.clientWidth - 2) throw Error('双击标签没有最大化右栏')
+  twice(tabButton(right.id))
+  await nextTick()
+  window.dispatchEvent(await shortcutEvent('Tab:focusOther'))
+  await nextTick()
+  if (selected.value !== left.key || !panel(left).getClientRects().length) throw Error('F6 没有切到另一栏')
+  window.dispatchEvent(await shortcutEvent('Tab:focusOther'))
+  await nextTick()
+  if (document.activeElement !== panel(right).querySelector('.keyboard') || session !== right.session)
+    throw Error('换栏未恢复原会话键盘焦点')
+  twice(tabButton(right.id).closest('.tabs-nav'))
+  await nextTick()
+  const temporary = tabs.value.at(-1)
+  if (temporary === right || !temporary.secondary) throw Error('双击空白未在当前栏新建')
+  const middle = (tab) => tabButton(tab.id).dispatchEvent(new MouseEvent('mouseup', { bubbles:true, button:1 }))
+  middle(temporary)
+  await nextTick()
+  if (tabs.value.includes(temporary)) throw Error('中键关闭失败')
+  window.dispatchEvent(await shortcutEvent('Tab:reopen'))
+  await nextTick()
+  const reopened = tabs.value.at(-1)
+  if (!reopened.secondary || reopened.key === temporary.key || reopened === right || reopened.session)
+    throw Error('最近关闭的标签未按原栏离线恢复')
+  middle(reopened)
+  await nextTick()
+  // Ctrl+Tab 换栏时原终端仍然可见，不能继续把用户接下来的按键发往它。
+  tabButton(right.id).click()
+  await nextTick()
+  const keyboard = panel(right).querySelector('.keyboard')
+  keyboard.focus()
+  if (document.activeElement !== keyboard) throw Error('回环终端未取得键盘焦点')
+  keyboard.dispatchEvent(await shortcutEvent('Tab:prev'))
+  await nextTick()
+  if (selected.value !== left.key || document.activeElement === keyboard)
+    throw Error('跨栏切页后原终端仍占用键盘')
+  await replayCommandTabs({ left, right, panel, tabButton, drag, nextTick, selected, shortcutEvent })
+  add()
+  await nextTick()
+  const extra = tabs.value.at(-1)
+  await drag(extra, panel(right))
+  if (
+    !extra.secondary ||
+    !panel(extra).getClientRects().length ||
+    panel(right).getClientRects().length
+  )
+    throw Error('跨栏移动后目标侧未切页')
+  tabButton(right.id).click()
+  await nextTick()
+  if (selected.value !== right.key || !panel(left).getClientRects().length)
+    throw Error('切换右侧标签影响了左侧')
+  await clickMenu(tabButton(right.id), 'closeOther', ['disconnectAll'], 'contextmenu')
+  await nextTick()
+  if (tabs.value.includes(extra) || !tabs.value.includes(left))
+    throw Error('分屏关闭其他标签范围错误')
+  await drag(right, panel(left))
+  if (
+    workspace.querySelectorAll('.tabs-nav').length !== 1 ||
+    panels.get(right.key) !== original ||
+    right.session !== session
+  )
+    throw Error('拖回最后一页未合并或重建了终端')
+  await original.toggle()
+  await nextTick()
+  // 收窄标签栏后切到末页，不应滚动整个工作区。触控板的横向滚动也要生效。
+  const header = workspace.querySelector('.tabs-header')
+  header.style.width = '140px'
+  tabButton(left.id).click()
+  await nextTick()
+  tabButton(right.id).click()
+  await nextTick()
+  if (tabButton(right.id).getBoundingClientRect().right > header.getBoundingClientRect().right + 1)
+    throw Error('窄栏切换后当前标签仍在可视区域外')
+  const before = header.scrollLeft
+  header.dispatchEvent(new WheelEvent('wheel', { deltaX: -35, cancelable: true }))
+  if (header.scrollLeft >= before) throw Error('标签栏未响应横向滚动')
+  header.style.width = ''
+}
+
+// 两栏共用命令库。回环没有分组，串口有前面导入的测试组，借此识别协议或实例串用。
+async function replayCommandTabs({ left, right, panel, tabButton, drag, nextTick, selected, shortcutEvent }) {
+  const loop = { id: 'commands-loop', key: 'commands-loop' }
+  const com = { id: 'commands', key: 'commands' }
+  const picker = (tab) => panel(tab)?.querySelector('select[aria-label="命令协议"]')
+  const change = async (tab, protocol) => {
+    const field = picker(tab)
+    field.value = protocol
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+    await nextTick()
+  }
+  panel(right).querySelector('.edit-commands-btn').click()
+  await waitUntil(() => picker(loop), deadlineAfter(4000), { message: '底栏未打开回环命令页' })
+  const search = panel(loop).querySelector('.sidebar-search input')
+  search.value = '回环筛选'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await nextTick()
+  await change(loop, 'com')
+  await waitUntil(() => panel(com)?.querySelector('.group-name'), deadlineAfter(4000), {
+    message: '切换协议未打开串口测试组'
+  })
+  await drag(com, panel(right))
+  if (!panel(left).getClientRects().length || picker(com).value !== 'com')
+    throw Error('移走命令页后未恢复原栏终端')
+  tabButton(left.id).click()
+  await nextTick()
+  window.dispatchEvent(await shortcutEvent('CommandEditor:open'))
+  await nextTick()
+  if (
+    selected.value !== loop.key ||
+    !panel(com).getClientRects().length ||
+    !panel(loop).getClientRects().length ||
+    !search.isConnected ||
+    search.value !== '回环筛选' ||
+    picker(loop).value !== 'loop'
+  )
+    throw Error('命令快捷键未复用原页或覆盖了另一栏')
+  await change(loop, 'com')
+  if (
+    selected.value !== com.key ||
+    picker(loop).value !== 'loop' ||
+    picker(com).value !== 'com' ||
+    document.querySelectorAll('.command-editor').length !== 2
+  )
+    throw Error('目标协议已在另一栏打开时选择框与表格不一致')
+  const { checkSelectLists } = await import('./replaySerial')
+  checkSelectLists(panel(com))
+  // 模拟极窄分屏，按钮应换行且仍在面板内。
+  panel(com).style.maxWidth = '330px'
+  const toolbar = panel(com).querySelector('.command-editor .toolbar')
+  if (toolbar.scrollWidth > toolbar.clientWidth + 1)
+    throw Error('窄栏命令表操作按钮被裁切')
+  panel(com).style.maxWidth = ''
+  for (const tab of [loop, com]) {
+    tabButton(tab.id).querySelector('.tab-action-btn').click()
+    await nextTick()
+  }
+  if (!panel(left).getClientRects().length || !panel(right).getClientRects().length)
+    throw Error('关闭命令编辑器没有恢复两栏终端')
 }

@@ -3,9 +3,12 @@
  */
 import { ref, type Ref } from 'vue'
 import Sortable from 'sortablejs'
+import { createSerialQueue } from '../../../../shared/async'
 import type { CommandEmit, CommandStorage, PresetCommand } from './commandEditorTypes'
 
 export interface CommandSortableEvent {
+  item?: HTMLElement
+  from?: HTMLElement
   oldIndex?: number
   newIndex?: number
 }
@@ -35,6 +38,7 @@ export interface UseCommandSortableOptions {
   getTableContainer: () => HTMLElement | null
   /** 持久化失败后按存储回读，使界面回退到已落库顺序。 */
   reloadCommands?: () => Promise<void>
+  saveOrder?: (rows: PresetCommand[]) => Promise<void>
   /** 单测注入假 Sortable；运行时使用真实 sortablejs。 */
   SortableImpl?: CommandSortableFactory
 }
@@ -62,24 +66,44 @@ export function useCommandSortable(options: UseCommandSortableOptions) {
   let disposed = false
   // 多次拖拽可能重叠；仅最后一次拖拽结果的持久化和回写允许生效。
   let reorderSeq = 0
+  const writes = createSerialQueue()
 
   const handleDragEnd = async (event: CommandSortableEvent): Promise<void> => {
     if (disposed) return
-    const list = reorderCommandList(commands.value, event.oldIndex, event.newIndex)
+    const source = commands.value
+    const list = reorderCommandList(source, event.oldIndex, event.newIndex)
     if (!list) return
 
+    // Sortable 已移动真实节点，先复位再交给 Vue 按 row-key 更新，避免二次移动。
+    if (event.item && event.from && event.oldIndex !== undefined) {
+      event.item.remove()
+      event.from.insertBefore(event.item, event.from.children[event.oldIndex] ?? null)
+    }
+    if (options.saveOrder) return options.saveOrder(list)
     // 重新分配 seqNum
     const updates = list.map((cmd, index) => ({ ...cmd, seqNum: index + 1 }))
     const requestId = ++reorderSeq
+    // 切组和重载会替换整张列表。旧组的排序仍要写完，但成功回写和失败回读都不能动新表。
+    const replace = storage.replaceGroupCommands
+    // 独立使用控制器时也要先反映拖动结果，让后续手势以屏幕上的顺序为准。
+    if (replace) commands.value = updates
+    const displayed = replace ? commands.value : source
+    const isCurrent = () => !disposed && requestId === reorderSeq && commands.value === displayed
     try {
-      for (const update of updates) await storage.updatePresetCommand(update)
-      if (disposed || requestId !== reorderSeq) return
+      if (replace) {
+        const expected = source.map(row => ({ ...row }))
+        await writes.run(() => replace(updates[0].groupId, expected, updates))
+      } else {
+        for (const update of updates) await storage.updatePresetCommand(update)
+      }
+      if (!isCurrent()) return
       commands.value = updates
       emit('presetCommandsChanged', connectionType(), getTableContainer())
     } catch (error) {
       console.error('Failed to reorder commands:', error)
-      if (disposed || requestId !== reorderSeq) return
-      // 拖拽落库中途失败：部分 seqNum 可能已写入，丢弃本次内存顺序并按存储回读回退，且不广播变更。
+      if (!isCurrent()) return
+      // 旧存储可能已写入部分序号，新存储也可能检测到外部更新；均以回读为准。
+      if (replace) commands.value = source
       try {
         await reloadCommands?.()
       } catch (reloadError) {

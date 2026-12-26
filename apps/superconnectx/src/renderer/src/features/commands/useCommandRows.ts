@@ -2,6 +2,7 @@
  * 命令编辑器右侧命令表格：加载与选区恢复、行 CRUD、选项联动、滚动定位。
  */
 import { nextTick, ref, type Ref } from 'vue'
+import { useCommandChanges } from './useCommandChanges'
 import { saveProtocolValue, getProtocolValue, CURRENT_COMMAND_ID_KEY } from './commandEditorSettings'
 import type {
   CommandConfirm,
@@ -62,32 +63,36 @@ export function useCommandRows(options: UseCommandRowsOptions) {
 
   const clearCommands = () => {
     loadSeq++
-    // 保持原删除分组路径的行为：只清空列表，选区由后续 loadCommands 恢复或保留。
+    changes.reset(null, [])
     commands.value = []
+    currentRow.value = null
   }
 
   const loadCommands = async (): Promise<void> => {
-    const requestId = ++loadSeq
     const groupId = selectedGroupId.value
-    if (!groupId) {
-      commands.value = []
-      currentRow.value = null
-      return
-    }
+    if (!groupId) return clearCommands()
+    // 切组时同步移除旧行。读取失败或尚未返回时，插入按钮不能继续使用旧组的序号。
+    if ((commands.value[0] ?? currentRow.value)?.groupId !== groupId) clearCommands()
+    const requestId = ++loadSeq
     try {
+      const saving = changes.pendingFor(groupId)
+      if (saving) await saving
       const allCommands = await storage.getPresetCommands()
       // 晚到的旧分组结果不能覆盖新分组的列表。
       if (disposed || requestId !== loadSeq) return
       commands.value = allCommands
         .filter((cmd) => cmd.groupId === groupId)
         .sort((a, b) => (a.seqNum ?? 999) - (b.seqNum ?? 999))
+      changes.reset(groupId, commands.value)
+      // 同组重载会生成新对象。按 ID 重新绑定，已删除的选中行不能悬留。
+      currentRow.value = commands.value.find((cmd) => cmd.id === currentRow.value?.id) ?? null
 
       // 尝试恢复上次选中的命令（按协议类型）
       try {
         const appSettings = await storage.getAppSettings()
         if (disposed || requestId !== loadSeq) return
         const savedCmdId = getProtocolValue(appSettings, CURRENT_COMMAND_ID_KEY, connectionType())
-        if (savedCmdId != null) {
+        if (!currentRow.value && savedCmdId != null) {
           const found = commands.value.find((cmd) => cmd.id === savedCmdId)
           if (found) currentRow.value = found
         }
@@ -98,6 +103,7 @@ export function useCommandRows(options: UseCommandRowsOptions) {
       // 初始化拖拽排序（等待 DOM 更新）
       await waitNextTick()
       if (disposed || requestId !== loadSeq) return
+      getTableRef()?.setCurrentRow(currentRow.value ?? undefined)
       options.initSortable?.()
     } catch (error) {
       if (!disposed) console.error('Failed to load commands:', error)
@@ -131,6 +137,7 @@ export function useCommandRows(options: UseCommandRowsOptions) {
     }
   }
 
+  const changes = useCommandChanges(options, commands, currentRow, scrollToCommand)
   const tableRowClassName = ({ rowIndex }: { rowIndex: number }) => {
     return rowIndex % 2 === 1 ? 'stripe-row' : ''
   }
@@ -141,6 +148,12 @@ export function useCommandRows(options: UseCommandRowsOptions) {
   }
 
   const updateCommand = async (row: PresetCommand) => {
+    if (storage.replaceGroupCommands) {
+      // 数字框清空时 Element Plus 会给出 null，保持落盘类型合法。
+      row.seqNum ??= commands.value.indexOf(row) + 1
+      row.delay ??= 0
+      return changes.saveChanges()
+    }
     try {
       await storage.updatePresetCommand({ ...row })
       // 通知其他组件刷新命令列表
@@ -151,43 +164,55 @@ export function useCommandRows(options: UseCommandRowsOptions) {
   }
 
   const changeOption = (row: PresetCommand, key: CommandOptionKey, event: Event) => {
+    // 老预设可能没有独立的换行字段。切换格式前记住原复选框状态，否则默认值会跟着新格式反转。
+    if (key === 'hexMode') row.appendNewline ??= !row.hexMode
     row[key] = (event.target as HTMLInputElement).checked
     row.hexMode ??= false
-    if (key === 'hexMode') row.appendNewline = !row.hexMode
     if (!row.hexMode) row.appendCrc = false
     void updateCommand(row)
   }
 
+  // 点击时锁定目标组 → 完成原组写入 → 仍在原组才刷新和定位。
+  // 调序需要逐条等待，期间允许切组，不能把空白行追加到后来选中的组。
+  const createCommand = async (groupId: number, seqNum: number) => {
+    const blank = {
+      name: '',
+      command: '',
+      hexMode: false,
+      appendNewline: true,
+      appendCrc: false,
+      delay: 0,
+      seqNum,
+      groupId
+    }
+    if (storage.replaceGroupCommands) return changes.insert([{ ...blank, id: 0 }], seqNum - 1)
+    const created = await storage.addPresetCommand(blank)
+    if (disposed || selectedGroupId.value !== groupId) return
+    await loadCommands()
+    if (disposed || selectedGroupId.value !== groupId) return
+    if (created?.id != null) await scrollToCommand(created.id)
+    emit('presetCommandsChanged', connectionType(), getTableContainer())
+  }
+
   const addCommand = async () => {
     if (!selectedGroupId.value) return
-
     try {
-      const seqNum = commands.value.length + 1
-      const newCommand = await storage.addPresetCommand({
-        name: '',
-        command: '',
-        hexMode: false,
-        appendNewline: true,
-        appendCrc: false,
-        delay: 0,
-        seqNum: seqNum,
-        groupId: selectedGroupId.value
-      })
-      // 立即刷新表格，获取数据库中的真实数据
-      await loadCommands()
-      if (newCommand?.id != null) await scrollToCommand(newCommand.id)
-      // 通知其他组件刷新命令列表
-      emit('presetCommandsChanged', connectionType(), getTableContainer())
+      await createCommand(selectedGroupId.value, commands.value.length + 1)
     } catch (error) {
       console.error('Failed to add command:', error)
     }
   }
 
   const insertCommandAbove = async () => {
-    if (!currentRow.value || !selectedGroupId.value) return
+    const groupId = selectedGroupId.value
+    if (!groupId || currentRow.value?.groupId !== groupId) return
+    // 排序后表格中的对象和序号可能已经变化，必须在当前列表中找到选中行。
+    const target = commands.value.find((cmd) => cmd.id === currentRow.value?.id)
+    if (!target) return
+    if (storage.replaceGroupCommands) return createCommand(groupId, commands.value.indexOf(target) + 1)
 
     try {
-      const insertSeq = currentRow.value.seqNum
+      const insertSeq = target.seqNum
 
       // 把被插入位置及之后的命令序号+1
       for (const cmd of commands.value) {
@@ -196,36 +221,28 @@ export function useCommandRows(options: UseCommandRowsOptions) {
         }
       }
 
-      const newCommand = await storage.addPresetCommand({
-        name: '',
-        command: '',
-        hexMode: false,
-        appendNewline: true,
-        appendCrc: false,
-        delay: 0,
-        seqNum: insertSeq,
-        groupId: selectedGroupId.value
-      })
-
-      // 重新加载命令列表
-      await loadCommands()
-      if (newCommand?.id != null) await scrollToCommand(newCommand.id)
-      // 通知其他组件刷新命令列表
-      emit('presetCommandsChanged', connectionType(), getTableContainer())
+      await createCommand(groupId, insertSeq)
     } catch (error) {
       console.error('Failed to insert command:', error)
     }
   }
 
-  const deleteCommand = async (command: PresetCommand) => {
+  const deleteRows = async (ids: Set<number>, prompt: string) => {
+    const group = selectedGroupId.value
+    if (!ids.size || !group) return
     try {
-      await confirm(t('commandEditor.confirmDeleteCommand', { name: command.name }), t('common.warning'), {
+      await confirm(prompt, t('common.warning'), {
         confirmButtonText: t('common.confirm'),
         cancelButtonText: t('common.cancel'),
         type: 'warning',
         cancelButtonClass: 'el-button--danger'
       })
-      await storage.deletePresetCommand(command.id)
+      if (storage.replaceGroupCommands) {
+        if (!disposed && selectedGroupId.value === group) await changes.removeRows(ids)
+        return
+      }
+      await storage.deletePresetCommand([...ids][0])
+      if (disposed || selectedGroupId.value !== group) return
       await loadCommands()
       // 通知其他组件刷新命令列表
       emit('presetCommandsChanged', connectionType(), getTableContainer())
@@ -237,12 +254,20 @@ export function useCommandRows(options: UseCommandRowsOptions) {
     }
   }
 
+  const deleteCommand = (row: PresetCommand) =>
+    deleteRows(new Set([row.id]), t('commandEditor.confirmDeleteCommand', { name: row.name }))
+  const deleteSelected = () =>
+    deleteRows(changes.selectedIds.value, t('commandEditor.confirmBatch', { count: changes.selectedIds.value.size }))
+
   const dispose = () => {
+    changes.reset(null, [])
     disposed = true
     loadSeq++
   }
 
   return {
+    ...changes,
+    deleteSelected,
     commands,
     currentRow,
     saveCurrentCommandId,

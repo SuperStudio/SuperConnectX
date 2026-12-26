@@ -1,6 +1,7 @@
 //! 单文件 CLI。离线分支优先返回，不初始化 GUI、串口、配置目录或网络。
 mod args;
 mod background;
+mod bench;
 mod config;
 mod device;
 mod discover;
@@ -179,12 +180,125 @@ fn run(cli: Cli) -> Result<u8> {
     }
     match cli.command {
         Some(Action::Version) => unreachable!(),
+        Some(Action::Mock { file, port }) => bench::mock(file, port, json)?,
+        Some(Action::Replay {
+            file,
+            script,
+            speed,
+        }) => bench::replay(file, script, speed, json)?,
+        Some(Action::Capture {
+            port,
+            output,
+            script: source,
+            var,
+            duration,
+        }) => {
+            bench::check_target(&port)?;
+            if let Some(file) = source {
+                return script::execute(
+                    cli.config_dir,
+                    port,
+                    file,
+                    var,
+                    script::Run {
+                        count: 1,
+                        dry: false,
+                        json,
+                        mode: bench::Mode::Capture(output),
+                    },
+                );
+            }
+            return bench::listen(cli.config_dir, port, output, duration, json);
+        }
+        Some(Action::Stress {
+            port,
+            file,
+            var,
+            duration,
+            interval,
+            report_every,
+            continue_on_error,
+            dry_run,
+        }) => {
+            let mode = bench::Mode::Stress(bench::Stress::new(
+                duration,
+                interval,
+                report_every,
+                continue_on_error,
+            )?);
+            return script::execute(
+                cli.config_dir,
+                port,
+                file,
+                var,
+                script::Run {
+                    count: 1,
+                    dry: dry_run,
+                    json,
+                    mode,
+                },
+            );
+        }
         Some(Action::Script {
             port,
             file,
             var,
+            count,
             dry_run,
-        }) => return script::run(cli.config_dir, port, file, var, dry_run, json),
+        }) => return script::run(cli.config_dir, port, file, var, count.get(), dry_run, json),
+        Some(Action::SendFile {
+            port,
+            file,
+            chunk,
+            delay_ms,
+            dry_run,
+        }) => return script::send_file(cli.config_dir, port, file, chunk, delay_ms, dry_run, json),
+        Some(Action::Trace {
+            files,
+            compare,
+            ignore_time,
+        }) => {
+            if files.len() > 32 {
+                return Err(invalid("最多 32 份日志"));
+            }
+            let mut contents = Vec::new();
+            let mut remaining = 8 * 1024 * 1024;
+            for path in files {
+                use std::io::Read;
+                let mut text = String::new();
+                std::fs::File::open(path)?
+                    .take(remaining + 1)
+                    .read_to_string(&mut text)?;
+                remaining = remaining
+                    .checked_sub(text.len() as u64)
+                    .ok_or_else(|| invalid("日志合计超过 8 MiB"))?;
+                contents.push(text);
+            }
+            let result = scx_core::lab::trace(&contents, compare, ignore_time).map_err(invalid)?;
+            output(json, result.clone(), serde_json::to_string_pretty(&result)?)?;
+        }
+        Some(Action::Frame {
+            hex,
+            header,
+            length_at,
+            little,
+            crc,
+        }) => {
+            let result = scx_core::lab::frame(&hex, &header, length_at, little, crc.as_deref())
+                .map_err(invalid)?;
+            output(json, result.clone(), serde_json::to_string_pretty(&result)?)?;
+        }
+        Some(Action::Modbus {
+            address,
+            function,
+            start,
+            count,
+            reply,
+        }) => {
+            let result = scx_core::lab::modbus(address, function, start, count, reply.as_deref())
+                .map_err(invalid)?;
+            output(json, result.clone(), serde_json::to_string_pretty(&result)?)?;
+        }
         Some(Action::Config {
             kind,
             action,

@@ -10,7 +10,8 @@ import {
   groupFixedFirst,
   markVisitedTool,
   moveTabOrder,
-  renameTabs
+  renameTabs,
+  selectWorkspaceTab
 } from '../../native/desktop/ui/workspaceTabs.js'
 import { createTabMenuController } from '../../native/desktop/ui/workspaceMenu.js'
 import {
@@ -18,6 +19,7 @@ import {
   alignedSplitBottomHeight,
   clampSplitBottomHeight,
   createSplitController,
+  paneDropTarget,
   pointerSplitRatio,
   visibleBottomMetrics
 } from '../../native/desktop/ui/workspaceSplit.js'
@@ -59,13 +61,11 @@ describe('工作区工具标签', () => {
     const tools = createToolLabels('Linux')
     const tabs = ref([])
     const selected = ref(0)
-    const commandKind = ref('com')
     const select = vi.fn((key) => (selected.value = key))
     const { toolTab, showTool, switchTab } = createWorkspaceTools({
       tools,
       tabs,
       selected,
-      commandKind,
       select,
       translate: (key, fallback) => `${key}:${fallback}`
     })
@@ -73,27 +73,26 @@ describe('工作区工具标签', () => {
     const tab = toolTab('commands')
     expect(tab).toMatchObject({ id: 'commands', key: 'commands', tool: true })
     expect(tab.connectionType).toBe('commandEditor')
-    expect(tab.title).toBe('desktop.commands:预设命令')
+    expect(tab.title).toBe('desktop.editCommands:编辑命令-COM')
     expect(toolTab('doc').connectionType).toBe('doc')
 
     // 打开命令编辑器前记住当前连接协议，新命令默认沿用该协议。
     tabs.value.push({ key: 1, id: '1', connectionType: 'ssh' })
     selected.value = 1
     showTool('commands')
-    expect(commandKind.value).toBe('ssh')
+    expect(tabs.value[1].protocol).toBe('ssh')
     expect(tabs.value).toHaveLength(2)
-    expect(tabs.value[1].id).toBe('commands')
-    expect(select).toHaveBeenLastCalledWith('commands')
+    expect(tabs.value[1].id).toBe('commands-ssh')
+    expect(select).toHaveBeenLastCalledWith('commands-ssh')
     const size = tabs.value.length
     selected.value = 1
     showTool('commands')
     expect(tabs.value).toHaveLength(size)
-    expect(commandKind.value).toBe('ssh')
+    expect(tabs.value[1].protocol).toBe('ssh')
 
-    // 未知工具即使名为 commands 也会在捕获协议后按契约返回。
-    commandKind.value = 'com'
+    // 从编辑器再次执行快捷键应留在本协议。
     showTool('commands')
-    expect(commandKind.value).toBe('com')
+    expect(selected.value).toBe('commands-ssh')
     const before = tabs.value.length
     showTool('missing')
     expect(tabs.value).toHaveLength(before)
@@ -105,6 +104,40 @@ describe('工作区工具标签', () => {
     switchTab('doc')
     expect(select).toHaveBeenLastCalledWith('doc')
     switchTab('missing')
+    expect(select).toHaveBeenCalledTimes(4)
+    expect(tabs.value.at(-1).title).toBe('desktop.doc:使用说明')
+    showTool('commands')
+    expect(selected.value).toBe('commands-ssh')
+    showTool('ascii')
+    showTool('ascii')
+    expect(tabs.value.filter((t) => t.id === 'ascii')).toHaveLength(1)
+    expect(selected.value).toBe('ascii')
+  })
+
+  it('不同协议分别打开编辑器，下拉沿用所在栏，重复打开复用原页', () => {
+    const tabs = ref([{ key: 1, id: '1', connectionType: 'ssh' }])
+    const selected = ref(1)
+    const select = vi.fn((key) => (selected.value = key))
+    const { showTool, openCommands } = createWorkspaceTools({
+      tools: createToolLabels(), tabs, selected, select, translate: (_, fallback) => fallback
+    })
+    showTool('commands')
+    const ssh = tabs.value[1]
+    expect(ssh.title).toBe('编辑命令-SSH')
+    ssh.secondary = true
+    openCommands('tcp', ssh)
+    expect(tabs.value[2]).toMatchObject({ protocol: 'tcp', secondary: true })
+    expect(selected.value).toBe('commands-tcp')
+    openCommands('com')
+    expect(selected.value).toBe('commands')
+    expect(tabs.value[3].secondary).toBeFalsy()
+    openCommands('ssh', tabs.value[3])
+    expect(tabs.value.filter((t) => t.protocol === 'ssh')).toEqual([ssh])
+    expect(tabs.value[1]).toBe(ssh)
+    expect(ssh.secondary).toBe(true)
+    expect(selected.value).toBe(ssh.key)
+    for (const kind of ['ftp', 'constructor', 'toString', '', ['com']]) openCommands(kind)
+    expect(tabs.value).toHaveLength(4)
     expect(select).toHaveBeenCalledTimes(4)
   })
 })
@@ -258,9 +291,8 @@ function menuSetup(overrides = {}) {
     sidebar,
     message,
     translate: (key) => '译:' + key,
-    select,
     remove,
-    split,
+    splitToNewPanel: split,
     openMenu,
     ...overrides
   })
@@ -302,11 +334,63 @@ describe('标签菜单控制器', () => {
 
     ctx.pinned.value = tab4.key
     ctx.controller.menuAction(tab4, 'splitToNewPanel')
-    expect(ctx.pinned.value).toBeNull()
-    expect(ctx.select).toHaveBeenCalledWith(tab4.key)
-    expect(ctx.split).toHaveBeenCalledWith('row')
-    ctx.controller.menuAction(ctx.tabs.value.find((t) => t.tool), 'splitToNewPanel')
-    expect(ctx.split).toHaveBeenCalledTimes(1)
+    expect(ctx.pinned.value).toBe(tab4.key)
+    expect(ctx.split).not.toHaveBeenCalled()
+    ctx.pinned.value = null
+    ctx.controller.menuAction(tab4, 'splitToNewPanel')
+    expect(ctx.split).toHaveBeenCalledWith(tab4)
+    const tool = ctx.tabs.value.find((t) => t.tool)
+    ctx.controller.menuAction(tool, 'splitToNewPanel')
+    expect(ctx.split).toHaveBeenLastCalledWith(tool)
+    expect(ctx.select).not.toHaveBeenCalled()
+  })
+
+  it('分屏右键的关闭范围和连接状态只取命中侧，菜单晚到不能跨侧执行', async () => {
+    const ctx = menuSetup()
+    const [left, right, tool, serial] = ctx.tabs.value
+    ctx.pinned.value = right.key
+    right.secondary = true
+    serial.secondary = true
+    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 3, clientY: 6 }
+    ctx.controller.showMenu(event, right)
+    const [items, handle] = ctx.openMenu.mock.calls[0]
+    expect(items[0][0]).toBe('connectAll')
+    expect(items.flat()).not.toContain('splitToNewPanel')
+    for (const tab of [left, right, serial]) ctx.panels.set(tab.key, { toggle: vi.fn() })
+    await handle('connectAll')
+    expect(ctx.panels.get(left.key).toggle).not.toHaveBeenCalled()
+    expect(ctx.panels.get(right.key).toggle).toHaveBeenCalledOnce()
+    expect(ctx.panels.get(serial.key).toggle).toHaveBeenCalledOnce()
+    handle('closeOther')
+    expect(ctx.remove.mock.calls).toEqual([[serial]])
+    ctx.remove.mockClear()
+    ctx.controller.closeRange(left, 'all')
+    expect(ctx.remove.mock.calls).toEqual([[left], [tool]])
+    ctx.remove.mockClear()
+    right.secondary = false
+    handle('closeAll')
+    expect(ctx.remove).not.toHaveBeenCalled()
+  })
+
+  it('右键批量连接等待期间移出该栏的标签不再连接，全局快捷键仍跨栏', async () => {
+    const ctx = menuSetup()
+    const [left, right, , moved] = ctx.tabs.value
+    ctx.pinned.value = right.key
+    right.secondary = moved.secondary = true
+    let finish
+    const pending = new Promise((resolve) => (finish = resolve))
+    ctx.panels.set(right.key, { toggle: vi.fn(() => pending) })
+    ctx.panels.set(moved.key, { toggle: vi.fn() })
+    ctx.panels.set(left.key, { toggle: vi.fn() })
+    const task = ctx.controller.toggleAll(true, 'panel-1')
+    moved.secondary = false
+    finish()
+    await task
+    expect(ctx.panels.get(moved.key).toggle).not.toHaveBeenCalled()
+    expect(ctx.panels.get(left.key).toggle).not.toHaveBeenCalled()
+    await ctx.controller.toggleAll(true)
+    expect(ctx.panels.get(moved.key).toggle).toHaveBeenCalledOnce()
+    expect(ctx.panels.get(right.key).toggle).toHaveBeenCalledTimes(2)
   })
 
   it('范围关闭排除固定标签，跨范围不修改列表', () => {
@@ -596,6 +680,73 @@ describe('分屏与底栏指标', () => {
     expect(setTwo).toHaveBeenCalledWith(0)
     // 不可见面板不改高度。
     expect(panels.get(3)).toBeUndefined()
+  })
+
+  it('旧版右键分屏、跨侧切换和移动标签保留两侧独立选中项，空侧自动合并', () => {
+    const tabs = ref([{ key: 1 }, { key: 2 }, { key: 'doc', tool: true }])
+    const selected = ref(1)
+    const pinned = ref(null)
+    const previousTerminal = ref(null)
+    const direction = ref('column')
+    const ctx = { tabs, selected, pinned, previousTerminal }
+    const splitter = createSplitController({ ...ctx, direction })
+    const [a, b, doc] = tabs.value
+    splitter.splitToNewPanel(b)
+    expect(direction.value).toBe('row')
+    expect([selected.value, pinned.value]).toEqual([1, 2])
+    expect(b.secondary).toBe(true)
+    splitter.splitToNewPanel(doc)
+    expect(doc.secondary).toBeFalsy()
+    selectWorkspaceTab(ctx, 2)
+    expect([selected.value, pinned.value]).toEqual([2, 1])
+    selectWorkspaceTab(ctx, 'doc')
+    expect([selected.value, pinned.value]).toEqual(['doc', 2])
+    selectWorkspaceTab(ctx, 99)
+    expect(selected.value).toBe('doc')
+    splitter.moveToPane(doc, 'panel-1')
+    expect(doc.secondary).toBe(true)
+    expect([selected.value, pinned.value]).toEqual([1, 'doc'])
+    selectWorkspaceTab(ctx, 2)
+    expect([selected.value, pinned.value]).toEqual([2, 1])
+    splitter.moveToPane(b, 'panel-1')
+    expect([selected.value, pinned.value]).toEqual([2, 1])
+    splitter.moveToPane(b, 'panel-0')
+    expect([selected.value, pinned.value]).toEqual([2, 'doc'])
+    splitter.moveToPane(doc, 'panel-0')
+    expect([selected.value, pinned.value]).toEqual(['doc', null])
+    expect(tabs.value.some((tab) => tab.secondary)).toBe(false)
+    tabs.value = [a]
+    splitter.splitToNewPanel(a)
+    expect(pinned.value).toBeNull()
+  })
+
+  it('拖动工具页时原栏恢复被覆盖的终端，目标栏记住新返回位置', () => {
+    const tabs = ref([
+      { key: 1 }, { key: 2 }, { key: 3, secondary: true }, { key: 'doc', tool: true }
+    ])
+    const ctx = { tabs, selected: ref(2), pinned: ref(3), previousTerminal: ref(null) }
+    const splitter = createSplitController(ctx)
+    const doc = tabs.value[3]
+    selectWorkspaceTab(ctx, doc.key)
+    splitter.moveToPane(doc, 'panel-1')
+    expect([ctx.selected.value, ctx.pinned.value]).toEqual([2, 'doc'])
+    expect(doc.returnTo).toBe(3)
+    splitter.moveToPane(doc, 'panel-0')
+    expect([ctx.selected.value, ctx.pinned.value]).toEqual(['doc', 3])
+    expect(doc.returnTo).toBe(2)
+  })
+
+  it('单栏只在右侧 35% 显示分屏提示，已有分屏只接受另一侧', () => {
+    const bounds = { left: 120, width: 800 }
+    const target = (x, split = false, side = 'panel-0', from = 'panel-0') =>
+      paneDropTarget(bounds, x, split, side, from)
+    expect(target(639)).toBeNull()
+    expect(target(640)).toBe('panel-1')
+    expect(target(885, true)).toBeNull()
+    expect(target(120, true, 'panel-1')).toBe('panel-1')
+    expect(target(121, true, 'panel-0', 'panel-1')).toBe('panel-0')
+    expect(target(121, true, '')).toBeNull()
+    expect(target(885, false, 'panel-0', '')).toBeNull()
   })
 
   it('分屏切换固定锚点、可复用伙伴与新建占位', async () => {
@@ -896,6 +1047,18 @@ describe('工作区快捷键', () => {
       activePanel: vi.fn(),
       documentRef
     }
+    const otherPane = keyEvent({
+      key: 'F6',
+      code: 'F6',
+      ctrlKey: false,
+      target: shortcutTarget({ input: true })
+    })
+    expect(resolveWorkspaceShortcut(otherPane, ctx)).toBeNull()
+    expect(otherPane.preventDefault).not.toHaveBeenCalled()
+    expect(resolveWorkspaceShortcut(otherPane, { ...ctx, split: true })).toEqual({
+      kind: 'command',
+      command: 'Tab:focusOther'
+    })
     const inputEvent = keyEvent({ target: shortcutTarget({ input: true }) })
     expect(resolveWorkspaceShortcut(inputEvent, ctx)).toBeNull()
     expect(inputEvent.preventDefault).not.toHaveBeenCalled()
@@ -987,6 +1150,8 @@ describe('工作区快捷键', () => {
       invoke: vi.fn(() => Promise.resolve()),
       select: vi.fn((key) => (selected.value = key)),
       add: vi.fn(() => true),
+      focusOther: vi.fn(),
+      reopen: vi.fn(),
       split: vi.fn(),
       toggleAll: vi.fn(),
       pin: vi.fn(),
@@ -1008,6 +1173,10 @@ describe('工作区快捷键', () => {
     expect(sidebar.value.toggleBottom).toHaveBeenCalledTimes(1)
     run('Terminal:toggleMode')
     expect(terminal.toggleMode).toHaveBeenCalledTimes(1)
+    run('Tab:focusOther')
+    expect(api.focusOther).toHaveBeenCalledOnce()
+    run('Tab:reopen')
+    expect(api.reopen).toHaveBeenCalledOnce()
     run('Tab:close')
     expect(api.remove).toHaveBeenCalledWith(tabs.value[0])
     run('Tab:toggleConnection')

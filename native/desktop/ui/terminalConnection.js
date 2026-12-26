@@ -33,6 +33,7 @@ export function createTerminalConnection({
   const recentEncoding = ref('hex')
   const recentText = computed(() => decodeHistory(recentBytes.value, recentEncoding.value))
   const reconnectEnabled = ref(false)
+  const reconnectSeconds = ref(0)
   const address = () => session.address?.value ?? session.kind.value
   let boundSerial
   let reconnect
@@ -87,7 +88,7 @@ export function createTerminalConnection({
       session.pin.value = fingerprint
   }
 
-  function resetProtocol() {
+  function resetProtocol(keepDraft = false) {
     // 顺序与旧面板一致：先停循环、遗忘归档和视图，再清空各模块协议状态。
     send.stopLoop()
     journal.forget()
@@ -95,7 +96,7 @@ export function createTerminalConnection({
     session.networkLog.value = false
     journal.logging.value = false
     session.failed.value = false
-    send.resetProtocolState()
+    send.resetProtocolState(keepDraft)
     serial.resetProtocolState()
     journal.resetProtocolState()
     font.resetProtocolState()
@@ -130,13 +131,14 @@ export function createTerminalConnection({
   }
   function protocolChanged() {
     emit('label', '')
-    resetProtocol()
+    resetProtocol(true)
     if (session.kind.value === 'serial') {
       // 仅在用户主动切入串口协议且没有旧目标时填入唯一可见设备。热插拔不替换当前目标。
       if (!session.name.value && session.visibleDevices.value.length === 1)
         session.name.value = session.visibleDevices.value[0].path
       serial.setSerial(serialFor(session.name.value))
     }
+    send.restoreDraft?.()
     session.password.value = ''
     session.pin.value = ''
     if (session.kind.value === 'ssh') session.port.value = 22
@@ -170,7 +172,8 @@ export function createTerminalConnection({
       if (session.id.value) void notify.connection('reconnect', session.address?.value ?? session.kind.value)
       return !!session.id.value
     },
-    () => void notify.event('retryFailed', address() + ' · ' + session.error.value)
+    () => void notify.event('retryFailed', address() + ' · ' + session.error.value),
+    (seconds) => (reconnectSeconds.value = seconds)
   )
   const stopReconnectWatch = watch(
     [
@@ -370,6 +373,7 @@ export function createTerminalConnection({
     recentEncoding,
     recentText,
     reconnectEnabled,
+    reconnectSeconds,
     endpoint,
     refresh,
     verifyHost,

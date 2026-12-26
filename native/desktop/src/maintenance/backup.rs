@@ -59,6 +59,92 @@ pub(super) fn read_snapshot(path: &Path) -> Result<Value> {
     serde_json::from_reader(File::open(path).map_err(err)?.take(SNAPSHOT_LIMIT)).map_err(err)
 }
 
+// 离线模板与 workspaceState 使用同一组公开字段。层级、叶子类型都要检查，避免把认证对象塞进备注或数组。
+fn public_layout(value: &Value) -> bool {
+    fn allowed(value: &Value, names: &[&str], nested: &[&str]) -> bool {
+        value.as_object().is_some_and(|obj| {
+            obj.iter().all(|(k, v)| {
+                nested.contains(&k.as_str())
+                    || (names.contains(&k.as_str()) && !v.is_object() && !v.is_array())
+            })
+        })
+    }
+    if !allowed(value, &["name"], &["layout"]) || !value["name"].is_string() {
+        return false;
+    }
+    let layout = &value["layout"];
+    if !allowed(
+        layout,
+        &["selected", "previous", "pinned", "direction", "ratio"],
+        &["tabs", "secondary"],
+    ) {
+        return false;
+    }
+    if let Some(indexes) = layout.get("secondary") {
+        if !indexes
+            .as_array()
+            .is_some_and(|v| v.iter().all(Value::is_u64))
+        {
+            return false;
+        }
+    }
+    layout["tabs"].as_array().is_some_and(|tabs| {
+        tabs.len() <= 64
+            && tabs.iter().all(|tab| {
+                if !allowed(
+                    tab,
+                    &[
+                        "label",
+                        "fixed",
+                        "nickname",
+                        "color",
+                        "commandGroup",
+                        "tool",
+                        "protocol",
+                        "returnTo",
+                        "history",
+                        "fontSize",
+                        "fontFamily",
+                        "interactive",
+                        "numbered",
+                        "bottomHeight",
+                        "wrap",
+                    ],
+                    &["endpoint"],
+                ) {
+                    return false;
+                }
+                if let Some(endpoint) = tab.get("endpoint") {
+                    allowed(
+                        endpoint,
+                        &[
+                            "kind",
+                            "name",
+                            "baud",
+                            "dataBits",
+                            "stopBits",
+                            "parity",
+                            "flowControl",
+                            "dtr",
+                            "rts",
+                            "readTimeout",
+                            "writeTimeout",
+                            "packetTimeout",
+                            "encoding",
+                            "hexDisplayMode",
+                            "host",
+                            "port",
+                            "user",
+                            "useKey",
+                        ],
+                        &[],
+                    )
+                } else {
+                    tab["tool"].is_string()
+                }
+            })
+    })
+}
 pub(super) fn check_ui(value: &Value) -> Result<()> {
     if value.is_null() {
         return Ok(());
@@ -105,6 +191,23 @@ pub(super) fn check_ui(value: &Value) -> Result<()> {
         }
         let items = rows.as_array().ok_or("无效的历史记录")?;
         let valid = match key.as_str() {
+            "scx.workspaces.v1" => items.iter().all(public_layout),
+            "scx.frequent.v1" => {
+                items.is_empty()
+                    || (items.len() == 3
+                        && items.iter().all(|list| {
+                            list.as_array().is_some_and(|v| {
+                                v.iter().all(|s| {
+                                    s.as_str().is_some_and(|key| {
+                                        key.starts_with("profile:") || key.starts_with("port:")
+                                    })
+                                })
+                            })
+                        }))
+            }
+            "scx.stars.loop" | "scx.stars.tcp" | "scx.stars.udp" | "scx.stars.serial" => {
+                items.len() <= 1000 && items.iter().all(|v| v.as_u64().is_some_and(|i| i < 1000))
+            }
             "scx.shortcuts" => items.iter().all(|row| {
                 row["action"].is_string()
                     && row["keys"]

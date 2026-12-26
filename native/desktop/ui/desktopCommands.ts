@@ -306,6 +306,7 @@ export type CommandChange =
   | { action: 'deleteGroup'; id: number }
   | { action: 'add' | 'edit'; command: PresetCommand }
   | { action: 'delete'; id: number }
+  | { action: 'replaceRows'; groupId: number; expected: PresetCommand[]; rows: PresetCommand[] }
 
 export interface SyntaxRule {
   id?: number
@@ -622,6 +623,10 @@ export interface DesktopCommandMap {
   fullscreen: { args: undefined; result: void }
   desktop_action: { args: { action: string }; result: void }
   session_open: { args: SessionOpenArgs; result: number }
+  lab_feed: { args: { id: number; action: 'start' | 'stop' | 'poll' | 'cancel' | 'capture' | 'drain' | 'finish'; capacity?: number }; result: JsonValue }
+  lab_step: { args: { id: number; packet: JsonObject }; result: { status: string; reply?: string | null } }
+  lab_tool: { args: { request: JsonObject }; result: JsonValue }
+  encoded_length: { args: { encoding: string; text: string }; result: number }
   session_send: { args: SessionSendArgs; result: boolean }
   session_serial: { args: SessionSerialArgs; result: void }
   session_recent: { args: { id: number }; result: number[] }

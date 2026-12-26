@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { buildHex } from './terminalActions'
 import { rememberSerial, serialDefaults } from './serialPreferences'
 import { serialParams } from '../../../apps/superconnectx/src/renderer/src/features/connections/serialForm'
@@ -7,6 +7,19 @@ import { checkData, getPlugins } from '../../../apps/superconnectx/src/core/Data
 import { terminalFontSize } from './shortcuts'
 import { endingItems } from './nativeMenu'
 import { showChoiceMenu } from './choicePopup'
+
+const maxBytes = 16384
+const tooLong = { error: '每次最多发送 16 KiB' }
+const byteCount = (bytes) => (bytes > maxBytes ? tooLong : { bytes })
+
+// 位置按输入框原文从 1 起算，空格、换行也占位置。只有封包失败时才再扫描一遍。
+function invalidHex(text) {
+  const invalid = text.search(/[^\s\da-fA-F]/)
+  if (invalid >= 0) return { error: '第 ' + (invalid + 1) + ' 位不是十六进制字符' }
+  if (text.replace(/\s/g, '').length % 2)
+    return { error: '第 ' + text.trimEnd().length + ' 位缺少配对的十六进制字符' }
+  return tooLong
+}
 
 // 串口收发参数与持久化偏好。所有字段变更先经驱动确认或校验，再更新界面并写入当前端口的记忆值。
 // logMode 由串口协议和交互模式共同决定，日志/终端模式切换与查找、渲染模块共享这一派生值。
@@ -48,6 +61,47 @@ export function createTerminalSerial({
       checkData
     )
   const payload = computed(() => (hex.value ? hexPacket(input.value) : null))
+
+  const encoding = computed(() =>
+    session.kind.value === 'serial'
+      ? params.value.encoding
+      : session.kind.value === 'telnet'
+        ? session.telnetEncoding.value
+        : 'utf8'
+  )
+  const text = computed(() => input.value + (newline.value ? endings[ending.value] : ''))
+  const legacyText = computed(() =>
+    !hex.value && input.value.trim() && !/^utf-?8$/i.test(encoding.value) ? text.value : ''
+  )
+  const encoded = ref({})
+  // 仅非 UTF-8 需要询问 Rust。切换协议、编码或文本后，旧回执不能覆盖新预览。
+  watch(
+    [legacyText, encoding],
+    ([value, codec], _, cleanup) => {
+      encoded.value = {}
+      if (!value) return
+      let current = true
+      const timer = setTimeout(async () => {
+        try {
+          const bytes = await invoke('encoded_length', { encoding: codec, text: value })
+          if (current) encoded.value = byteCount(bytes)
+        } catch (error) {
+          if (current) encoded.value = { error: String(error) }
+        }
+      }, 100)
+      cleanup(() => {
+        current = false
+        clearTimeout(timer)
+      })
+    },
+    { flush: 'sync' }
+  )
+  const preview = computed(() => {
+    if (!input.value.trim()) return { bytes: 0 }
+    if (hex.value)
+      return payload.value ? byteCount(payload.value.bytes.length / 2) : invalidHex(input.value)
+    return legacyText.value ? encoded.value : byteCount(new TextEncoder().encode(text.value).length)
+  })
 
   function setSerial(e) {
     font.fontSize.value = terminalFontSize(e.fontSize)
@@ -219,6 +273,7 @@ export function createTerminalSerial({
     configLocked,
     logMode,
     payload,
+    preview,
     setSerial,
     serialValue,
     chooseLine,

@@ -122,6 +122,11 @@ export function planAppend(rows, batch, oldest, maxRows = MAX_JOURNAL_ROWS) {
   }
 }
 
+// 用收到的条数计数，环形缓冲淘汰旧行不应抵消新增记录。断序表示已切换数据源。
+export function countUnseen(previous, appended, following, reset) {
+  return following || reset ? 0 : previous + appended
+}
+
 export function isFocusEvicted(focusedSeq, firstSeq) {
   return focusedSeq !== null && focusedSeq !== undefined && focusedSeq < firstSeq
 }

@@ -30,6 +30,28 @@ pub fn commands(
     name: Option<String>,
 ) -> Result<()> {
     let b = book(&paths(root)?.0)?;
+    if action == "find" {
+        let term = name
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| invalid("用法 cx cmd find <名称>"))?
+            .to_lowercase();
+        let mut hits = Vec::new();
+        for g in &b.groups {
+            let mut rows: Vec<_> = b
+                .commands
+                .iter()
+                .filter(|row| row.group_id == g.group_id)
+                .collect();
+            rows.sort_by_key(|row| row.seq_num);
+            for row in rows {
+                if g.name.to_lowercase().contains(&term) || row.name.to_lowercase().contains(&term)
+                {
+                    hits.push(json!({"protocol":g.connection_type,"group":g.name,"name":row.name,"id":row.id}));
+                }
+            }
+        }
+        return output(json, json!(hits), serde_json::to_string_pretty(&hits)?);
+    }
     if (action == "show") != name.is_some() {
         return Err(invalid("用法 cx cmd ls 或 cx cmd show <组名>"));
     }

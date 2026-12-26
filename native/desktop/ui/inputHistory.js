@@ -43,11 +43,26 @@ export function createInputHistory({
       inputHistory.value = []
     }
   }
-  function storeHistory(rows) {
+  // 收藏只保存本协议历史中的位置。每次删除、置顶或超限淘汰后重新映射，避免额外保留命令原文。
+  function readFavorites() {
+    if (!allowHistory.value || isTesting()) return []
+    try {
+      const indexes = JSON.parse(localStorage.getItem('scx.stars.' + kind.value) || '[]')
+      if (Array.isArray(indexes))
+        return indexes.filter(Number.isInteger).map(i => inputHistory.value[i]).filter(Boolean)
+    } catch {
+      // 独立的收藏索引损坏时保留原命令历史。
+    }
+    return []
+  }
+  function storeHistory(rows, favorites = readFavorites()) {
     inputHistory.value = rows
     if (isTesting()) return
     try {
       localStorage.setItem(historyKey(), JSON.stringify(rows))
+      const selected = new Set(favorites)
+      const positions = rows.flatMap((text, i) => selected.has(text) ? [i] : [])
+      localStorage.setItem('scx.stars.' + kind.value, JSON.stringify(positions))
     } catch {
       // 持久化失败不撤销本次发送和内存历史，只提示无法保存。
       report('发送成功，无法保存历史命令')
@@ -137,6 +152,7 @@ export function createInputHistory({
     matches,
     historyKey,
     readHistory,
+    readFavorites,
     storeHistory,
     rememberHistory,
     showHistory,

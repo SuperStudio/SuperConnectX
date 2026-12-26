@@ -421,10 +421,30 @@ export function createTerminalSmoke({
       cleared.querySelector('.notice-close').click()
       if (model.getValueLength()) throw Error('日志清屏失败')
       await replayJournal(journal.journalView.value, log, invoke)
+      const view = journal.journalView.value
+      view.top()
+      await nextTick()
+      view.append([1, 2].map(seq => ({seq, tx: false, time: '', text: '暂停期间 ' + seq})))
+      await nextTick()
+      const unread = root.value.querySelector('.unseen-rows')
+      if (!unread?.textContent.includes('2 条新消息')) throw Error('暂停后新增计数不正确')
+      unread.click()
+      await nextTick()
+      if (!journal.follow.value || view.unseen || unread.isConnected) throw Error('返回最新未清除新增提示')
+      view.reset()
+      view.append([{seq:1,time:'23:59:59.880',text:'A'}, {seq:2,time:'00:00:00.020',text:'B'}])
+      view.mark(1)
+      view.mark(2)
+      await nextTick()
+      if (!root.value.querySelector('.marks')?.textContent.includes('140 ms')) throw Error('跨日书签时间差错误')
+      view.reset()
+      await nextTick()
+      if (root.value.querySelector('.marks')) throw Error('清屏未清理书签')
     } finally {
       await connection.disconnect()
     }
     await invoke('save_terminal', { id: journal.archived.value })
+    input.value = '41 42'
     serial.hex.value = serial.crcEnabled.value = true
     session.kind.value = 'telnet'
     connection.protocolChanged()
@@ -436,6 +456,12 @@ export function createTerminalSmoke({
       journal.archived.value
     )
       throw Error('切换协议后沿用了前一个设备的命令或发送设置')
+    session.kind.value = 'serial'
+    connection.protocolChanged()
+    if (input.value !== '41 42' || !serial.hex.value || !serial.crcEnabled.value)
+      throw Error('返回串口未恢复同标签的草稿与发送设置')
+    session.kind.value = 'telnet'
+    connection.protocolChanged()
   }
 
   // 用同一套命令和画布回放带颜色的中文。隐藏窗口不依赖动画帧调度。
@@ -458,18 +484,42 @@ export function createTerminalSmoke({
     picker.click()
     if (input.value !== 'AT+TEST' || session.id.value) throw Error('填入预设失败')
     const [newlineSwitch, hexSwitch] = root.value.querySelectorAll('.input-controls .el-switch')
-    hexSwitch.click()
+    // 复现两种开启顺序。切格式只改变编码，CRLF 开关及最终字节必须与选择次序无关。
+    const toggle = async (control) => {
+      control.click()
+      await nextTick()
+    }
+    if (serial.hex.value) await toggle(hexSwitch)
+    if (serial.newline.value) await toggle(newlineSwitch)
+    await toggle(newlineSwitch)
+    await toggle(hexSwitch)
+    if (!serial.hex.value || !serial.newline.value) throw Error('先开 CRLF 再开 HEX，换行被关闭')
+    if (!root.value.querySelector('.send-error')?.textContent.includes('第 2 位'))
+      throw Error('无效 HEX 未显示原文位置')
+    serial.crcEnabled.value = false
+    input.value = '41'
     await nextTick()
-    if (!serial.hex.value || serial.newline.value) throw Error('手动切换 HEX 未取消换行')
-    newlineSwitch.click()
-    await nextTick()
-    if (!root.value.querySelector('.hex-warning')?.textContent.includes('0D 0A'))
-      throw Error('HEX 换行未展示实际附加字节')
+    const assertCrlf = () => {
+      if (!root.value.querySelector('.hex-warning')?.textContent.includes('0D 0A') ||
+          serial.payload.value?.bytes !== '410D0A' ||
+          !root.value.querySelector('.crc-bar .byte-count')?.textContent.includes('3 B'))
+        throw Error('HEX 换行预览与附加字节不一致')
+    }
+    assertCrlf()
+    await toggle(newlineSwitch)
+    await toggle(hexSwitch)
+    if (serial.hex.value || serial.newline.value) throw Error('切回 STR 意外开启换行')
+    await toggle(hexSwitch)
+    if (serial.newline.value || serial.payload.value?.bytes !== '41') throw Error('HEX 裸发被追加行尾')
+    await toggle(newlineSwitch)
+    assertCrlf()
     input.value = '313233343536373839'
     serial.hex.value = serial.crcEnabled.value = true
     serial.newline.value = false
     if (serial.payload.value?.checksum !== '4B37') throw Error('CRC 校验不一致')
     await nextTick()
+    if (!root.value.querySelector('.crc-bar .byte-count')?.textContent.includes('11 B'))
+      throw Error('发送预览未包含 CRC 后缀')
     const { checkChoiceStyles, checkSelectLists } = await import('./replay')
     const checkBottomLists = () => checkSelectLists(root.value.querySelector('.bottom-controls'))
     checkBottomLists()
@@ -511,6 +561,9 @@ export function createTerminalSmoke({
     await connection.connect()
     try {
       input.value = '中文'
+      await waitUntil(() => serial.preview.value.bytes === 6, deadlineAfter(3000), {
+        message: 'Telnet GBK 预览与实际编码不一致'
+      })
       if (!(await send.submit()) || send.inputHistory.value.length)
         throw Error('Telnet 发送或历史隔离失败')
       const until = performance.now() + 3000

@@ -504,6 +504,7 @@
     "editRemark": "Edit Remark",
     "tabPinned": "This tab is pinned, please unpin first",
     "splitToNewPanel": "Split to New Panel",
+    "dragToMove": "Drop here to move tab",
     "dragToSplit": "Drop here to split"
   },
   "dialog": {
@@ -734,6 +735,15 @@
     "invalidHexFormat": "Invalid HEX format"
   },
   "commandEditor": {
+    "copyRows": "Copy",
+    "pasteRows": "Paste",
+    "undoRows": "Undo",
+    "deleteRows": "Delete selected",
+    "confirmBatch": "Delete {count} selected commands?",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "failed": "Save failed, reverted",
+    "retry": "Retry",
     "title": "Command Editor",
     "newGroup": "New Group",
     "searchPlaceholder": "Search groups...",

@@ -18,6 +18,22 @@ afterEach(async () => {
   await shortcutStore.saveShortcuts(await shortcutStore.getDefaultShortcuts())
 })
 
+it('恢复标签与换栏不占用临时终端快捷键', () => {
+  const key = {
+    key: 'T',
+    code: 'KeyT',
+    ctrlKey: true,
+    shiftKey: true,
+    metaKey: false,
+    altKey: false
+  }
+  expect(lookupShortcut(key)).toBe('Tab:loop')
+  expect(lookupShortcut({ ...key, key: 'Y', code: 'KeyY' })).toBe('Tab:reopen')
+  expect(lookupShortcut({ ...key, key: 'F6', code: 'F6', ctrlKey: false, shiftKey: false })).toBe(
+    'Tab:focusOther'
+  )
+})
+
 it('原版关闭标签和移动到最后的快捷键不能混用', () => {
   const key = {
     key: 'w',
@@ -180,7 +196,9 @@ it('分屏默认键按 macOS、Linux 和 Windows 分开，Command 与 Ctrl 不�
   expect(press({ altKey: true, shiftKey: true, key: '_', code: 'Minus' })).toBe('Tab:splitDown')
   expect(press({ ctrlKey: true, key: '-', code: 'Minus' })).toBe('Terminal:zoomOut')
   expect(press({ ctrlKey: true, key: 'j', code: 'KeyJ' })).toBe('View:toggleBottom')
-  expect(press({ ctrlKey: true, shiftKey: true, key: 'm', code: 'KeyM' })).toBe('Terminal:toggleMode')
+  expect(press({ ctrlKey: true, shiftKey: true, key: 'm', code: 'KeyM' })).toBe(
+    'Terminal:toggleMode'
+  )
   expect(press({ metaKey: true, key: 'd', code: 'KeyD' })).toBeUndefined()
   expect(press({ metaKey: true, key: 'n', code: 'KeyN' })).toBeUndefined()
 })

@@ -29,6 +29,7 @@ import { notify } from '../../apps/superconnectx/src/renderer/src/notifications'
 import { createTerminalSerial } from '../../native/desktop/ui/terminalSerial.js'
 import { createTerminalSession } from '../../native/desktop/ui/terminalSession.js'
 import { createTerminalJournal } from '../../native/desktop/ui/terminalJournal.js'
+import { changeBook } from '../../native/desktop/ui/commands.js'
 import { createTerminalSend } from '../../native/desktop/ui/terminalSend.js'
 import { createTerminalConnection } from '../../native/desktop/ui/terminalConnection.js'
 import { createTerminalViewport } from '../../native/desktop/ui/terminalViewport.js'
@@ -125,6 +126,56 @@ function setupSerial(overrides = {}) {
 }
 
 describe('terminalSerial', () => {
+  it('发送预览包含编码、行尾与校验，并定位原文中错误的十六进制字符', async () => {
+    const { serial, input, invoke } = setupSerial()
+    input.value = '中'
+    expect(serial.preview.value).toEqual({ bytes: 5 })
+    serial.hex.value = true
+    input.value = 'AA 7x'
+    expect(serial.preview.value.error).toContain('第 5')
+    input.value = ' AA 7 '
+    expect(serial.preview.value.error).toContain('第 5')
+    input.value = 'AB'
+    serial.crcEnabled.value = true
+    expect(serial.preview.value.bytes).toBe(5)
+    expect(serial.payload.value.checksum).toHaveLength(4)
+    input.value = '00'.repeat(16384)
+    expect(serial.preview.value.error).toContain('16 KiB')
+    serial.hex.value = false
+    input.value = 'a'.repeat(16383)
+    expect(serial.preview.value.error).toContain('16 KiB')
+    input.value = ''
+    expect(serial.preview.value.bytes).toBe(0)
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it('旧编码异步预览晚到时不覆盖新文本，无法表示的字符显示错误', async () => {
+    vi.useFakeTimers()
+    const { serial, input, invoke } = setupSerial()
+    let resolve
+    invoke
+      .mockReturnValueOnce(
+        new Promise((done) => {
+          resolve = done
+        })
+      )
+      .mockResolvedValueOnce(4)
+      .mockRejectedValueOnce(Error('无法表示'))
+    serial.params.value.encoding = 'gbk'
+    input.value = '你好'
+    await vi.advanceTimersByTimeAsync(200)
+    input.value = '你'
+    await vi.advanceTimersByTimeAsync(200)
+    expect(invoke).toHaveBeenLastCalledWith('encoded_length', { encoding: 'gbk', text: '你\r\n' })
+    resolve(6)
+    await nextTick()
+    expect(serial.preview.value.bytes).toBe(4)
+    input.value = '😀'
+    await vi.advanceTimersByTimeAsync(200)
+    expect(serial.preview.value.error).toContain('无法表示')
+    vi.useRealTimers()
+  })
+
   it('行尾菜单标记当前值，选择时不切换追加开关，设备变更后忽略旧操作', () => {
     const { serial, session } = setupSerial()
     const anchor = {}
@@ -670,6 +721,95 @@ function setupSend(overrides = {}) {
 }
 
 describe('terminalSend', () => {
+  it.each([['CRLF', [13, 10]], ['CR', [13]], ['LF', [10]]] as const)(
+    '手动 HEX 发送按独立的 %s 开关追加行尾，格式错误不写入',
+    async (ending, suffix) => {
+      const { send, input, serial, invoke } = setupSend()
+      serial.ending.value = ending
+      serial.newline.value = true
+      serial.hex.value = true
+      input.value = '41'
+      expect(await send.submit()).toBe(true)
+      expect(invoke).toHaveBeenLastCalledWith('session_send', { id: 1, data: [65, ...suffix] })
+      serial.newline.value = false
+      expect(await send.submit()).toBe(true)
+      expect(invoke).toHaveBeenLastCalledWith('session_send', { id: 1, data: [65] })
+      input.value = '4'
+      expect(await send.submit()).toBe(false)
+      expect(invoke).toHaveBeenCalledTimes(2)
+      send.dispose()
+    }
+  )
+
+  it('仅切换协议保留本标签草稿与发送格式，加载配置和其他标签不继承', () => {
+    const { send, input, serial, session } = setupSend()
+    input.value = '41'
+    serial.hex.value = true
+    session.kind.value = 'ssh'
+    send.resetProtocolState(true)
+    expect(input.value).toBe('')
+    serial.hex.value = false
+    input.value = 'ssh draft'
+    session.kind.value = 'loop'
+    send.resetProtocolState(true)
+    send.restoreDraft()
+    expect(input.value).toBe('41')
+    expect(serial.hex.value).toBe(true)
+    expect(setupSend().input.value).toBe('')
+    send.resetProtocolState()
+    session.kind.value = 'ssh'
+    send.resetProtocolState(true)
+    send.restoreDraft()
+    expect(input.value).toBe('')
+    send.dispose()
+  })
+
+  it('只在当前组发送内容变化时停止循环，其他协议、其他组与重复刷新不影响', async () => {
+    const groups = ['loop', 'ssh', 'loop'].map((connectionType, id) => ({
+      connectionType,
+      groupId: id + 1,
+      name: 'g' + id
+    }))
+    const commands = groups.map(({ groupId }) => ({
+      id: groupId,
+      groupId,
+      command: 'AT',
+      seqNum: 1
+    }))
+    const invoke = vi.fn(async () => structuredClone({ groups, commands }))
+    vi.stubGlobal('window', { __TAURI__: { core: { invoke } } })
+    const { send } = setupSend()
+    try {
+      await changeBook({ action: 'list' })
+      await nextTick()
+      send.repeat()
+      for (const id of [1, 2, 0]) {
+        commands[id].command += '1'
+        await changeBook({ action: 'list' })
+        await nextTick()
+        expect(send.repeating.value).toBe(id === 0 ? '' : 'all')
+      }
+    } finally {
+      send.dispose()
+      commands.length = 0
+      await changeBook({ action: 'list' })
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('发送预览出错时 Enter 也不能写设备，独立预设仍可发送', async () => {
+    const { send, input, invoke, report } = setupSend({
+      serial: { preview: ref({ error: '第 3 位无效' }) }
+    })
+    input.value = '11G'
+    expect(await send.submit()).toBe(false)
+    expect(report).toHaveBeenCalledWith('第 3 位无效')
+    expect(invoke).not.toHaveBeenCalled()
+    expect(await send.submit({ command: 'AT' })).toBe(true)
+    expect(invoke).toHaveBeenCalledOnce()
+    send.dispose()
+  })
+
   it('提交文本、预设与脱敏结果，并在会话切换后丢弃旧回执', async () => {
     const setup = setupSend()
     const { send, input, invoke, emit, serial, journal } = setup

@@ -1,9 +1,11 @@
+import { computed, shallowRef } from 'vue'
 import { canonical } from '../../../apps/superconnectx/src/shared/SerialPortName'
 import { portTab } from './connectionState'
 import { hasSerialPreferences, serialFor } from './serialPreferences'
 import { terminalFontSize } from './shortcuts'
-import { maxSessions } from './workspaceState'
-import { createLoopTab } from './workspaceTabs'
+import { resolveSshPin } from './workspaceLayout'
+import { maxSessions, workspaceState } from './workspaceState'
+import { createLoopTab, mergePanes, paneId, terminalBehindTool } from './workspaceTabs'
 
 // 标签、重连和旧版导入共用同一份标签生命周期。所有会话操作都在工作区主线程串行触发；
 // openingPath/closing 标记用于挡住重复打开和关闭期间的并发操作。
@@ -25,20 +27,28 @@ export function createWorkspaceSessions({
   select,
   visible,
   showTool,
+  tools = {},
+  profiles,
+  openCommands,
   emitFtpProfile,
   groupTabs
 }) {
   let sequence = 0
 
-  function add(activate = true) {
+  const closed = shallowRef([])
+  const canReopen = computed(() => closed.value.length > 0)
+
+  function add(activate = true, secondary = false) {
     if (terminals.value.length >= maxSessions) {
       message.value = `最多同时打开 ${maxSessions} 个标签`
       return false
     }
     message.value = ''
     sequence++
-    tabs.value.push(createLoopTab(sequence, defaultHistory.value))
-    if (activate) selected.value = sequence
+    const tab = createLoopTab(sequence, defaultHistory.value)
+    if (secondary && pinned.value !== null) tab.secondary = true
+    tabs.value.push(tab)
+    if (activate) select(sequence)
     return true
   }
 
@@ -78,7 +88,46 @@ export function createWorkspaceSessions({
     return { added: added.length, skipped: rows.length - added.length }
   }
 
-  async function remove(tab) {
+  // 只在真正移除后记住脱敏的离线参数。历史不落盘，恢复也不能调用 open 或 toggle。
+  function rememberClosed(tab) {
+    const source = tab.tool
+      ? { tool: tab.protocol ? 'commands' : tab.id, protocol: tab.protocol }
+      : { ...panels.get(tab.key)?.snapshot?.(), label: tab.label, nickname: tab.nickname, color: tab.color }
+    const item = workspaceState({ tabs: [source] }, tools)?.tabs[0]
+    if (item) closed.value = [{ item, secondary: !!tab.secondary }, ...closed.value.slice(0, maxSessions - 1)]
+  }
+  async function reopen() {
+    if (!canReopen.value) return
+    const { item, secondary } = closed.value[0]
+    const pane = { secondary: secondary && pinned.value !== null }
+    const path = item.endpoint?.kind === 'serial' && item.endpoint.name
+    const existing = path && portTab(tabs.value, path, portsMonitor.devices.value)
+    if (item.protocol) openCommands(item.protocol, pane)
+    else if (item.tool) showTool(item.tool, pane)
+    else if (existing) select(existing.key)
+    else {
+      if (!add(true, pane.secondary)) return
+      const tab = tabs.value.at(-1)
+      tab.label = item.label
+      if (item.nickname) tab.nickname = item.nickname
+      if (item.color) tab.color = item.color
+      tab.openingPath = path || null
+      closed.value = closed.value.slice(1)
+      await nextTick()
+      try {
+        // SSH 指纹和重启恢复一样，仅从同名、同主机和端口的已保存配置取回。
+        const pin = resolveSshPin(item.endpoint, item.label, profiles?.value ?? [])
+        const endpoint = pin ? { ...item.endpoint, pin } : item.endpoint
+        panels.get(tab.key)?.restoreOffline({ ...item, endpoint })
+      } finally {
+        tab.openingPath = null
+      }
+      return
+    }
+    closed.value = closed.value.slice(1)
+  }
+
+  async function remove(tab, remember = true) {
     if (!tab || fixed.value.has(tab.id)) return
     if (tab.id === 'ftp' && isFtpLocked()) {
       message.value = '请先断开 FTP 连接'
@@ -99,17 +148,24 @@ export function createWorkspaceSessions({
         tab.closing = false
       }
     }
-    fixed.value.delete(tab.id)
-    if (!tab.tool && visible(tab)) pinned.value = null
-    if (previousTerminal.value === tab.key) previousTerminal.value = null
     const index = tabs.value.findIndex((t) => t.id === tab.id)
     if (index < 0) return
+    if (remember) rememberClosed(tab)
+    fixed.value.delete(tab.id)
+    if (previousTerminal.value === tab.key) previousTerminal.value = null
+    // 等待断开期间可能换栏或切页，按此刻的归属补位。关闭后台页不抢走焦点。
     tabs.value.splice(index, 1)
-    if (!tabs.value.length) selected.value = 0
-    else if (tab.key === selected.value) {
-      const next = tab.tool && tabs.value.find((t) => t.key === previousTerminal.value)
-      select((next || tabs.value[Math.max(0, index - 1)]).key)
+    if (!visible(tab)) return
+    const peers = tabs.value.filter((t) => paneId(t) === paneId(tab))
+    // 沿用 1.x 关闭后选中末页的顺序。工具页优先回到同栏上一个终端。
+    const next = terminalBehindTool(tab, peers, previousTerminal.value) ?? peers.at(-1)
+    if (next) {
+      if (tab.key === selected.value) select(next.key)
+      else pinned.value = next.key
+      return
     }
+    if (tab.key === selected.value) selected.value = pinned.value ?? 0
+    mergePanes(tabs, pinned)
   }
 
   async function open(profile, edit = false) {
@@ -174,5 +230,5 @@ export function createWorkspaceSessions({
     if (tab?.connected) return panels.get(tab.key)?.closeSession(tab.session)
   }
 
-  return { add, remove, open, importSerialTabs, rename, disconnect }
+  return { add, remove, reopen, canReopen, open, importSerialTabs, rename, disconnect }
 }

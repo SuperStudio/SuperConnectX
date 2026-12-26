@@ -7,7 +7,7 @@ import { wheelFollowTarget } from './serialLogViewport'
 
 let nextId = 0
 
-export function createLogEditor(monaco, host, props, lines, display, emit) {
+export function createLogEditor(monaco, host, props, lines, display, emit, mark) {
   const { Range } = monaco
   const line = (row) => editorLine(display(row))
   const settings = () => ({
@@ -202,8 +202,19 @@ export function createLogEditor(monaco, host, props, lines, display, emit) {
   })
   instance.onDidLayoutChange(schedule)
   // 只有点击输出正文才按偏好恢复跟随。查找框、滚动条和过滤定位不能把视口带回末行。
-  instance.onMouseDown(({ target }) => {
+  instance.addAction({
+    id: 'scx.convert', label: '转换所选数据…', contextMenuGroupId: '9_cutcopypaste',
+    run() {
+      const value = instance.getModel().getValueInRange(instance.getSelection())
+      if (value) emit('convert', value.slice(0, 49152))
+    }
+  })
+  instance.onMouseDown(({ target, event }) => {
     const type = monaco.editor.MouseTargetType
+    if (target.type === type.GUTTER_LINE_NUMBERS && event.browserEvent.detail === 2) {
+      mark(lines.value[target.position.lineNumber - 1]?.seq)
+      return
+    }
     if (
       preferences.value.autoScrollOnFocus &&
       (target.type === type.CONTENT_TEXT || target.type === type.CONTENT_EMPTY)

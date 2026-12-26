@@ -28,7 +28,12 @@ pub(super) struct Screen {
     pub(super) recent: Option<VecDeque<u8>>,
     pub(super) codec: Codec,
     pub(super) mcp_reply: Option<SyncSender<Vec<u8>>>,
+    // 调试台仅在主动开始监视后分配采样队列，与应答通道独立。
+    pub(super) capture_allowed: bool,
+    pub(super) capture: Option<scx_core::bench::Recorder>,
+    pub(super) feed: Option<crate::lab::Feed>,
     // 接收队列满时发送端会提前释放。等待端退出前不能让下一个请求占用同一槽位。
+    pub(super) lab_waiting: bool,
     pub(super) mcp_waiting: bool,
     app_cursor: bool,
     bracketed: bool,
@@ -61,7 +66,14 @@ impl Screen {
         if let Some(window) = &mut self.recent {
             append_recent(window, data);
         }
+        // 先保留未经字符解码的 RX，避免非 UTF-8 和二进制帧在显示转换中丢失。
+        if let Some(recorder) = &mut self.capture {
+            recorder.push(false, data, false);
+        }
         let decoded = self.codec.display(data);
+        if let Some(feed) = &mut self.feed {
+            feed.receive(decoded);
+        }
         self.redaction.observe(data);
         if let Some(j) = &mut self.journal {
             j.receive(decoded)?;

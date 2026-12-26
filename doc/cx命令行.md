@@ -173,6 +173,28 @@ cx --config-dir "$dir" config profile delete board --yes
 
 创建遇到同名记录会失败。替换和删除必须指定 `--yes`，不会改动同名网络连接。桌面已打开的连接不会自动切换参数。
 
+## 调试台对应的离线命令
+
+以下示例在临时目录执行。文件名和目标按实际替换。
+
+```sh
+cx cmd find demo --json
+cx frame "AA 02 01 02 AB" --header AA --length-at 1 --little --crc bcc --json
+cx modbus 1 0 2 --function 3 --json
+cx modbus 1 0 2 --reply "01 03 04 00 0A 00 14 DA 3E" --json
+printf '[12:00:02.000] A\n' > one.log
+printf '[12:00:01.000] A\n' > two.log
+cx trace one.log two.log --json
+cx trace one.log two.log --compare --ignore-time --json
+cx send-file board one.log --chunk 1024 --delay-ms 20 --dry-run --json-v2
+```
+
+- `cmd find` 按组名和命令名跨协议搜索，忽略大小写。结果含协议、分组、名称和 ID，不输出命令正文。
+- `frame` 接收单帧 HEX。可选的 `--length-at` 是从零计的单字节长度位置，必须在帧头之后，值为此字段到尾部校验之间的字节数。省略位置则使用帧头和校验之间的所有字节。`--little` 只影响 16 位字的顺序，末尾单字节仍在 `decimal` 中。示例得到 `words: [513]`。帧头、长度或尾部校验错误返回 2。
+- `modbus` 的三个位置参数分别为从站地址 1–247、起始寄存器地址 0–65535、数量 1–125。支持功能码 03（默认）和 04，末地址不能越界。示例生成 `01 03 00 00 00 02 C4 0B`，加上 `--reply` 会检查 CRC、从站、功能码、字节数，示例寄存器为 10、20。生成和解析都不写设备。
+- `trace` 接受 1–32 份 UTF-8 日志，合计上限 8 MiB、10 万行。按行首时间排序，`source` 从 0 起，`line` 从 1 起，无时间行在前，同一时间按文件顺序排列。两份文件使用 `--compare` 仅输出差异，单侧新增行在另一侧显示 null。可附加 `--ignore-time` 忽略行首时间，示例得到空数组。对比向前查找最多 32 行重新对齐。
+- `send-file` 预演原始文件字节。确认后去掉 `--dry-run` 才会写入目标，支持串口、TCP、UDP 和 Telnet。每包默认 1024 B（1–16384），间隔默认 20 ms（0–600000），最多 16 MiB、65536 包。空文件、不合规参数和非 none 行尾会在写入前被拒绝。按包等待写完，不校验对端是否已保存，预演输出包含文件数据。
+
 ## 多步脚本与补全
 
 将下列数组保存为 `steps.json`。用 `cx script board steps.json --var cmd=AT --dry-run --json-v2` 预演，确认目标后去掉 `--dry-run`。变量只替换 `send` 和 `expect` 中的占位符。不要在命令行参数中填写密码。
@@ -186,4 +208,48 @@ cx --config-dir "$dir" config profile delete board --yes
 
 一次 1 至 256 步。每步可指定 `hex`、`eol` 和 `crc`。没有断言时只等写完，`delayMs` 是本步结束到下一步发送之间的间隔。整份脚本先校验，任何一步不合法都不会发送。执行时遇到超时、失败行或写入错误立即停止。`--json-v2` 输出逐步记录及汇总，可重定向到 JSON Lines 报告文件。回复可能含敏感数据。
 
+用 `cx script board steps.json --var cmd=AT --count 10 --dry-run --json-v2` 可查看整份计划的轮数、总帧数和总字节数。`--count` 默认为 1，必须为正整数。每步超时默认为 2000 ms，范围 1–600000 ms，步后延迟默认为 0，范围 0–600000 ms。桌面脚本页可直接导入这个数组。变量赋值和轮数单独提供。若设备的默认行尾不同，请在步骤中显式设置 `eol`。
+
+实发时每条 `item` 提供 `iteration`、`step`、`writeState`、`reason` 和 `elapsedMs`。多步 `summary` 保留成功步数 `completed`，另列实际尝试步数 `total`、百分数 `successRate` 和 `timeoutRate`、次数 `timeout` 和 `disconnected`、累计及平均耗时 `elapsedMs` 和 `averageMs`。耗时包含写入与等待，不含步间延迟。首步通过、第二步命中失败行时成功率为 50%，后续步骤没有执行。退出码仍按原有规则处理。回复、文件和预演可能含敏感内容，请妥善保存报告。
+
 用 `cx completion bash`、`cx completion zsh`、`cx completion fish` 或 `cx completion powershell` 将补全脚本输出到标准输出。该命令不会修改 shell 配置。
+
+## 本机模拟、抓包与定时压测
+
+以下命令与[桌面调试台](Tauri桌面端.md#本机模拟与双向抓包)共用规则、抓包和脚本格式。将以下数组存成 UTF-8 文件 `device.json`。
+
+```json
+[
+  {"request":"AT","reply":"OK"},
+  {"request":"PING","every":3,"reply":"FAIL"},
+  {"request":"PING","delayMs":50,"reply":"PONG"},
+  {"request":"TIMEOUT","silent":true},
+  {"request":"DROP","disconnect":true}
+]
+```
+
+运行 `cx mock device.json --port 19090`，用 Ctrl+C 停止。省略端口或传 0 时系统分配空闲端口，`--json` 返回 `port` 和 `target`。只监听 127.0.0.1，最多 16 路并发。规则 1–128 条，按 CR 或 LF 分行，忽略空行，精确匹配 UTF-8 文本。每个连接独立计数，取第一条满足 `every` 的规则，未命中回复 ERROR。请求和文本回复各不超过 16 KiB。每条规则在 `reply`（追加 CRLF）、`replyHex`（原始字节）、`silent: true`、`disconnect: true` 中选一项。可选延迟 `delayMs` 默认为 0，最多 60000 ms，`every` 默认为 1，必须为正整数。
+
+将下列步骤存为 `test.json`。第二个终端使用同一端口，端口被占用时请改用启动命令实际打印的地址。
+
+```json
+[
+  {"send":"AT","expect":"OK","timeoutMs":2000,"delayMs":200},
+  {"send":"PING","expect":"PONG","failOn":["FAIL"]}
+]
+```
+
+```sh
+cx capture tcp://127.0.0.1:19090 -o data.scx --script test.json
+cx replay data.scx --speed 2 --json-v2
+cx replay data.scx --script generated.json
+cx script tcp://127.0.0.1:19090 generated.json --dry-run --json-v2
+cx stress tcp://127.0.0.1:19090 test.json --duration 24h --dry-run --json-v2
+cx stress tcp://127.0.0.1:19090 test.json --duration 8h --interval 1s --report-every 60s --continue-on-error --json-v2 > report.jsonl
+```
+
+- `capture` 支持串口、TCP、UDP，禁用 Telnet 和 SSH。比如 `cx capture 1 -o sample.scx --duration 30s` 在串口只接收，省略时长则等 Ctrl+C 或连接结束。带 `--script` 时主动执行一轮，可传 `--var KEY=VALUE`，不能再传 `--duration`。只记录该进程的实际读写，没有应答条件的步骤写完即走，若要捕获回复请填断言。
+- `.scx` 是版本 1 JSON，含 `dropped` 和 `frames`。每块的 `atUs` 是开始后微秒数，`tx` 为真表示发送，`bytes` 是原始长度，`hex` 按空格分隔，`masked` 表示已遮蔽。保存最近 8192 块、合计最多 4 MiB 原始数据，单块上限 64 KiB。录制正常结束或脚本失败退出时写入新文件，不覆盖已有路径。进程被强制终止时可能没有完整文件。CLI 不自动脱敏，文件及应答报告都可能含明文。
+- `replay` 只读文件，最多 32 MiB。默认按块间隔回放，倍速为 1–1000 的整数。指定 `--script` 时只将发送转为 HEX 步骤，保留原有行尾，发送时间差按毫秒向下取整。缺失、遮蔽发送、单次发送超过 16 KiB、超过 256 次、没有发送或发送间隔超过 10 分钟均拒绝生成。生成后请核对命令并补充必要的成功和失败条件。脚本文件上限 16 MiB。
+- `stress` 接受同样的脚本和 `--var`。时长必填，100 ms 至 7 天，支持 ms、s、m、h，裸数字为秒。轮间隔默认 1 秒，范围 100–600000 ms，取末步延迟与轮间隔中的较大值。报告周期默认 60 秒，最短 1 秒。预演只展开一轮并给出计时配置。到期不再开始下一步，已开始的步骤仍按原超时完成。
+- 使用 `--json-v2` 逐行读取 `item`、达到周期后在步骤结束时输出的累计 `progress` 和最终 `summary`。汇总包含 `total`、`completed`、`cancelled`、成功率、超时率、断线次数、步骤耗时总和、平均、最大及 P95 毫秒数。取消不计入分母。默认首次失败停止。仅显式指定 `--continue-on-error` 时允许超时和断言失败继续，最终仍返回最近一次失败码，断线和写入错误立即停。汇总的 `wallMs` 是实际经过时间，包含轮间隔。遇错后 `iteration`、`step`、`reason`、`writeState` 一起指向最后一次失败，不能据此自动重发。普通 `--json` 遇错停止时也输出最终统计。示例每第三次 PING 命中 FAIL，跑到期限预期退出码 7。可将 8h 改为 5s 快速验证。

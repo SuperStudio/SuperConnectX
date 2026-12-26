@@ -38,6 +38,97 @@ pub enum Action {
         file: PathBuf,
         #[arg(long)]
         var: Vec<String>,
+        /// 整份脚本的执行轮数，任一步失败不再重发
+        #[arg(long, default_value = "1")]
+        count: NonZeroU64,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// 在本机 127.0.0.1 运行模拟设备。标准输出显示监听地址，Ctrl+C 停止
+    Mock {
+        file: PathBuf,
+        #[arg(long, default_value = "0")]
+        port: u16,
+    },
+    /// 定时运行 JSON 脚本，默认失败即停止
+    Stress {
+        #[command(flatten)]
+        port: PortArgs,
+        file: PathBuf,
+        #[arg(long)]
+        var: Vec<String>,
+        #[arg(long,value_parser=duration)]
+        duration: Duration,
+        #[arg(long,value_parser=duration,default_value="1s")]
+        interval: Duration,
+        #[arg(long,value_parser=duration,default_value="60s")]
+        report_every: Duration,
+        #[arg(long)]
+        continue_on_error: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// 录制原始通信，默认只接收。传入 --script 执行步骤并记录双向字节
+    Capture {
+        #[command(flatten)]
+        port: PortArgs,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, conflicts_with = "duration")]
+        script: Option<PathBuf>,
+        #[arg(long, requires = "script")]
+        var: Vec<String>,
+        #[arg(short='t',long,value_parser=duration)]
+        duration: Option<Duration>,
+    },
+    /// 离线查看抓包。--script 输出可检查的脚本，绝不连接设备
+    Replay {
+        file: PathBuf,
+        #[arg(long)]
+        script: Option<PathBuf>,
+        #[arg(long, default_value="1",value_parser=clap::value_parser!(u16).range(1..=1000))]
+        speed: u16,
+    },
+    /// 离线拆帧，单字节长度域指示负载长度，位置从零计数
+    Frame {
+        hex: String,
+        #[arg(long, default_value = "")]
+        header: String,
+        #[arg(long)]
+        length_at: Option<usize>,
+        #[arg(long)]
+        little: bool,
+        #[arg(long)]
+        crc: Option<String>,
+    },
+    /// 离线生成 Modbus RTU 03/04 请求，可用 --reply 校验并解析回包
+    Modbus {
+        address: u8,
+        start: u16,
+        count: u16,
+        #[arg(long, default_value = "3")]
+        function: u8,
+        #[arg(long)]
+        reply: Option<String>,
+    },
+    /// 按行首时间合并静态日志，--compare 对比两份日志
+    Trace {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        #[arg(long)]
+        compare: bool,
+        #[arg(long, requires = "compare")]
+        ignore_time: bool,
+    },
+    /// 分包原样发送二进制或文本文件，无行尾，先用 --dry-run 预演
+    SendFile {
+        #[command(flatten)]
+        port: PortArgs,
+        file: PathBuf,
+        #[arg(long,default_value="1024",value_parser=clap::value_parser!(u16).range(1..=16384))]
+        chunk: u16,
+        #[arg(long,default_value="20",value_parser=clap::value_parser!(u32).range(..=600000))]
+        delay_ms: u32,
         #[arg(long)]
         dry_run: bool,
     },
@@ -171,9 +262,9 @@ pub enum Action {
     },
     /// 离线校验。完整算法列表见 capabilities --json
     Crc { algorithm: String, hex: String },
-    /// 列出串口命令组和预设名称，不打印内容
+    /// 查看串口命令组，find 跨协议按组名和预设名称查找，不打印内容
     Cmd {
-        #[arg(value_parser=["ls","show"],default_value="ls")]
+        #[arg(value_parser=["ls","show","find"],default_value="ls")]
         action: String,
         name: Option<String>,
     },

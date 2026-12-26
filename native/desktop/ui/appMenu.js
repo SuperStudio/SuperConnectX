@@ -30,6 +30,7 @@ export function createAppActions({
     if (['appDir', 'dataDir', 'enableCx', 'exit'].includes(action)) {
       return invoke('desktop_action', { action }).catch((e) => reportError(String(e)))
     }
+    if (action === 'lab' || action === 'palette') return panel.value.openLab(action === 'palette' ? '命令' : undefined)
     if (action === 'font') return panel.value.chooseFont(anchor)
     if (action === 'fontSize') return panel.value.chooseFontSize(anchor)
     if (['supercom', 'legacyBackup'].includes(action)) {
@@ -97,6 +98,8 @@ export function createAppActions({
       [
         'create',
         'add',
+        'reopen',
+        'focusOther',
         'toggleSidebar',
         'toggleBottom',
         'saveLog',

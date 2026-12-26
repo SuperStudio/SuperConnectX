@@ -5,13 +5,36 @@ import { serialLabel } from '../../../apps/superconnectx/src/shared/SerialPortNa
 export function createPortMonitor(scan) {
   const devices = shallowRef([])
   const scanned = shallowRef(false)
-  let pending
+  const changes = shallowRef([])
+  let pending, expiry
+  function clearChanges() {
+    clearTimeout(expiry)
+    changes.value = []
+  }
+  // 第一次成功扫描只建立基线。按路径比较，避免排序变化或驱动补全描述造成虚假插拔。
+  function highlight(rows) {
+    const before = new Set(devices.value.map((row) => row.path))
+    const after = new Set(rows.map((row) => row.path))
+    const diff = [
+      ...rows.filter((row) => !before.has(row.path)).map((row) => ({ ...row, added: true })),
+      ...devices.value
+        .filter((row) => !after.has(row.path))
+        .map((row) => ({ ...row, added: false }))
+    ]
+    if (!diff.length) return
+    clearTimeout(expiry)
+    changes.value = diff
+    expiry = setTimeout(clearChanges, 5000)
+  }
   function refresh() {
     if (!pending)
       pending = Promise.resolve()
         .then(scan)
         .then((rows) => {
-          if (JSON.stringify(rows) !== JSON.stringify(devices.value)) devices.value = rows
+          if (JSON.stringify(rows) !== JSON.stringify(devices.value)) {
+            if (scanned.value) highlight(rows)
+            devices.value = rows
+          }
           scanned.value = true
           return devices.value
         })
@@ -44,11 +67,12 @@ export function createPortMonitor(scan) {
     schedule(500)
     return () => {
       stopped = true
+      clearChanges()
       clearTimeout(timer)
       doc.removeEventListener('visibilitychange', visibility)
     }
   }
-  return { devices, scanned, refresh, start }
+  return { devices, scanned, changes, refresh, start }
 }
 // 编号由 Rust 在筛选和排序前分配。离线标签不依赖当前列表位置。
 const aliases = shallowRef({})

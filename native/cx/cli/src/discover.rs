@@ -40,7 +40,7 @@ pub fn describe(name: Option<String>, json: bool) -> Result<()> {
                 .collect();
             let id = a.get_id().as_str();
             let unit = match id {
-                "timeout" | "duration" | "every" => Some("s"),
+                "timeout" | "duration" | "every" | "interval" | "report_every" => Some("s"),
                 "open_timeout" | "write_timeout" => Some("ms"),
                 _ => None,
             };
@@ -58,7 +58,8 @@ pub fn describe(name: Option<String>, json: bool) -> Result<()> {
                 _ if !a.get_action().takes_values() => "boolean",
                 "dtr" | "rts" => "boolean",
                 "port" | "count" | "baud" | "speed" | "data_bits" | "limit" | "from_line"
-                | "tail" => "integer",
+                | "tail" | "function" | "address" | "start" | "chunk" | "delay_ms"
+                | "length_at" => "integer",
                 "stop_bits" => "number",
                 _ => "string",
             };
@@ -70,6 +71,9 @@ pub fn describe(name: Option<String>, json: bool) -> Result<()> {
             };
             let range = match id {
                 "write_timeout" | "open_timeout" => json!({"minMs":0,"maxMs":60000}),
+                "duration" if cmd.get_name() == "stress" => json!({"minMs":100,"maxMs":604800000}),
+                "interval" => json!({"minMs":100,"maxMs":600000}),
+                "report_every" => json!({"minMs":1000,"maxMs":u64::MAX}),
                 "duration" | "every" | "timeout" => json!({"minMs":1,"maxMs":u64::MAX}),
                 _ => Value::Null,
             };
@@ -85,13 +89,26 @@ pub fn describe(name: Option<String>, json: bool) -> Result<()> {
         info["arguments"] = json!(args);
         info["deviceAccess"] = json!(matches!(
             cmd.get_name(),
-            "ls" | "info" | "send" | "run" | "rec" | "open" | "script" | "gui" | "ssh"
+            "ls" | "info"
+                | "send"
+                | "run"
+                | "rec"
+                | "open"
+                | "script"
+                | "send-file"
+                | "capture"
+                | "stress"
+                | "gui"
+                | "ssh"
         ));
         info["mayWriteDevice"] = json!(matches!(
             cmd.get_name(),
-            "send" | "run" | "open" | "script" | "gui" | "ssh"
+            "send" | "run" | "open" | "script" | "send-file" | "capture" | "stress" | "gui" | "ssh"
         ));
-        if matches!(cmd.get_name(), "send" | "run" | "script") {
+        if matches!(
+            cmd.get_name(),
+            "send" | "run" | "script" | "send-file" | "stress"
+        ) {
             info["dryRunOffline"] = json!(true);
         }
     }

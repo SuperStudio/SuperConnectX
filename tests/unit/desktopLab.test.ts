@@ -1,0 +1,513 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  createCapture,
+  mergeTrace,
+  metrics,
+  confirmPaste,
+  convert,
+  createPlayback,
+  createRunner,
+  exportLab,
+  filePlan,
+  intervalMs,
+  samples,
+  summary
+} from '../../native/desktop/ui/lab.js'
+import { createMonitor } from '../../native/desktop/ui/labMonitor.js'
+import { workspaceState } from '../../native/desktop/ui/workspaceState.js'
+import {
+  resolveWorkspaceShortcut,
+  runShortcutCommand
+} from '../../native/desktop/ui/workspaceShortcuts.js'
+const one = { id: 1, key: 11, name: 'A', encoding: 'utf8' },
+  two = { id: 2, key: 22, name: 'B', encoding: 'gbk' }
+const steps = [{ send: 'AT' }]
+const plans = [{ bytes: 2, delayMs: 0 }]
+afterEach(() => vi.useRealTimers())
+
+describe('调试台发送', () => {
+  it('整组预检，任一目标编码失败都不会写入', async () => {
+    const invoke = vi.fn(async (_, { request }) => {
+      if (request.encoding === 'gbk') throw Error('无效编码')
+      return plans
+    })
+    const runner = createRunner({ invoke, active: () => true, record: vi.fn() })
+    await expect(runner.run([one, two], { steps, variables: 'x=1\n' })).rejects.toThrow('无效编码')
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['lab_tool', 'lab_tool'])
+    expect(invoke.mock.calls[0][1].request.variables).toEqual(['x=1'])
+    await expect(runner.run([], { steps })).rejects.toThrow()
+    await expect(runner.run([one, one], { steps })).rejects.toThrow()
+    await expect(runner.run([one], { steps, count: 0 })).rejects.toThrow()
+  })
+  it('并发会话独立判定，超时停止本机，统计逐步耗时并导出', async () => {
+    const invoke = vi.fn(async (cmd, params) =>
+      cmd === 'lab_tool' ? plans : params.id === 1 ? 'passed' : 'timeout'
+    )
+    const record = vi.fn()
+    let time = 0
+    const runner = createRunner({ invoke, active: () => true, record, now: () => (time += 10) })
+    await runner.run([one, two], { steps, count: 2 })
+    const rows = record.mock.calls.map(([r]) => r)
+    expect(rows.map((r) => [r.id, r.status, r.iteration])).toEqual([
+      [1, 'passed', 1],
+      [2, 'timeout', 1],
+      [1, 'passed', 2]
+    ])
+    expect(summary(rows)).toMatchObject({
+      successRate: 66.67,
+      timeoutRate: 33.33,
+      total: 3,
+      timeout: 1
+    })
+    expect(summary([]).averageMs).toBe(0)
+    await exportLab(invoke, rows, true)
+    expect(invoke).toHaveBeenLastCalledWith('lab_tool', {
+      request: {
+        action: 'export',
+        format: 'json',
+        incident: true,
+        content: JSON.stringify(rows, null, 2)
+      }
+    })
+  })
+  it('文件按原始字节分包，延迟内取消或重连不发下一包', async () => {
+    vi.useFakeTimers()
+    const file = filePlan(new Uint8Array([1, 0, 255]), 2, 100)
+    expect(file.at(1).data).toEqual([255])
+    expect(() => filePlan(new Uint8Array(), 1, 1)).toThrow()
+    expect(() => filePlan(new Uint8Array(65537), 1, 1)).toThrow()
+    expect(() => filePlan(new Uint8Array(2), 0, 1)).toThrow()
+    let online = true
+    const invoke = vi.fn(async () => false),
+      record = vi.fn()
+    const runner = createRunner({ invoke, active: () => online, record })
+    const a = runner.run([one], { file })
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(runner.run([one], { file })).rejects.toThrow('先停止')
+    runner.stop()
+    await a
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'cancelled' }))
+    const b = runner.run([one], { file })
+    await vi.advanceTimersByTimeAsync(0)
+    online = false
+    await vi.advanceTimersByTimeAsync(100)
+    await b
+    expect(invoke.mock.calls).toEqual(Array(2).fill(['session_send', { id: 1, data: [1, 0] }]))
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'disconnected' }))
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('中止等待只取消本次会话，驱动异常不追加步骤', async () => {
+    let finish
+    const pending = new Promise((resolve) => {
+      finish = resolve
+    })
+    const record = vi.fn()
+    const invoke = vi.fn(async (cmd) => {
+      if (cmd === 'lab_tool') return plans
+      if (cmd === 'lab_step') return pending
+    })
+    const runner = createRunner({ invoke, active: () => true, record })
+    const task = runner.run([one], { steps, count: 3 })
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2))
+    runner.stop()
+    runner.stop()
+    finish('passed')
+    await task
+    expect(invoke).toHaveBeenLastCalledWith('lab_feed', { id: 1, action: 'cancel' })
+    expect(record).toHaveBeenCalledTimes(1)
+    expect(record.mock.calls[0][0].status).toBe('cancelled')
+    invoke.mockRejectedValueOnce(Error('busy'))
+    await runner.run([one], { file: filePlan(new Uint8Array([1, 2]), 1, 0) })
+    expect(record.mock.calls[1][0]).toMatchObject({ error: 'Error: busy', status: 'error' })
+  })
+})
+describe('监视与日志', () => {
+  const options = {
+    keywords: ['ERROR'],
+    before: 1,
+    after: 1,
+    save: true,
+    auto: { match: 'ready', send: 'AT', delay: 300, count: 1 }
+  }
+  function fixture(batches) {
+    vi.useFakeTimers()
+    vi.setSystemTime(10000)
+    const invoke = vi.fn(async (cmd, { action }) => {
+      if (cmd === 'lab_tool') return plans
+      if (action === 'poll') return batches.shift() || { rows: [] }
+    })
+    const api = {
+      invoke,
+      active: vi.fn(() => true),
+      state: vi.fn(),
+      archive: vi.fn(async () => {}),
+      update: vi.fn(),
+      alert: vi.fn(),
+      report: vi.fn()
+    }
+    return { ...createMonitor(api), ...api }
+  }
+  it('仅接收行触发一次延迟应答，告警去重并保留指定前后文', async () => {
+    const m = fixture([
+      {
+        rows: [
+          { at: 10000, text: 'ERROR ready' },
+          { at: 8000, text: 'old' },
+          { at: 9900, text: 'before' }
+        ]
+      },
+      { rows: [{ at: 10250, text: 'ERROR ready' }] },
+      { rows: [{ at: 10500, text: 'ready' }] }
+    ])
+    await m.start([one], options)
+    await vi.advanceTimersByTimeAsync(299)
+    expect(m.invoke.mock.calls.some(([cmd]) => cmd === 'lab_step')).toBe(false)
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(m.invoke.mock.calls.filter(([cmd]) => cmd === 'lab_step')).toHaveLength(1)
+    expect(m.state).toHaveBeenLastCalledWith(true, 0)
+    expect(m.alert).toHaveBeenCalledTimes(1)
+    expect(m.archive.mock.calls[0][0].rows.map((r) => r.text)).toEqual([
+      'before',
+      'ERROR ready',
+      'ERROR ready',
+      'ready'
+    ])
+    m.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('多目标禁用自动回复，合并按时排序且不匹配本地回显', async () => {
+    const m = fixture([
+      { rows: [{ at: 5, text: 'ERROR ready', tx: true }] },
+      { rows: [{ at: 4, text: 'B' }] }
+    ])
+    await expect(m.start([one, two], options)).rejects.toThrow('一个目标')
+    await m.start([one, two], { ...options, auto: null })
+    expect(m.update.mock.calls.at(-1)[0].map((r) => r.id)).toEqual([2, 1])
+    expect(m.alert).not.toHaveBeenCalled()
+    m.stop()
+  })
+  it('丢包停机、旧轮询晚到、断开和手动停止都不会误发', async () => {
+    const m = fixture([{ rows: [{ at: 10000, text: 'ready' }] }, { dropped: 1 }])
+    await m.start([one], options)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(String(m.report.mock.calls[0][0])).toContain('溢出')
+    expect(m.state).toHaveBeenLastCalledWith(false, 0)
+    expect(m.invoke.mock.calls.some(([cmd]) => cmd === 'lab_step')).toBe(false)
+    let finish
+    const late = fixture([
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    ])
+    const wait = late.start([one], { ...options, auto: null })
+    await vi.advanceTimersByTimeAsync(0)
+    late.stop()
+    finish({ rows: [{ at: 10000, text: 'ERROR ready' }] })
+    await wait
+    expect(late.alert).not.toHaveBeenCalled()
+    const disconnected = fixture([{ rows: [{ at: 10000, text: 'ready' }] }])
+    await disconnected.start([one], options)
+    disconnected.active.mockReturnValue(false)
+    await vi.advanceTimersByTimeAsync(350)
+    expect(disconnected.invoke.mock.calls.some(([cmd]) => cmd === 'lab_step')).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('数值曲线、跨日书签和转换只处理有效值', () => {
+    expect(
+      samples(
+        [
+          { text: 'temp=-1.3' },
+          { text: 'temp: 2e2' },
+          { text: 'temp:no' },
+          { text: 'temp=3', tx: true }
+        ],
+        'temp'
+      )
+    ).toEqual([-1.3, 200])
+    expect(samples([], '')).toEqual([])
+    expect(intervalMs('23:59:59.880', '00:00:00.02')).toBe(140)
+    expect(intervalMs('2026-01-01 12:00:00.001', '2026-01-01 12:00:01.301')).toBe(1300)
+    expect(intervalMs('', '')).toBeNull()
+    expect(convert('0x41 42', 'HEX')['ASCII / UTF-8']).toBe('AB')
+    expect(convert('中', 'ASCII').HEX).toBe('E4 B8 AD')
+    expect(convert('65 66', '十进制').HEX).toBe('41 42')
+    expect(convert('1700000000', '时间戳').毫秒).toBe(1700000000000)
+    expect(convert('1700000000000', '时间戳').毫秒).toBe(1700000000000)
+    expect(convert('', 'HEX')).toBeNull()
+    expect(() => convert('xyz', '时间戳')).toThrow()
+    expect(() => convert('AA0', 'HEX')).toThrow()
+    expect(() => convert('256', '十进制')).toThrow()
+    expect(() => convert('65,', '十进制')).toThrow()
+    expect(() => convert('0x41', '十进制')).toThrow()
+  })
+})
+it('模板只接受外观和分组白名单，Ctrl+数字定位目标，命令快捷键不写设备', () => {
+  const item = {
+    endpoint: { kind: 'ssh', host: 'local', password: 'private' },
+    color: '#3884dc',
+    nickname: '  串口 A ',
+    commandGroup: '常用',
+    draft: 'private'
+  }
+  const layout = workspaceState({ tabs: [item, { ...item, color: 'url(bad)' }] }, {})
+  expect(layout.tabs[0]).toMatchObject({
+    nickname: '串口 A',
+    color: '#3884dc',
+    commandGroup: '常用'
+  })
+  expect(JSON.stringify(layout)).not.toContain('private')
+  expect(layout.tabs[1]).not.toHaveProperty('color')
+  const api = {
+    tabs: { value: [one, two] },
+    selected: { value: 11 },
+    panels: new Map(),
+    select: vi.fn(),
+    openLab: vi.fn()
+  }
+  const event = { ctrlKey: true, key: '2', preventDefault: vi.fn(), stopPropagation: vi.fn() }
+  const context = { active: true, documentRef: { querySelector: () => null } }
+  const action = resolveWorkspaceShortcut(event, context)
+  runShortcutCommand(action.command, api)
+  expect(api.select).toHaveBeenCalledWith(22)
+  runShortcutCommand(
+    resolveWorkspaceShortcut({ ...event, key: 'P', shiftKey: true }, context).command,
+    api
+  )
+  expect(api.openLab).toHaveBeenCalledWith('命令')
+  expect(resolveWorkspaceShortcut({ ...event, isComposing: true }, context)).toBeNull()
+})
+it('单行粘贴直发，多行取消或回调晚于会话切换时不写入', async () => {
+  let active = 1
+  const confirm = vi.fn(),
+    write = vi.fn()
+  const paste = (text) => confirmPaste(text, 1, () => active, confirm, write)
+  await paste('AT')
+  expect(confirm).not.toHaveBeenCalled()
+  await paste('AT\r\n')
+  expect(confirm).toHaveBeenLastCalledWith(2)
+  confirm.mockRejectedValueOnce('cancel')
+  await paste('a\nb')
+  confirm.mockImplementationOnce(() => {
+    active = 2
+  })
+  await paste('a\rb')
+  expect(write.mock.calls).toEqual([['AT'], ['AT\r\n']])
+})
+
+it('回放从首行开始，暂停保留剩余时间，倍速、拖动与结束释放定时器', () => {
+  vi.useFakeTimers()
+  const rows = { value: [{ time: '12:00:00.000' }, { time: '12:00:01.000' }, { time: '' }] }
+  const cursor = { value: 2 },
+    playing = { value: false },
+    speed = { value: 1 }
+  const player = createPlayback({ rows, cursor, playing, speed })
+  player.play()
+  vi.advanceTimersByTime(400)
+  player.pause()
+  vi.advanceTimersByTime(5000)
+  expect(cursor.value).toBe(1)
+  speed.value = 2
+  player.play()
+  vi.advanceTimersByTime(299)
+  expect(cursor.value).toBe(1)
+  vi.advanceTimersByTime(1)
+  expect(cursor.value).toBe(2)
+  vi.advanceTimersByTime(125)
+  expect(cursor.value).toBe(3)
+  expect(playing.value).toBe(false)
+  player.seek(1)
+  player.play()
+  player.seek(0)
+  expect(cursor.value).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('首轮完成后停止不把未发送的下一步算作失败', async () => {
+  const rows = []
+  const invoke = vi.fn(async (cmd) => (cmd === 'lab_tool' ? plans : 'passed'))
+  const runner = createRunner({
+    invoke,
+    active: () => true,
+    record: (row) => {
+      rows.push(row)
+      runner.stop()
+    }
+  })
+  await runner.run([one], { steps, count: 2 })
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === 'lab_step')).toHaveLength(1)
+  expect(summary(rows)).toMatchObject({ total: 1, cancelled: 1, successRate: 100 })
+})
+it('监视故障只隔离异常来源，丢行计数可见', async () => {
+  vi.useFakeTimers()
+  const update = vi.fn(),
+    report = vi.fn(),
+    state = vi.fn(),
+    lost = vi.fn()
+  const invoke = vi.fn(async (_, p) =>
+    p.action === 'poll'
+      ? p.id === 1
+        ? { dropped: 4, rows: [] }
+        : { rows: [{ at: 5, text: 'alive' }] }
+      : null
+  )
+  const monitor = createMonitor({
+    invoke,
+    update,
+    active: (t) => t.id !== 3,
+    report,
+    alert: vi.fn(),
+    archive: vi.fn(),
+    state,
+    lost
+  })
+  await monitor.start([one, two, { id: 3, name: 'C' }], {
+    before: 0,
+    after: 0,
+    keywords: [],
+    capacity: 512
+  })
+  expect(invoke).toHaveBeenCalledWith('lab_feed', { id: 2, action: 'start', capacity: 512 })
+  await vi.advanceTimersByTimeAsync(250)
+  expect(update.mock.calls.at(-1)[0].map((r) => r.id)).toEqual([2, 2])
+  expect(lost).toHaveBeenCalledWith(1, 4)
+  expect(report).toHaveBeenCalledTimes(2)
+  expect(state).toHaveBeenLastCalledWith(true, 0)
+  monitor.stop()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+describe('定时压测和录制', () => {
+  it.each([8, 24])('运行 %i 小时，到期不发下一轮并保留独立累计值', async (hours) => {
+    vi.useFakeTimers()
+    const durationMs = hours * 3600000
+    const totals = metrics()
+    const record = vi.fn(totals.add)
+    const invoke = vi.fn(async (cmd, req) => {
+      if (cmd === 'lab_tool') return plans
+      expect(req.packet.keepReply).toBe(true)
+      return { status: record.mock.calls.length ? 'passed' : 'failed', reply: 'OK' }
+    })
+    const runner = createRunner({ invoke, active: () => true, record })
+    const task = runner.run([one], {
+      steps,
+      stress: { durationMs, intervalMs: 600000, keepGoing: true },
+      keepReply: true
+    })
+    await vi.advanceTimersByTimeAsync(durationMs)
+    await task
+    expect(totals.snapshot()).toMatchObject({
+      total: hours * 6,
+      success: hours * 6 - 1,
+      cancelled: 0
+    })
+    expect(record.mock.calls.at(-1)[0].reply).toBe('OK')
+    expect(vi.getTimerCount()).toBe(0)
+    expect(plans[0]).not.toHaveProperty('keepReply')
+  })
+  it('压测校验参数，默认失败即停，允许超时继续也不会跨断线重试', async () => {
+    vi.useFakeTimers()
+    const stress = { intervalMs: 100, durationMs: 3000 }
+    const record = vi.fn()
+    const invoke = vi.fn(async (cmd) =>
+      cmd === 'lab_tool' ? plans : { status: 'timeout', reply: 'SECRET' }
+    )
+    const runner = createRunner({ invoke, active: () => record.mock.calls.length < 2, record })
+    await expect(runner.run([one, two], { steps, stress })).rejects.toThrow()
+    await expect(
+      runner.run([one], { steps, stress: { ...stress, durationMs: 8 * 86400000 } })
+    ).rejects.toThrow()
+    expect(invoke).not.toHaveBeenCalled()
+    await runner.run([one], { steps, stress })
+    expect(record.mock.calls[0][0].reply).toBeUndefined()
+    const task = runner.run([one], { steps, stress: { ...stress, keepGoing: true } })
+    await vi.advanceTimersByTimeAsync(100)
+    await task
+    expect(record.mock.calls.map(([r]) => r.status)).toEqual(['timeout', 'timeout', 'disconnected'])
+    expect(
+      summary(Array.from({ length: 20 }, (_, i) => ({ status: 'passed', elapsedMs: i + 1 })))
+    ).toMatchObject({ p95Ms: 19, maxMs: 20 })
+  })
+  it('停止时等增量返回再合并尾包，重复停止只回收一次', async () => {
+    vi.useFakeTimers()
+    const update = vi.fn(),
+      state = vi.fn(),
+      report = vi.fn()
+    let resume
+    const invoke = vi.fn(async (_, { action }) => {
+      if (action === 'drain')
+        return new Promise((resolve) => {
+          resume = resolve
+        })
+      if (action === 'finish') return { dropped: 0, frames: [{ bytes: 2 }] }
+    })
+    const cap = createCapture({ invoke, update, state, report })
+    await cap.start(1)
+    await expect(cap.start(2)).rejects.toThrow()
+    await vi.advanceTimersByTimeAsync(250)
+    const done = cap.stop()
+    expect(cap.stop()).toBe(done)
+    expect(invoke).toHaveBeenCalledTimes(2)
+    resume({ dropped: 3, frames: [{ bytes: 1 }] })
+    await done
+    expect(update).toHaveBeenLastCalledWith({
+      version: 1,
+      dropped: 3,
+      frames: [{ bytes: 1 }, { bytes: 2 }]
+    })
+    expect(invoke).toHaveBeenLastCalledWith('lab_feed', { action: 'finish', id: 1 })
+    expect(state).toHaveBeenLastCalledWith(null)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('总字节及条数分别限流，断线后的记录标记缺失', async () => {
+    vi.useFakeTimers()
+    const update = vi.fn(),
+      state = vi.fn(),
+      report = vi.fn()
+    const invoke = vi.fn(async (_, { action }) => {
+      if (action !== 'capture') throw Error('已断开')
+    })
+    const cap = createCapture({ invoke, update, state, report })
+    await cap.start(1)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(state).toHaveBeenLastCalledWith(null)
+    expect(report).toHaveBeenCalled()
+    expect(update.mock.calls.at(-1)[0].dropped).toBeGreaterThan(0)
+    const near = { frames: Array(64).fill({ bytes: 65536 }), dropped: 0 }
+    expect(mergeTrace(near, { frames: [{ bytes: 1 }], dropped: 1 }).dropped).toBe(2)
+    expect(
+      mergeTrace(near, { frames: Array(8193).fill({ bytes: 1 }), dropped: 1 }).frames
+    ).toHaveLength(8192)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+it('抓包回放依据微秒差调速和定位，启动失败保留上次录制', async () => {
+  vi.useFakeTimers()
+  const update = vi.fn(),
+    report = vi.fn(),
+    state = vi.fn()
+  const cap = createCapture({
+    invoke: vi.fn().mockRejectedValue(Error('禁止抓包')),
+    update,
+    report,
+    state
+  })
+  await expect(cap.start(5)).rejects.toThrow('禁止抓包')
+  expect(update).not.toHaveBeenCalled()
+  const cursor = { value: 2 },
+    playing = { value: false }
+  const playback = createPlayback({
+    rows: { value: [{ atUs: 4000 }, { atUs: 204000 }] },
+    cursor,
+    playing,
+    speed: { value: 2 },
+    gap: (a, b) => (b.atUs - a.atUs) / 1000
+  })
+  playback.play()
+  await vi.advanceTimersByTimeAsync(99)
+  expect(cursor.value).toBe(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(cursor.value).toBe(2)
+  expect(playing.value).toBe(false)
+  expect(vi.getTimerCount()).toBe(0)
+})

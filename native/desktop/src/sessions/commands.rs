@@ -104,6 +104,126 @@ pub async fn mcp_wait(
         .size_limit(1024 * 1024)
         .build()
         .map_err(err)?;
+    wait_reply(
+        state,
+        id,
+        text,
+        data,
+        timeout_ms.clamp(1, 120000),
+        false,
+        move |text| {
+            matcher.find(text).map(|hit| {
+                text.as_bytes()[..hit.start()]
+                    .iter()
+                    .filter(|&&n| n == b'\n')
+                    .count()
+            })
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn lab_feed(
+    state: State<'_, Sessions>,
+    id: u32,
+    action: String,
+    capacity: Option<usize>,
+) -> Result<serde_json::Value> {
+    let display = current(&state, id, |c| Ok(c.screen.clone()))?;
+    let mut screen = display.state.lock().map_err(err)?;
+    match action.as_str() {
+        "start" => screen.feed = Some(crate::lab::Feed::with_capacity(capacity)?),
+        "capture" => {
+            if !screen.capture_allowed {
+                return Err("该会话禁止原始抓包".into());
+            }
+            if screen.capture.is_some() {
+                return Err("当前会话已在抓包".into());
+            }
+            screen.capture = Some(scx_core::bench::Recorder::default())
+        }
+        "drain" | "finish" => {
+            let data = screen.capture.as_mut().ok_or("抓包未启动")?.drain();
+            if action == "finish" {
+                screen.capture = None
+            }
+            drop(screen);
+            return serde_json::to_value(data).map_err(err);
+        }
+        "poll" => {
+            return screen
+                .feed
+                .as_mut()
+                .map(|feed| feed.drain())
+                .ok_or_else(|| "监视已停止".into())
+        }
+        "stop" => screen.feed = None,
+        // 取消只断开调试台的等待通道，不能截断 MCP 正在执行的命令。
+        "cancel" => {
+            if screen.lab_waiting {
+                screen.mcp_reply = None;
+            }
+        }
+        _ => return Err("无效监视操作".into()),
+    }
+    Ok(serde_json::Value::Null)
+}
+
+#[tauri::command]
+pub async fn lab_step(
+    state: State<'_, Sessions>,
+    id: u32,
+    packet: crate::lab::Packet,
+) -> Result<serde_json::Value> {
+    if packet.expect.is_none() && packet.expect_regex.is_none() && packet.fail_on.is_empty() {
+        session_send(state, id, packet.data, packet.text, None).await?;
+        return Ok(serde_json::json!({"status":"written"}));
+    }
+    let matcher = packet.matcher()?;
+    let keep_reply = packet.keep_reply
+        && current(&state, id, |c| {
+            Ok(c.screen.state.lock().map_err(err)?.capture_allowed)
+        })?;
+    let reply = wait_reply(
+        state,
+        id,
+        packet.text,
+        packet.data,
+        packet.timeout_ms,
+        true,
+        move |text| matcher.check(text),
+    )
+    .await?;
+    let status = match reply.0 {
+        Some(1) => "passed",
+        Some(_) => "failed",
+        None => "timeout",
+    };
+    // 详细回复必须手动开启。每步仅保留末尾 512 个字符，避免长测报告无限增长。
+    let tail = keep_reply.then(|| {
+        reply
+            .1
+            .chars()
+            .rev()
+            .take(512)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<String>()
+    });
+    Ok(serde_json::json!({"status":status,"reply":tail}))
+}
+
+async fn wait_reply(
+    state: State<'_, Sessions>,
+    id: u32,
+    text: Option<String>,
+    data: Option<Vec<u8>>,
+    timeout_ms: u64,
+    lab: bool,
+    check: impl Fn(&str) -> Option<usize> + Send + 'static,
+) -> Result<(Option<usize>, String)> {
     let display = current(&state, id, |c| Ok(c.screen.clone()))?;
     let (tx, rx) = mpsc::sync_channel(32);
     {
@@ -111,6 +231,7 @@ pub async fn mcp_wait(
         if screen.mcp_waiting {
             return Err("已有命令等待应答".into());
         }
+        screen.lab_waiting = lab;
         screen.mcp_waiting = true;
         screen.mcp_reply = Some(tx);
     }
@@ -118,7 +239,7 @@ pub async fn mcp_wait(
     let result = async {
         session_send(state, id, data, text, None).await?;
         tauri::async_runtime::spawn_blocking(move || {
-            let deadline = Instant::now() + Duration::from_millis(timeout_ms.clamp(1, 120000));
+            let deadline = Instant::now() + Duration::from_millis(timeout_ms.clamp(1, 600000));
             let mut bytes = Vec::new();
             while let Some(wait) = deadline.checked_duration_since(Instant::now()) {
                 match rx.recv_timeout(wait) {
@@ -130,11 +251,7 @@ pub async fn mcp_wait(
                     return Err("应答超过 64 KiB".to_owned());
                 }
                 let text = String::from_utf8_lossy(&bytes);
-                if let Some(hit) = matcher.find(&text) {
-                    let row = text.as_bytes()[..hit.start()]
-                        .iter()
-                        .filter(|&&n| n == b'\n')
-                        .count();
+                if let Some(row) = check(&text) {
                     return Ok((Some(row), text.into_owned()));
                 }
             }
@@ -146,6 +263,7 @@ pub async fn mcp_wait(
     .await;
     let mut screen = display.state.lock().map_err(err)?;
     screen.mcp_reply = None;
+    screen.lab_waiting = false;
     screen.mcp_waiting = false;
     result
 }

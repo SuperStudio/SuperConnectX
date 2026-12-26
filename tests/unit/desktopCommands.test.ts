@@ -14,18 +14,20 @@ import { invokeDesktop } from '../../native/desktop/ui/desktopCommands'
 afterEach(() => vi.unstubAllGlobals())
 
 describe('桌面命令静态契约', () => {
-  it('契约、Rust 注册表和 UI 调用字面量覆盖同一组 52 个命令', () => {
+  it('契约、Rust 注册表和 UI 调用字面量覆盖同一组 56 个命令', () => {
     const rust = extractRustCommands(readFileSync('native/desktop/src/main.rs', 'utf8'))
     const contract = extractContractCommands(
       readFileSync('native/desktop/ui/desktopCommands.ts', 'utf8')
     )
     const ui = scanDesktopUiCommands()
 
-    expect(rust).toHaveLength(52)
-    expect(contract).toHaveLength(52)
+    expect(rust).toHaveLength(56)
+    expect(contract).toHaveLength(56)
     expect(new Set(contract)).toEqual(new Set(rust))
     expect(new Set(ui)).toEqual(new Set(rust))
-    expect(new Set(ui).size).toBe(52)
+    expect(new Set(ui).size).toBe(56)
+    expect(contract).toContain('encoded_length')
+    expect(contract).toEqual(expect.arrayContaining(['lab_feed', 'lab_step', 'lab_tool']))
     expect(contract).toContain('serial_preferences')
     expect(contract).toContain('journal_replay')
 

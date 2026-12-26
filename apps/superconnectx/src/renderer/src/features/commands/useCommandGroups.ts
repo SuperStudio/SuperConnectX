@@ -97,6 +97,15 @@ export function useCommandGroups(options: UseCommandGroupsOptions) {
       const loadedGroups = await storage.getCommandGroups()
       if (disposed || requestId !== loadGroupsSeq) return
       groups.value = loadedGroups
+      // 导入只合并命令库。已有选区只需刷新命令，不能被旧偏好或左栏搜索词改变。
+      if (selectedGroupId.value != null) {
+        const exists = loadedGroups.some(
+          (g) => g.connectionType === connectionType() && g.groupId === selectedGroupId.value
+        )
+        if (exists) return await loadCommands()
+        selectedGroupId.value = null
+        clearCommands()
+      }
       // 尝试恢复上次选中的分组（按协议类型）
       let restored = false
       try {

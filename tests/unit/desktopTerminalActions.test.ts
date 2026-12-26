@@ -16,6 +16,24 @@ import {
 
 afterEach(() => vi.useRealTimers())
 
+it('重连按退避时间逐秒提示，取消后不再倒数或尝试', async () => {
+  vi.useFakeTimers()
+  const countdown = vi.fn()
+  const attempt = vi.fn(async () => false)
+  const reconnect = createReconnect(() => true, attempt, vi.fn(), countdown)
+  reconnect.start()
+  expect(countdown).toHaveBeenLastCalledWith(1)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(countdown).toHaveBeenLastCalledWith(2)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(countdown).toHaveBeenLastCalledWith(1)
+  reconnect.cancel()
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(countdown).toHaveBeenLastCalledWith(0)
+  expect(attempt).toHaveBeenCalledTimes(1)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it('有变化时按模式延后一帧，空帧立即再拉', () => {
   expect(nextFrameDelay(true, false)).toBe(33)
   expect(nextFrameDelay(true, true)).toBe(66)

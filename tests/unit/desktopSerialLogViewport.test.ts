@@ -13,8 +13,15 @@ import {
   wheelFollowTarget,
   shouldResetAppend,
   planAppend,
+  countUnseen,
   isFocusEvicted
 } from '../../native/desktop/ui/serialLogViewport.js'
+
+it('暂停滚屏累计新增条数，容量淘汰不漏计，断序和恢复跟随清零', () => {
+  expect(countUnseen(7, 4, false, false)).toBe(11)
+  expect(countUnseen(7, 4, false, true)).toBe(0)
+  expect(countUnseen(7, 4, true, false)).toBe(0)
+})
 
 it('视口容量遵循最小行数与真实高度估算，范围计算复用 journalWindow', () => {
   expect(viewportCapacity(210, 14)).toBe(96)

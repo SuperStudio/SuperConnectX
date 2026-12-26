@@ -9,11 +9,7 @@ import {
   TERMINAL_HISTORY_TIERS,
   isTerminalHistoryTier
 } from '../../apps/superconnectx/src/shared/TerminalHistory'
-import {
-  loadSettings,
-  preferences,
-  settingsStore
-} from '../../native/desktop/ui/settings.js'
+import { loadSettings, preferences, settingsStore } from '../../native/desktop/ui/settings.js'
 
 afterEach(() => {
   vi.clearAllTimers()
@@ -37,9 +33,7 @@ it('新安装默认 3,000 行，并保留自动档和全部固定自定义档位
 it('读取已保存设置时保留用户选择的自动档与高行数档位', async () => {
   vi.useFakeTimers()
   const saved = { ...(await settingsStore.getDefaultSettings()), terminalHistoryLines: -1 }
-  const invoke = vi.fn(async (command: string) =>
-    command === 'desktop_settings' ? saved : null
-  )
+  const invoke = vi.fn(async (command: string) => (command === 'desktop_settings' ? saved : null))
   vi.stubGlobal('window', {
     __TAURI__: { core: { invoke } },
     dispatchEvent: vi.fn()
@@ -85,4 +79,45 @@ it('仅首次从旧版 scx.history 导入固定档位，不覆盖已保存设置
   const saved = { ...(await settingsStore.getDefaultSettings()), terminalHistoryLines: 10000 }
   await load('1000', saved)
   expect(preferences.value.terminalHistoryLines).toBe(10000)
+})
+
+it('本机备份包含调试台布局与收藏，恢复旧历史时清理失效索引', async () => {
+  vi.useFakeTimers()
+  const saved = {
+    'scx.workspaces.v1': [{ name: '实验台', layout: { tabs: [{ endpoint: { kind: 'loop' } }] } }],
+    'scx.frequent.v1': [['port:COM1'], ['profile:调试机'], []],
+    'scx.sent.serial': ['AT', 'PING'],
+    'scx.stars.serial': [1]
+  }
+  const values = new Map(Object.entries(saved).map(([k, v]) => [k, JSON.stringify(v)]))
+  values.set('scx.sent.ssh', '["私密"]')
+  values.set('scx.stars.telnet', '[0]')
+  const reload = vi.fn()
+  const invoke = vi.fn(async (_command: string, args: { action?: string; ui?: unknown }) =>
+    args.action === 'restore'
+      ? { success: true, ui: { 'scx.sent.serial': ['RESET'] } as Record<string, unknown> }
+      : null
+  )
+  vi.stubGlobal('window', { __TAURI__: { core: { invoke } }, location: { reload } })
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key)
+  })
+  await loadSettings(true)
+  await settingsStore.performBackup()
+  const ui = invoke.mock.calls.at(-1)?.[1].ui
+  expect(ui).toMatchObject(saved)
+  expect(ui).not.toHaveProperty(['scx.sent.ssh'])
+  expect(ui).not.toHaveProperty(['scx.stars.telnet'])
+  await settingsStore.restoreBackup('legacy')
+  expect(values.has('scx.stars.serial')).toBe(false)
+  expect(values.get('scx.sent.serial')).toBe('["RESET"]')
+  expect(JSON.parse(values.get('scx.workspaces.v1')!)).toEqual(saved['scx.workspaces.v1'])
+  expect(reload).toHaveBeenCalledTimes(1)
+  invoke.mockResolvedValueOnce({ success: true, ui: saved })
+  await settingsStore.restoreBackup('current')
+  expect(values.get('scx.stars.serial')).toBe('[1]')
+  expect(values.get('scx.sent.serial')).toBe('["AT","PING"]')
+  expect(reload).toHaveBeenCalledTimes(2)
 })

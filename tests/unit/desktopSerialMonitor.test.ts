@@ -5,6 +5,29 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it('插拔差异忽略首次枚举、同路径元数据更新和失败，提示自动消失', async () => {
+  vi.useFakeTimers()
+  const scan = vi
+    .fn()
+    .mockResolvedValueOnce([{ path: 'COM2' }])
+    .mockResolvedValueOnce([{ path: 'COM2', info: 1 }])
+    .mockRejectedValueOnce(Error('断开'))
+    .mockResolvedValue([{ path: 'COM4' }])
+  const monitor = createPortMonitor(scan)
+  await monitor.refresh()
+  expect(monitor.changes.value).toEqual([])
+  await monitor.refresh()
+  await expect(monitor.refresh()).rejects.toThrow()
+  expect(monitor.changes.value).toEqual([])
+  await monitor.refresh()
+  expect(monitor.changes.value).toMatchObject([
+    { path: 'COM4', added: true },
+    { path: 'COM2', added: false }
+  ])
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(monitor.changes.value).toEqual([])
+})
+
 it('侧栏与多个终端合并扫描，刷新失败时保留端口且恢复后能处理拔出', async () => {
   const scan = vi
     .fn()

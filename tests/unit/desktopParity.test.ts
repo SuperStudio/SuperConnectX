@@ -185,6 +185,7 @@ it('有效窗口配置保留标题、尺寸、隐藏启动和 macOS 红绿灯位
     minHeight: 440,
     visible: false,
     focus: false,
+    dragDropEnabled: false,
     titleBarStyle: 'Overlay',
     hiddenTitle: true,
     trafficLightPosition: { x: 12, y: 17 }

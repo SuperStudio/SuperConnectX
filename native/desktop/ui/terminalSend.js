@@ -23,14 +23,14 @@ export function createTerminalSend({
   const selectedGroup = ref(null)
   const repeating = ref('')
   const loop = createLoop(() => (repeating.value = ''))
-  const presets = computed(() => optionsFor(session.kind.value === 'serial' ? 'com' : session.kind.value))
+  const presets = computed(() =>
+    optionsFor(session.kind.value === 'serial' ? 'com' : session.kind.value)
+  )
   const groupNames = computed(() => [...new Set(presets.value.map((c) => c.groupName))])
   const group = computed(() =>
     groupNames.value.includes(selectedGroup.value) ? selectedGroup.value : groupNames.value[0]
   )
-  const groupCommands = computed(() =>
-    presets.value.filter((c) => c.groupName === group.value)
-  )
+  const groupCommands = computed(() => presets.value.filter((c) => c.groupName === group.value))
   let outgoing = Promise.resolve(),
     queued = 0
 
@@ -98,6 +98,9 @@ export function createTerminalSend({
   }
   const {
     inputHistory,
+    readHistory,
+    readFavorites,
+    storeHistory,
     historyOpen,
     cursor,
     sending,
@@ -119,14 +122,29 @@ export function createTerminalSend({
   })
   async function submit(preset) {
     const text = preset?.command ?? input.value
-    if (!text.trim() || !session.id.value || session.busy.value || session.failed.value || sending.value)
+    if (
+      !text.trim() ||
+      !session.id.value ||
+      session.busy.value ||
+      session.failed.value ||
+      sending.value
+    )
       return false
+    if (preset === undefined && serial.preview?.value.error) {
+      sendFailed(serial.preview.value.error)
+      return false
+    }
     session.error.value = ''
     const sessionId = session.id.value
     sending.value = true
     hideHistory()
     try {
-      const options = sendOptions(preset, serial.hex.value, serial.newline.value, serial.crcEnabled.value)
+      const options = sendOptions(
+        preset,
+        serial.hex.value,
+        serial.newline.value,
+        serial.crcEnabled.value
+      )
       const eol = options.newline ? serial.ending.value : ''
       const packet = options.hex
         ? buildHex(text, eol, options.crc ? serial.crcMethod.value : '', checkData)
@@ -154,15 +172,20 @@ export function createTerminalSend({
       sending.value = false
     }
   }
-  function presetClick(c) {
-    if (!session.id.value) {
-      const options = sendOptions(c, serial.hex.value, serial.newline.value, serial.crcEnabled.value)
+  function fillPreset(c) {
+      const options = sendOptions(
+        c,
+        serial.hex.value,
+        serial.newline.value,
+        serial.crcEnabled.value
+      )
       serial.hex.value = options.hex
       serial.newline.value = options.newline
       serial.crcEnabled.value = options.crc
       pickHistory(c.command)
-      return
-    }
+  }
+  function presetClick(c) {
+    if (!session.id.value) return fillPreset(c)
     if (repeating.value) loop.stop()
     else submit(c)
   }
@@ -177,20 +200,63 @@ export function createTerminalSend({
     repeating.value = c ? String(c.id) : 'all'
     loop.start(items, submit)
   }
+  // 存储层每次返回整本命令库。比较本协议、本组的实际发送参数，忽略新对象和显示名称。
+  const loopPlan = computed(() =>
+    JSON.stringify(
+      groupCommands.value.map(
+        ({ id, groupId, command, delay, hexMode, appendNewline, appendCrc }) => [
+          id,
+          groupId,
+          command,
+          delay,
+          hexMode,
+          appendNewline,
+          appendCrc
+        ]
+      )
+    )
+  )
   const stopLoopWatch = watch(
-    [group, serial.hex, serial.ending, serial.newline, serial.crcEnabled, serial.crcMethod, groupCommands],
+    [
+      group,
+      serial.hex,
+      serial.ending,
+      serial.newline,
+      serial.crcEnabled,
+      serial.crcMethod,
+      loopPlan
+    ],
     loop.stop
   )
   function stopLoop() {
     loop.stop()
   }
-  function resetProtocolState() {
+  // 协议选择框先更新 kind，再触发 change。只在本面板临时缓存，不写历史、布局和连接配置。
+  const drafts = new Map()
+  const format = ['hex', 'newline', 'ending', 'crcEnabled', 'crcMethod']
+  let previousKind = session.kind.value
+  function restoreDraft() {
+    const draft = drafts.get(session.kind.value)
+    if (!draft) return
+    input.value = draft.text
+    for (const key of format) serial[key].value = draft[key]
+  }
+  function resetProtocolState(keepDraft = false) {
+    if (!keepDraft) drafts.clear()
+    else if (!input.value) drafts.delete(previousKind)
+    else {
+      const draft = { text: input.value }
+      for (const key of format) draft[key] = serial[key].value
+      drafts.set(previousKind, draft)
+    }
+    previousKind = session.kind.value
     input.value = ''
     inputHistory.value = []
     hideHistory()
     selectedGroup.value = null
   }
   function dispose() {
+    drafts.clear()
     stopLoopWatch()
     loop.stop()
   }
@@ -203,6 +269,9 @@ export function createTerminalSend({
     group,
     groupCommands,
     inputHistory,
+    readHistory,
+    readFavorites,
+    storeHistory,
     historyOpen,
     cursor,
     sending,
@@ -220,9 +289,11 @@ export function createTerminalSend({
     commit,
     submit,
     presetClick,
+    fillPreset,
     repeat,
     stopLoop,
     resetProtocolState,
+    restoreDraft,
     dispose,
     get outgoing() {
       return outgoing

@@ -92,3 +92,10 @@ i18n.global.locale.value = 'zh-CN'
 app.use(i18n).mount('#app')
 
 installChoicePopup()
+
+// 主窗口改用 WebView 内部拖放。外部文件仍须走“打开”流程，不能让默认导航替换运行中的工作区。
+function preventFileNavigation(event) {
+  if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+}
+document.addEventListener('dragover', preventFileNavigation, true)
+document.addEventListener('drop', preventFileNavigation, true)

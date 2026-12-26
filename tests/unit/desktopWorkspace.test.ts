@@ -97,6 +97,48 @@ it('无效标签和越界布局不能恢复为新的连接', () => {
   expect(splitRatio(NaN)).toBe(0.5)
 })
 
+it('分屏归属按位置往返，旧布局保留左侧，损坏的分组不隐藏标签', () => {
+  const input = { tabs: [serial, ssh, { tool: 'doc' }], selected: 0, pinned: 2 }
+  const saved = workspaceState({ ...input, secondary: [1, 2] }, tools)
+  expect(saved).toMatchObject({ selected: 0, pinned: 2, secondary: [1, 2] })
+  expect(workspaceState(JSON.parse(JSON.stringify(saved)), tools)).toEqual(saved)
+  expect(JSON.stringify(saved)).not.toContain('private')
+  expect(workspaceState({ ...input, pinned: 1 }, tools)?.secondary).toEqual([0, 2])
+  for (const secondary of [[1], [0, 2], [1, 2, 99], [2, 2], ['2'], []]) {
+    expect(workspaceState({ ...input, secondary }, tools)).toMatchObject({
+      pinned: -1, secondary: []
+    })
+  }
+})
+
+it('命令页按协议校验和去重，旧页默认串口，六个协议不占终端名额', () => {
+  const parse = (tabs: unknown[]) => workspaceState({ tabs }, tools)
+  const commands = (protocol: unknown) => ({ tool: 'commands', protocol, draft: 'private' })
+  const legacy = { tool: 'commands' }
+  const editors = [legacy, ...['ssh', 'tcp', 'udp', 'telnet', 'loop'].map(commands)]
+  const layout = parse([...editors, { tool: 'doc' }, ...Array(32).fill(serial)])
+  expect(layout?.tabs).toHaveLength(39)
+  expect(layout?.tabs[0]).toEqual({ tool: 'commands', protocol: 'com', fixed: false })
+  expect(layout?.tabs[1]).toEqual({ tool: 'commands', protocol: 'ssh', fixed: false })
+  expect(JSON.stringify(layout)).not.toContain('private')
+  expect(parse([legacy, commands('com')])).toBeNull()
+  expect(parse([commands('ssh'), commands('ssh')])).toBeNull()
+  for (const invalid of ['ftp', 'constructor', 'SSH', '', null, ['ssh']])
+    expect(parse([commands(invalid)])).toBeNull()
+  expect(workspaceState({ tabs: [legacy] }, { doc: '帮助' })).toBeNull()
+})
+
+it('工具页仅保存同栏终端的返回位置，越界、跨栏和工具页目标被忽略', () => {
+  const parse = (returnTo: unknown) =>
+    workspaceState({
+      tabs: [serial, ssh, { tool: 'doc', returnTo }, { tool: 'commands' }],
+      selected: 2, pinned: 1, secondary: [1]
+    }, tools)
+  expect(parse(0)?.tabs[2]).toEqual({ tool: 'doc', fixed: false, returnTo: 0 })
+  for (const invalid of [1, 2, 3, 4, -1, '0', null])
+    expect(parse(invalid)?.tabs[2]).toEqual({ tool: 'doc', fixed: false })
+})
+
 it('只恢复受限的终端字体名称', () => {
   const keep = (fontFamily: string) =>
     workspaceState({ tabs: [{ ...serial, fontFamily }] }, tools)?.tabs[0].fontFamily

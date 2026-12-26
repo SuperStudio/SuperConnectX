@@ -98,6 +98,12 @@ const backupKeys = [
   'scx.serial',
   'scx.logFilter',
   'scx.shortcuts',
+  'scx.workspaces.v1',
+  'scx.frequent.v1',
+  'scx.stars.loop',
+  'scx.stars.serial',
+  'scx.stars.tcp',
+  'scx.stars.udp',
   'scx.sent.loop',
   'scx.sent.serial',
   'scx.sent.tcp',
@@ -135,6 +141,9 @@ export const settingsStore = {
     if (result.success) {
       for (const key of backupKeys) {
         if (result.ui?.[key]) localStorage.setItem(key, JSON.stringify(result.ui[key]))
+        // 旧快照没有收藏索引时清除对应位置，不能指向恢复后的另一条命令。
+        else if (key.startsWith('scx.stars.') && result.ui?.[key.replace('.stars.', '.sent.')])
+          localStorage.removeItem(key)
       }
       window.location.reload()
     }

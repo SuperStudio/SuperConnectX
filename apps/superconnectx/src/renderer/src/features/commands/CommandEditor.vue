@@ -37,18 +37,28 @@
     <div class="main-content">
       <!-- 工具栏 -->
       <div class="toolbar">
-        <el-button size="small" class="btn-primary" style="width: auto !important" :disabled="!selectedGroupId" @click="addCommand">
+        <el-button size="small" class="btn-primary" style="width: auto !important" :disabled="!selectedGroupId || saving" @click="addCommand">
           <el-icon><Plus /></el-icon>
           {{ t('commandEditor.addCommand') }}
         </el-button>
-        <el-button size="small" class="btn-primary" style="width: auto !important" :disabled="!currentRow" @click="insertCommandAbove">
+        <el-button size="small" class="btn-primary" style="width: auto !important" :disabled="!currentRow || saving" @click="insertCommandAbove">
           <el-icon><Edit /></el-icon>
           {{ t('commandEditor.insertCommand') }}
         </el-button>
+        <template v-if="storage.replaceGroupCommands">
+          <el-button class="copy-rows" size="small" :disabled="!selectedIds.size || saving" @click="copyRows">{{ t('commandEditor.copyRows') }}{{ selectedIds.size ? ' (' + selectedIds.size + ')' : '' }}</el-button>
+          <el-button class="paste-rows" size="small" :disabled="!selectedGroupId || !clipboard.length || saving" @click="pasteRows">{{ t('commandEditor.pasteRows') }}</el-button>
+          <el-button class="undo-rows" size="small" :disabled="!canUndo || saving" @click="undoRows">{{ t('commandEditor.undoRows') }}</el-button>
+          <el-button class="delete-rows" size="small" type="danger" plain :disabled="!selectedIds.size || saving" @click="deleteSelected">{{ t('commandEditor.deleteRows') }}</el-button>
+          <span v-if="saveStatus !== 'idle'" class="save-state" :data-status="saveStatus" role="status">
+            {{ t('commandEditor.' + saveStatus) }}
+            <el-button v-if="saveStatus === 'failed'" size="small" @click="retrySave">{{ t('commandEditor.retry') }}</el-button>
+          </span>
+        </template>
       </div>
 
       <!-- 命令表格 -->
-      <div ref="commandTableContainerRef" class="command-table">
+      <div ref="commandTableContainerRef" class="command-table" :inert="tableLocked">
         <el-table
           ref="commandTableRef"
           :data="commands"
@@ -61,7 +71,9 @@
           :highlight-current-row="true"
           :empty-text="t('commandEditor.emptyText')"
           @row-click="handleRowClick"
+          @selection-change="selectRows"
         >
+          <el-table-column v-if="storage.replaceGroupCommands" type="selection" width="42" align="center" />
           <el-table-column :label="t('commandEditor.columnDrag')" width="60" align="center">
             <template #default>
               <el-icon class="drag-handle"><Rank /></el-icon>
@@ -70,7 +82,7 @@
           <el-table-column :label="t('commandEditor.columnAction')" width="80" align="center">
             <template #default="{ row }">
               <el-tooltip :content="t('commandEditor.deleteCommand')" placement="top" effect="dark" :show-after="TOOLTIP_SHOW_AFTER" :enterable="false">
-                <el-button type="danger" size="small" circle @click="deleteCommand(row)">
+                <el-button type="danger" size="small" circle :disabled="saving" @click="deleteCommand(row)">
                   <el-icon><Delete /></el-icon>
                 </el-button>
               </el-tooltip>
@@ -99,7 +111,6 @@
                 class="cell-input"
                 :spellcheck="false"
                 @change="updateCommand(row)"
-                @blur="updateCommand(row)"
               />
             </template>
           </el-table-column>
@@ -131,7 +142,6 @@
                 class="cell-command"
                 :spellcheck="false"
                 @change="updateCommand(row)"
-                @blur="updateCommand(row)"
               />
             </template>
           </el-table-column>
@@ -157,23 +167,24 @@
 
 <script setup lang="ts">
 import { notify } from '../../notifications'
-import { inject, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Search as SearchIcon } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import eventBus from '../../utils/EventBus'
 import { TOOLTIP_SHOW_AFTER } from '../../utils/constants'
-import type { CommandTableRef } from './commandEditorTypes'
+import type { CommandStorage, CommandTableRef } from './commandEditorTypes'
 import { useCommandEditor } from './useCommandEditor'
 
 // 只从当前工作区取得存储，禁止回退到旧宿主的全局 API。
-const storage = inject<Window['storageApi']>('scxCommandStorage')!
+const storage = inject<CommandStorage>('scxCommandStorage')!
 if (!storage) throw new Error('未注册命令存储')
 const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
   connectionType?: string
   isActive?: boolean
+  revision?: number
 }>(), {
   connectionType: 'telnet',
   isActive: false
@@ -218,8 +229,11 @@ const {
   changeOption,
   addCommand,
   insertCommandAbove,
-  deleteCommand
+  deleteCommand,
+  saveStatus, tableLocked, selectedIds, clipboard, canUndo, selectRows, copyRows,
+  pasteRows, undoRows, deleteSelected, retrySave
 } = editor
+const saving = computed(() => saveStatus.value === 'saving')
 
 const onGroupDialogOpened = () => {
   // 弹窗打开时，选中输入框内容
@@ -230,6 +244,8 @@ const onGroupDialogOpened = () => {
 }
 
 onMounted(editor.mount)
+// ZIP 或旧版迁移完成后原地读取命令库，其他分屏的搜索框与正在编辑的分组表单也能保留。
+watch(() => props.revision, editor.loadGroups)
 onBeforeUnmount(editor.dispose)
 </script>
 
@@ -353,7 +369,81 @@ onBeforeUnmount(editor.dispose)
   padding: 12px;
   border-bottom: 1px solid var(--cmdeditor-sidebar-border);
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.command-table :deep(.el-checkbox) {
+  --el-checkbox-checked-bg-color: rgb(var(--action-primary));
+  --el-checkbox-checked-input-border-color: rgb(var(--action-primary));
+  --el-checkbox-checked-icon-color: white;
+}
+
+.command-table :deep(.preset-options label) {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+.command-table :deep(.preset-options label + label) {
+  margin-left: 10px;
+}
+
+.save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.save-state[data-status="failed"] {
+  color: var(--el-color-danger);
+}
+.toolbar .el-button + .el-button {
+  margin-left: 0;
+}
+
+/* 按实际栏宽布局。窄分屏把分组移到表格上方，保留表格自身的横向滚动和编辑实例。 */
+@container command-pane (max-width: 600px) {
+  .command-editor {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    width: auto;
+    align-items: center;
+    border-right: 0;
+    border-bottom: 1px solid var(--cmdeditor-sidebar-border);
+  }
+
+  .sidebar-header {
+    padding: 8px 0 8px 10px;
+    border: none;
+  }
+
+  .sidebar-search {
+    padding: 8px 10px;
+    border: none;
+  }
+
+  .sidebar-list {
+    grid-column: 1 / -1;
+    max-height: 80px;
+    padding: 0;
+  }
+
+  .toolbar {
+    padding: 8px 10px;
+  }
+
+  .command-table .el-table :deep(.el-table__empty-text) {
+    width: 100%;
+    line-height: 1.6;
+    padding: 8px;
+  }
 }
 
 .toolbar .el-button:hover {

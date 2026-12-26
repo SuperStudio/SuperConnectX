@@ -25,6 +25,27 @@
 | [配置](../native/cx/cli/src/config.rs) | 读完标准输入 → 取得 `library.lock` → 重读原文件 → 检查目标和权限 → 同目录原子替换。桌面更新、迁移和恢复使用同一文件锁 | `check_config_edits` 检查重名、拒绝覆盖、错误输入和无关字段保留 |
 | [桌面桥接](../native/cx/cli/src/gui.rs) | 回环 HTTP 初始化 → 列表或读取，发送前取得独占写租约 → 释放租约 → 结束 MCP 客户端。禁止重定向及代理 | [打包回归](../scripts/desktop-mcp.mjs) 对真实 WebView 检查只读拒绝、授权发送和读取 |
 
+### 调试台与命令行共用的处理
+
+[core/src/lab.rs](../native/cx/core/src/lab.rs) 提供 `prepare`、`frame`、`modbus` 和 `trace`。它只接收步骤和参数、HEX 文本或日志内容，校验后返回预编码步骤或 JSON。桌面 [lab.rs](../native/desktop/src/lab.rs) 通过 `lab_tool` 使用这些函数。命令行由 [main.rs](../native/cx/cli/src/main.rs) 解析参数和读取文件，[script.rs](../native/cx/cli/src/script.rs) 把脚本与原始文件分包转换为 `Plan`。写入、等待与停止复用 [request.rs](../native/cx/cli/src/request.rs)。新增选项均有默认值，现有脚本无需迁移，旧汇总字段和退出码不变。
+
+```mermaid
+flowchart LR
+  A[读取脚本或文件] --> B[预检变量 编码 长度 校验与全部条件]
+  B -->|不通过| C[不打开设备]
+  B -->|通过| D{是否预演}
+  D -->|是| E[输出一轮帧及全计划总量]
+  D -->|否| F[打开目标并顺序执行]
+  F -->|通过| G{还有步骤或轮次}
+  G -->|有| F
+  F -->|失败或超时| H[保留退出码 输出已尝试步骤的统计]
+  G -->|无| H
+```
+
+- `registers_check_station_crc_count_and_exceptions`、`packet_checks_length_header_endian_and_checksum` 和 `trace_diff_resyncs_and_merge_is_stable` 覆盖寄存器、帧和日志。命令行用 `plan_metrics_measure_only_attempted_steps` 验证首错停止、平均耗时和百分比。运行 `cargo test --locked --manifest-path native/cx/Cargo.toml --workspace`。
+- [test_cx.py](../scripts/python/test_cx.py) 的 `check_offline_contract` 按[离线示例](cx命令行.md#调试台对应的离线命令)检查 `cmd find`、报文、合并、对比和文件预演，不能创建配置或访问设备。`pty_cases` 接收 2、2、1 字节的三个包并核对原文，模拟两轮成功和第二步失败，验证 `--json-v2` 时长、比例与未写后续帧。仅有 PTY 的平台执行伪串口部分。
+- 无需归档时运行 `cargo build --locked --release --manifest-path native/cx/Cargo.toml -p scx-cli`，随后运行下方独立进程用例。CI 仍使用完整 `cx_release.py verify`，没有新增可选检查。
+
 ## 发送和应答
 
 [request.rs](../native/cx/cli/src/request.rs) 中的 `Plan` 只保存一轮帧。预演和实发共用这组字节。组内任何一步编码失败、条件无效或总量溢出都必须在打开串口前返回。
@@ -85,3 +106,48 @@ Windows 使用 `python -B scripts/python/cx_release.py verify` 执行第二步�
 | 后台与终端 | `local_protocol_round_trip`、`slow_reader_sees_lost_bytes`、`pty_cases` | 超长消息被拒，慢读者能发现丢失。附加退出不关所有者，旧数据不满足新等待，关闭后旧 ID 失效 |
 
 PTY 进程用例在 macOS 和 Linux 运行。Windows 保留离线进程和 Rust 测试。真实串口、断电恢复、系统权限和 Windows 终端编辑需要实机验证。MCP 的等待与工具发现单独运行 `npm run test:mcp`，详见 [MCP 手册](MCP.md)。
+
+## 本机模拟、录制与压测回归
+
+[core/src/bench.rs](../native/cx/core/src/bench.rs) 负责规则校验、TCP 监听、录制及离线转换。[cli/src/bench.rs](../native/cx/cli/src/bench.rs) 的 `Tap` 包装 `Link`，仅登记底层实际读写的字节，不复制未写入的尾部。流程和参数见[命令示例](cx命令行.md#本机模拟抓包与定时压测)。桌面共享核心，MCP 接口不变。
+
+```mermaid
+flowchart TD
+  A[命令参数和文件] --> B{操作}
+  B -->|mock| C[校验规则后只监听本机]
+  C --> D[每个连接独立拼行与计次]
+  D --> E[断开或停止后回收线程]
+  B -->|replay| F[校验版本 长度 时序和 HEX]
+  F -->|无效| G[报错退出]
+  F -->|有效| H{转脚本吗}
+  H -->|否| I[按时间差显示 不连接设备]
+  H -->|是| J{发送完整且在上限内吗}
+  J -->|否| G
+  J -->|是| K[新建步骤数组文件]
+  B -->|capture 或 stress| L[预检目标与所有步骤]
+  L -->|错误| G
+  L -->|压测预演| M[只输出一轮计划]
+  L -->|抓包| N[Tap 记录读写 结束时保存]
+  L -->|压测| O[检查单调时钟和停止标志]
+  O -->|到期或停止| P[汇总退出]
+  O -->|继续| Q[执行一步 累计毫秒频次]
+  Q -->|成功或允许继续的超时和断言失败| O
+  Q -->|其他失败| P
+```
+
+| 用例 | 验收结果 |
+| --- | --- |
+| `simulator_reassembles_lines_and_releases_listener` | 分段请求、CRLF、按次返回异常、二进制、主动断开、非法规则和端口释放 |
+| `capture_preserves_bytes_timing_and_refuses_missing_commands` | 收发顺序与行尾、步后时间差、遮蔽、队列丢失和拒绝转换 |
+| `recording_rejects_invalid_blocks_and_checks_gap_before_rounding` | 10 分钟整允许转换，超出 1 微秒拒绝。检查时间逆序、非法 HEX、大小不符、遮蔽字段、未知版本和无发送 |
+| `cancelled_steps_are_not_failures` | 主动取消不降低成功率或抬高最大耗时 |
+| [test_cx.py](../scripts/python/test_cx.py) 的 `check_bench` | 在临时目录启动实际模拟进程，脚本抓包与被动采集、拒绝覆盖、离线回放与转脚本、24 小时预演、短时持续运行、进度事件与失败码 7。服务退出后再预演生成的脚本。复现继续运行后汇总误报未写入的方法为每两次 AT 返回 FAIL，开启 `--continue-on-error`，检查汇总的轮次、步骤、写入状态与最后一个失败事件相同。普通 JSON 首次失败也需输出汇总 |
+
+使用已安装的 Rust 工具链、Python 3 和本机回环，在仓库根目录执行以下命令。无需物理设备或发布包。预期 Rust 用例通过且最后输出 `check_bench passed` 和 `cx smoke passed`。Windows 使用 `python` 和 `cx.exe`。CI 仍由 [ci.yml](../.github/workflows/ci.yml) 调用 `cx_release.py verify` 收集 Rust 工作区和 Python 进程回归。
+
+```sh
+cargo test --manifest-path native/cx/Cargo.toml --workspace --locked
+cargo clippy --manifest-path native/cx/Cargo.toml --workspace --all-targets --locked -- -D warnings
+cargo build --release --manifest-path native/cx/Cargo.toml --locked -p scx-cli
+python3 -B scripts/python/test_cx.py native/cx/target/release/cx
+```

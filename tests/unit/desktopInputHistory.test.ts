@@ -544,3 +544,21 @@ it('未提供可选回调时使用安全默认值', () => {
   expect(history.inputHistory.value).toEqual(['X'])
   expect(() => history.inputKey(keyEvent('Enter', field('AT')))).not.toThrow()
 })
+
+it('收藏只存位置，发送重排、旧入口删除和协议切换不会留下重复命令', () => {
+  const storage = mockStorage({'scx.sent.serial':'["OLD","STAR"]'})
+  const { history, kind } = setup()
+  history.readHistory()
+  history.storeHistory(history.inputHistory.value, ['STAR'])
+  expect(storage.data.get('scx.stars.serial')).toBe('[1]')
+  history.rememberHistory('NEW')
+  expect(history.readFavorites()).toEqual(['STAR'])
+  expect(storage.data.get('scx.stars.serial')).toBe('[2]')
+  history.deleteHistory('STAR')
+  expect(history.readFavorites()).toEqual([])
+  expect(storage.data.get('scx.stars.serial')).toBe('[]')
+  kind.value = 'ssh'
+  storage.getItem.mockClear()
+  expect(history.readFavorites()).toEqual([])
+  expect(storage.getItem).not.toHaveBeenCalled()
+})

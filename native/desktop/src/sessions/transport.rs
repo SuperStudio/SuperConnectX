@@ -60,10 +60,17 @@ fn distinguishes_recording_errors_from_device_errors() {
 pub(super) fn confirm(packet: Packet, screen: &Display) -> io::Result<()> {
     // 只在写成功后推进输入状态。HEX 走原始字节路径，不当作逐键输入。
     let mut s = screen.state.lock().unwrap();
+    if let Some(feed) = &mut s.feed {
+        feed.sent(packet.data.len());
+    }
     let masked = packet
         .text
         .as_deref()
         .is_some_and(|text| s.redaction.mask(text));
+    // 只记录确认成功的整包。逐键输入和已识别的凭据只保存占位，禁止从不完整的序列生成脚本。
+    if let Some(recorder) = &mut s.capture {
+        recorder.push(true, &packet.data, masked || packet.direct);
+    }
     if let Some(j) = s.journal.as_mut().filter(|_| !packet.direct) {
         let label = match packet.text {
             Some(_) if masked => "***".to_owned(),

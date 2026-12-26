@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::bench::{Metrics, Mode, Stress};
 pub struct Frame {
     pub condition: Option<Request>,
     pub bytes: Vec<u8>,
@@ -155,6 +156,9 @@ pub struct Plan<'a> {
 }
 impl Plan<'_> {
     pub fn execute(self, target: Target) -> Result<u8> {
+        self.execute_with(target, Mode::Normal)
+    }
+    pub fn execute_with(self, target: Target, mode: Mode) -> Result<u8> {
         let conditions = Conditions::new(&self.request, &target)?;
         // 在打开设备之前验证所有步骤，包括最后一条的正则表达式。
         for step in &self.steps {
@@ -174,13 +178,20 @@ impl Plan<'_> {
             return Err(problem(3, "目标无法从本地配置解析"));
         }
         if self.dry {
-            let summary = json!({
+            let mut summary = json!({
                 "requestedTarget":self.requested,"resolvedTarget":(!unknown).then_some(&target.port.path),
                 "resolutionSource":target.source,"onlineChecked":false,
                 "warning":unknown.then_some("目标未解析，仅预演编码"),
                 "settings":target.prefs,"encoding":target.prefs.params.encoding,
                 "count":self.count,"totalFrames":frames,"totalBytes":bytes
             });
+            if let Mode::Stress(job) = &mode {
+                summary["durationMs"] = json!(job.duration.as_millis());
+                summary["intervalMs"] = json!(job.interval.as_millis());
+                summary["reportEveryMs"] = json!(job.report_every.as_millis());
+                summary["continueOnError"] = json!(job.keep_going);
+                summary["oneIterationOnly"] = json!(true);
+            }
             for (i, step) in self.steps.iter().enumerate() {
                 let hex = wire::hex(&step.bytes);
                 let mut v = summary.clone();
@@ -207,26 +218,53 @@ impl Plan<'_> {
         }
         if target.source == "network" {
             let mut link = crate::network::Network::connect(&target)?;
-            return self.transfer(&target, &mut link, &conditions);
+            return self.run_mode(&target, &mut link, &conditions, mode);
         }
         let mut port = target.open()?;
-        self.transfer(&target, &mut port, &conditions)
+        self.run_mode(&target, &mut port, &conditions, mode)
+    }
+    fn run_mode(
+        &self,
+        target: &Target,
+        port: &mut impl session::Link,
+        c: &Conditions<'_>,
+        mode: Mode,
+    ) -> Result<u8> {
+        match mode {
+            Mode::Normal => self.transfer(target, port, c, None),
+            Mode::Capture(path) => {
+                crate::bench::record(port, &path, |tap| self.transfer(target, tap, c, None))
+            }
+            Mode::Stress(job) => self.transfer(target, port, c, Some(&job)),
+        }
     }
     pub fn connected(self, target: Target, port: &mut impl session::Link) -> Result<u8> {
         let c = Conditions::new(&self.request, &target)?;
-        self.transfer(&target, port, &c)
+        self.transfer(&target, port, &c, None)
     }
     fn transfer(
         &self,
         target: &Target,
         port: &mut impl session::Link,
         c: &Conditions<'_>,
+        stress: Option<&Stress>,
     ) -> Result<u8> {
         let multi = self.group || self.count > 1;
         signals()?;
         let mut delay = Duration::ZERO;
-        let mut completed = 0u64;
-        for iteration in 1..=self.count {
+        let mut metrics = Metrics::default();
+        // 继续运行后最后一条可能已经通过。退出码与写入状态必须都指向同一个失败步骤，
+        // 否则自动化调用方会把实际已写入的命令误判为可安全重发。
+        let mut failure = None;
+        let started = Instant::now();
+        let mut last_report = started;
+        // 单调时钟约束下一次下发。到达期限只结束循环，不把主动结束伪装成设备超时。
+        let limit = if stress.is_some() {
+            u64::MAX
+        } else {
+            self.count
+        };
+        'rounds: for iteration in 1..=limit {
             for (i, step) in self.steps.iter().enumerate() {
                 let custom = step
                     .condition
@@ -234,7 +272,22 @@ impl Plan<'_> {
                     .map(|r| Conditions::new(r, target))
                     .transpose()?;
                 let c = custom.as_ref().unwrap_or(c);
-                crate::device::delay(delay);
+                if let Some(job) = stress {
+                    if i == 0 && iteration > 1 {
+                        delay = delay.max(job.interval);
+                    }
+                    crate::device::delay(delay.min(job.duration.saturating_sub(started.elapsed())));
+                    if crate::stopped() {
+                        metrics.add(130, "cancelled", 0);
+                        failure = Some((130, "cancelled", iteration, i + 1, "none"));
+                        break 'rounds;
+                    }
+                    if started.elapsed() >= job.duration {
+                        break 'rounds;
+                    }
+                } else {
+                    crate::device::delay(delay);
+                }
                 let mut lines = Lines::default();
                 let mut check = |chunk: &[u8]| lines.push(&target.prefs.params, c, chunk);
                 let wait = if c.lines() {
@@ -253,6 +306,7 @@ impl Plan<'_> {
                     session::transact(port, &step.bytes, c.args.timeout, &STOP, wait)?
                 };
                 let elapsed = start.elapsed().as_millis() as u64;
+                metrics.add(r.status, r.reason, elapsed);
                 let state = if port.uncertain() {
                     "unknown"
                 } else if r.sent == 0 {
@@ -298,30 +352,70 @@ impl Plan<'_> {
                     out.flush()?;
                 }
                 if r.status != 0 {
-                    if events::enabled() && multi {
-                        events::emit(
-                            "summary",
-                            json!({"completed":completed,"iteration":iteration,"step":i+1,"writeState":state,"reason":r.reason}),
-                            r.status,
-                            r.reason,
-                        )?;
-                    }
-                    if !events::enabled() {
-                        eprintln!("cx: {} 第 {} 轮第 {} 步", r.reason, iteration, i + 1);
-                    }
-                    return Ok(r.status);
+                    failure = Some((r.status, r.reason, iteration, i + 1, state));
                 }
-                completed += 1;
+                if let Some(job) = stress {
+                    if last_report.elapsed() >= job.report_every {
+                        let mut snapshot = metrics.summary();
+                        snapshot["wallMs"] = json!(started.elapsed().as_millis());
+                        if events::enabled() {
+                            events::emit("progress", snapshot, 0, "")?;
+                        } else {
+                            eprintln!("cx: {snapshot}");
+                        }
+                        last_report = Instant::now();
+                    }
+                    if job.keep_going && matches!(r.status, 5 | 7) {
+                        delay = step.delay;
+                        continue;
+                    }
+                }
+                if r.status != 0 {
+                    break 'rounds;
+                }
+
                 delay = step.delay;
             }
         }
-        if multi && events::enabled() {
-            events::emit("summary", json!({"completed":completed}), 0, "")?;
+        let mut report = metrics.summary();
+        if stress.is_some() {
+            report["wallMs"] = json!(started.elapsed().as_millis());
         }
-        Ok(0)
+        let (code, reason) = if let Some((code, reason, iteration, step, state)) = failure {
+            report["iteration"] = json!(iteration);
+            report["step"] = json!(step);
+            report["writeState"] = json!(state);
+            report["reason"] = json!(reason);
+            if !events::enabled() {
+                eprintln!("cx: {reason} 第 {iteration} 轮第 {step} 步");
+            }
+            (code, reason)
+        } else {
+            (0, "")
+        };
+        if multi && events::enabled() {
+            events::emit("summary", report, code, reason)?;
+        } else if stress.is_some() {
+            output(self.json, report.clone(), report)?;
+        }
+        Ok(code)
     }
 }
 
+#[test]
+fn plan_metrics_measure_only_attempted_steps() {
+    let mut metrics = Metrics::default();
+    metrics.add(0, "matched", 30);
+    metrics.add(0, "written", 20);
+    metrics.add(5, "timeout", 51);
+    let stopped = metrics.summary();
+    assert_eq!(stopped["total"], 3);
+    assert_eq!(stopped["successRate"], 66.67);
+    assert_eq!(stopped["timeoutRate"], 33.33);
+    assert_eq!(stopped["averageMs"], 34);
+    metrics.add(1, "disconnected", 1);
+    assert_eq!(metrics.summary()["disconnected"], 1);
+}
 #[test]
 fn exact_lines_split_characters_and_failure_order() {
     let args = Request {

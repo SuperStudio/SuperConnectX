@@ -4,13 +4,17 @@ import { portTab, stateText } from './connectionState'
 import { preferences, saveBaudRates } from './settings'
 import { computed, ref, watch, onBeforeUnmount, nextTick } from 'vue'
 import { portsMonitor, portLabel } from './serialPorts'
+import { filterSerialPortsByType, serialPortTypes } from '../../../apps/superconnectx/src/shared/SerialPortType'
+const portChanges = computed(() => filterSerialPortsByType(
+  portsMonitor.changes.value, preferences.value.visiblePortTypes ?? serialPortTypes
+))
 import SidebarResizeHandle from '@superx/foundation/shell/SidebarResizeHandle.vue'
 import { useSidebarResize } from '@superx/foundation/shell/useSidebarResize'
 import SerialRemarkDialog from '@renderer/features/connections/SerialRemarkDialog.vue'
 import ConnectionSidebar from '@renderer/features/connections/ConnectionSidebar.vue'
 import { useConnectionSidebar } from '@renderer/features/connections/useConnectionSidebar'
 import { changeProfiles, profiles } from './profileStore'
-const props = defineProps({ tabs: Array, defaultHistory: Number })
+const props = defineProps({ tabs: Array, defaultHistory: Number, storageReady: Boolean })
 const dialog = ref(null)
 let component
 const dialogReady = ref(false)
@@ -192,7 +196,46 @@ async function restore(legacy = {}) {
     emit('error', String(e))
   }
 }
+// 只保存端口路径或已保存配置的名称。每次从过滤后的可用设备中解析，不能绕过类型/搜索过滤。
+const frequentKey = 'scx.frequent.v1'
+const recentKeys = ref([]), favoriteKeys = ref([]), pinnedKeys = ref([])
+const devices = computed(() => [
+  ...filteredSerialPorts.value.map(port => ({ key:'port:'+port.path, label:portLabel(port.path), port })),
+  ...Object.values(connectionGroups.value).flat().map(c=>({key:'profile:'+c.name,label:c.name,profile:c.profile}))
+])
+const frequent = computed(() => {
+  const byKey = new Map(devices.value.map(t=>[t.key,t]))
+  return [...new Set([...pinnedKeys.value,...favoriteKeys.value,...recentKeys.value])].map(k=>byKey.get(k)).filter(Boolean)
+})
+watch(() => props.storageReady, ready => {
+  if (!ready) return
+  try {
+    const [recent,stars,pins] = JSON.parse(localStorage.getItem(frequentKey) || '[[],[],[]]')
+    if ([recent,stars,pins].every(list=>Array.isArray(list) && list.every(v=>typeof v==='string'))) {
+      recentKeys.value = recent.slice(0,8)
+      favoriteKeys.value = stars
+      pinnedKeys.value = pins
+    }
+  } catch { emit('error','无法读取常用设备') }
+})
+function saveFrequent() {
+  if (!props.storageReady) return
+  try { localStorage.setItem(frequentKey,JSON.stringify([recentKeys.value,favoriteKeys.value,pinnedKeys.value])) }
+  catch { emit('error','常用设备未保存') }
+}
+function recent(label, path) {
+  const key = profiles.value.some(p=>p.label===label) ? 'profile:'+label : path ? 'port:'+path : ''
+  if (!key) return
+  recentKeys.value = [key,...recentKeys.value.filter(k=>k!==key)].slice(0,8)
+  saveFrequent()
+}
+function toggleKey(keys,key) {
+  if (keys.includes(key)) keys.splice(keys.indexOf(key),1)
+  else if (key) keys.unshift(key)
+  saveFrequent()
+}
 defineExpose({
+  recent,
   remarks,
   visiblePorts: computed(() => filteredSerialPorts.value.length),
   editRemark,
@@ -245,7 +288,27 @@ defineExpose({
     @edit-create-dialog="edit($event.profile)"
     @delete-connection="pendingDelete = $event.name"
     @sidebar-menu-command="command"
-  />
+  >
+    <template #portChanges>
+      <details v-if="devices.length" class="frequent">
+        <summary>常用与最近 {{ frequent.length || '' }}</summary>
+        <select aria-label="收藏设备" @change="toggleKey(favoriteKeys,$event.target.value);$event.target.value=''">
+          <option value="">＋ 收藏设备…</option>
+          <option v-for="t in devices.filter(t=>!favoriteKeys.includes(t.key))" :key="t.key" :value="t.key">{{ t.label }}</option>
+        </select>
+        <div v-for="t in frequent" :key="t.key">
+          <button :title="t.label" @click="t.port ? openPort(t.port) : emit('open',t.profile)">{{ t.label }}</button>
+          <button :aria-label="favoriteKeys.includes(t.key)?'取消收藏':'收藏'" @click="toggleKey(favoriteKeys,t.key)">{{ favoriteKeys.includes(t.key)?'★':'☆' }}</button>
+          <button :title="pinnedKeys.includes(t.key)?'取消置顶':'置顶'" @click="toggleKey(pinnedKeys,t.key)">{{ pinnedKeys.includes(t.key)?'↓':'↑' }}</button>
+        </div>
+      </details>
+      <div v-if="portChanges.length" class="port-changes" role="status">
+        <div v-for="port in portChanges" :key="port.path" :class="{ added: port.added }" :title="port.path">
+          {{ port.added ? '＋ 已插入' : '− 已拔出' }} {{ portLabel(port.path) }}
+        </div>
+      </div>
+    </template>
+  </ConnectionSidebar>
   <component
     :is="component"
     v-if="dialogReady"
@@ -287,3 +350,26 @@ defineExpose({
     </template>
   </el-dialog>
 </template>
+<style scoped>
+.frequent { padding:5px 11px; font-size:12px; color:var(--text-primary); }
+.frequent summary { cursor:pointer; padding:3px 0; }
+.frequent select { width:100%; font:inherit; background:var(--bg-secondary); color:inherit; border:1px solid var(--border-primary); }
+.frequent div { display:flex; }
+.frequent button { background:transparent; border:none; font:inherit; color:inherit; cursor:pointer; padding:4px; }
+.frequent button:first-child { flex:1; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.frequent button:hover { background:var(--bg-hover); }
+.port-changes {
+  margin: 4px 8px;
+  border-radius: 4px;
+  padding: 5px 8px;
+  background: var(--bg-secondary);
+  font-size: 12px;
+  max-height: 72px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--el-color-warning);
+}
+.port-changes .added {
+  color: var(--el-color-success);
+}
+</style>

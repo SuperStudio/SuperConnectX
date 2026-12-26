@@ -44,7 +44,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import type { WorkbenchTab } from '@superx/shared/workbench/types'
 import { useWorkbenchTabDrag } from './useWorkbenchTabDrag'
 
@@ -70,10 +70,42 @@ const { dragState, onDragStart, onDragOver, onDragEnter, onDragLeave, onDrop, re
   onReorder: (fromId, targetId, position, toPinned) => emit('reorderTabs', fromId, targetId, position, toPinned)
 })
 
+// 只移动当前栏的水平滚动条。scrollIntoView 会把上下分屏或整页也滚走。
+function revealActiveTab(): void {
+  const header = tabsHeaderRef.value
+  const tab = header?.querySelector('.tab-item.active')
+  if (!header || !tab || !header.clientWidth) return
+  const bounds = header.getBoundingClientRect()
+  const item = tab.getBoundingClientRect()
+  if (item.left < bounds.left || item.width > bounds.width) header.scrollLeft += item.left - bounds.left
+  else if (item.right > bounds.right) header.scrollLeft += item.right - bounds.right
+}
+
+watch(tabsHeaderRef, (header, _, onCleanup) => {
+  if (!header) return
+  const resize = new ResizeObserver(revealActiveTab)
+  resize.observe(header)
+  onCleanup(() => resize.disconnect())
+})
+watch(
+  [() => props.activeTabId, () => props.tabs.findIndex(tab => tab.id === props.activeTabId)],
+  revealActiveTab,
+  { flush: 'post' }
+)
+
+// 跨栏移动会先移除源 DOM，部分 WebView 不再派发 dragend。
+watch(() => dragState.draggingId && !props.tabs.some(tab => tab.id === dragState.draggingId), missing => {
+  if (missing) resetDragState()
+})
+onBeforeUnmount(() => {
+  if (dragState.draggingId) resetDragState()
+})
+
 const handleTabsWheel = (event: WheelEvent): void => {
   if (!tabsHeaderRef.value) return
   event.preventDefault()
-  tabsHeaderRef.value.scrollLeft += event.deltaY
+  const { deltaX, deltaY } = event
+  tabsHeaderRef.value.scrollLeft += Math.abs(deltaX) > Math.abs(deltaY) ? deltaX : deltaY
 }
 
 const onTabMouseDown = (event: MouseEvent, tabId: string): void => {

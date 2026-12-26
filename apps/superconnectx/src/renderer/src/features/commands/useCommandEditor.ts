@@ -58,6 +58,7 @@ export function useCommandEditor(options: UseCommandEditorOptions) {
     connectionType: options.connectionType,
     getTableContainer: options.getTableContainer,
     reloadCommands: rowsController.loadCommands,
+    saveOrder: storage.replaceGroupCommands ? rowsController.saveOrder : undefined,
     SortableImpl: options.SortableImpl
   })
   const groupsController = useCommandGroups({

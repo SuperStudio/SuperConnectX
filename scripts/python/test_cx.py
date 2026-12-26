@@ -30,6 +30,19 @@ def check_offline_contract(run, config):
         info = json.loads(run("schema", name, "--json"))
         assert info["mayWriteDevice"] and info["deviceAccess"]
     assert "CRC-64/XZ" in capabilities["checksums"]
+    assert json.loads(run("modbus", "1", "0", "2", "--json"))["request"] == "01 03 00 00 00 02 C4 0B"
+    run("modbus", "1", "0", "2", "--reply", "01 02", status=2)
+    assert json.loads(run("frame", "AA 02 01 02 AB", "--header", "AA", "--length-at", "1", "--crc", "bcc", "--little", "--json"))["words"] == [513]
+    run("frame", "FF 01", "--header", "AB", status=2)
+    Path("test.bin").write_bytes(bytes([1, 0, 255]))
+    preview = run("send-file", "missing", "test.bin", "--chunk", "2", "--dry-run", "--json-v2")
+    assert json.loads(preview.splitlines()[-1])["totalFrames"] == 2
+    assert json.loads(preview.splitlines()[-1])["totalBytes"] == 3
+    Path("one.log").write_text("[12:00:02.000] A\n")
+    Path("two.log").write_text("[12:00:01.000] A\n")
+    assert json.loads(run("trace", "one.log", "two.log", "--compare", "--ignore-time", "--json")) == []
+    assert json.loads(run("trace", "one.log", "two.log", "--json"))[0]["source"] == 1
+    assert json.loads(run("cmd", "find", "not-there", "--json")) == []
     schema = json.loads(run("schema", "send", "--json"))
     assert any(arg["name"] == "expect" for arg in schema["arguments"])
     preview = json.loads(
@@ -99,6 +112,141 @@ def check_offline_contract(run, config):
     run("update", "--non-interactive", status=2)
     run("send", "1", "AT", "--dry-run", "--json", "--json-v2", status=2)
     assert not config.exists(), "离线查询不应写入配置目录"
+
+
+def check_bench(run, spawn, root):
+    """真实 cx 进程与本机回环相连，验证录制、离线回放、转脚本和长测统计。"""
+    schema = json.loads(run("schema", "stress", "--json"))
+    assert schema["mayWriteDevice"] and schema["dryRunOffline"]
+    params = {arg["name"]: arg for arg in schema["arguments"]}
+    assert params["duration"]["range"] == {"minMs": 100, "maxMs": 604800000}
+    assert (
+        params["interval"]["default"] == "1s"
+        and params["report-every"]["default"] == "60s"
+    )
+    assert not json.loads(run("schema", "replay", "--json"))["deviceAccess"]
+    run("capture", "telnet://127.0.0.1:1", "-o", root / "unsafe.scx", status=2)
+    assert not (root / "unsafe.scx").exists()
+    rules, steps, trace, generated = [
+        root / name for name in ("device.json", "steps.json", "data.scx", "out.json")
+    ]
+    rules.write_text(
+        json.dumps(
+            [
+                {"request": "AT", "every": 2, "reply": "FAIL"},
+                {"request": "AT", "reply": "OK"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    steps.write_text(
+        json.dumps([{"send": "AT", "expect": "OK", "failOn": ["FAIL"]}]),
+        encoding="utf-8",
+    )
+    with spawn("mock", rules, "--json") as server, ThreadPoolExecutor(1) as pool:
+        try:
+            address = json.loads(pool.submit(server.stdout.readline).result(timeout=5))
+            target = address["target"]
+            assert target == f"tcp://127.0.0.1:{address['port']}"
+            run("capture", target, "-o", trace, "--script", steps)
+            raw = trace.read_bytes()
+            data = json.loads(raw)
+            assert data["version"] == 1 and data["dropped"] == 0
+            frames = data["frames"]
+            assert (
+                bytes.fromhex(" ".join(f["hex"] for f in frames if f["tx"]))
+                == b"AT\r\n"
+            )
+            assert b"OK" in bytes.fromhex(
+                " ".join(f["hex"] for f in frames if not f["tx"])
+            )
+            run("capture", target, "-o", trace, "--script", steps, status=1)
+            assert trace.read_bytes() == raw
+            passive = root / "listen.scx"
+            run("capture", target, "-o", passive, "--duration", "100ms")
+            assert json.loads(passive.read_bytes())["frames"] == []
+            dry = run(
+                "stress", target, steps, "--duration", "24h", "--dry-run", "--json-v2"
+            )
+            assert json.loads(dry.splitlines()[-1])["durationMs"] == 86400000
+            for option, value in [
+                ("--duration", "169h"),
+                ("--duration", "99ms"),
+                ("--interval", "1ms"),
+                ("--report-every", "900ms"),
+            ]:
+                duration = [] if option == "--duration" else ["--duration", "1s"]
+                run(
+                    "stress",
+                    target,
+                    steps,
+                    *duration,
+                    option,
+                    value,
+                    "--dry-run",
+                    status=2,
+                )
+            report = run(
+                "stress",
+                target,
+                steps,
+                "--duration",
+                "1500ms",
+                "--interval",
+                "100ms",
+                "--report-every",
+                "1s",
+                "--continue-on-error",
+                "--json-v2",
+                status=7,
+            )
+            events = list(map(json.loads, report.splitlines()))
+            assert any(e["event"] == "progress" for e in events)
+            summary = events[-1]
+            assert (
+                summary["event"] == "summary"
+                and 0 < summary["completed"] < summary["total"]
+            )
+            assert 0 <= summary["p95Ms"] <= summary["maxMs"]
+            failed = [e for e in events if e["event"] == "item" and not e["ok"]][-1]
+            assert (
+                summary["error"]["writeState"] == failed["writeState"] == "complete"
+            ), summary
+            assert summary["iteration"] == failed["iteration"] and summary["step"] == 1
+            assert summary["wallMs"] >= 1500 and summary["reason"] == "failure_matched"
+            # 默认首次失败就停，普通 JSON 也必须在失败后给出汇总。
+            result = run(
+                "stress",
+                target,
+                steps,
+                "--duration",
+                "8h",
+                "--interval",
+                "100ms",
+                "--json",
+                status=7,
+            )
+            stop = json.loads(result.splitlines()[-1])
+            assert stop["total"] == 2 and stop["successRate"] == 50
+            assert (
+                stop["writeState"] == "complete" and stop["reason"] == "failure_matched"
+            )
+        finally:
+            server.terminate()
+            server.wait(timeout=5)
+    # 停掉服务之后再生成脚本和预演，保证离线操作没有访问设备。
+    replay = run("replay", trace, "--speed", "1000", "--json-v2")
+    assert json.loads(replay.splitlines()[-1])["frames"] == len(frames)
+    run("replay", trace, "--script", generated)
+    rows = json.loads(generated.read_bytes())
+    assert all(row["hex"] and row["eol"] == "none" for row in rows)
+    assert bytes.fromhex(" ".join(row["send"] for row in rows)) == b"AT\r\n"
+    run("script", target, generated, "--dry-run")
+    data["dropped"] = 1
+    trace.write_text(json.dumps(data), encoding="utf-8")
+    run("replay", trace, "--script", root / "refused.json", status=2)
+    assert not (root / "refused.json").exists()
+    print("check_bench passed")
 
 
 def check_network(run):
@@ -274,6 +422,8 @@ def pty_cases(run, spawn, args, env, config):
             json.loads(run(*args_script, "--dry-run").splitlines()[-1])["totalFrames"]
             == 3
         )
+        preview = run(*args_script, "--dry-run", "--count", "3")
+        assert json.loads(preview.splitlines()[-1])["totalFrames"] == len(steps) * 3
         with spawn(*args_script) as child:
             receive(b"A\r\n")
             os.write(master, b"OK\n")
@@ -281,8 +431,29 @@ def pty_cases(run, spawn, args, env, config):
             os.write(master, b"ERROR\n")
             out, err = child.communicate(timeout=5)
             assert child.returncode == 7, (out, err)
-            assert json.loads(out.splitlines()[-1])["completed"] == 1
+            summary = json.loads(out.splitlines()[-1])
+            assert summary["completed"] == 1 and summary["successRate"] == 50
+            assert summary["disconnected"] == 0 and summary["timeout"] == 0
             assert not select.select([master], [], [], 0.05)[0]
+        # 文件原始字节不得因串口偏好附加行尾，最后一包也要实际写回。
+        binary = Path("payload.bin")
+        binary.write_bytes(bytes([0, 255, 65, 13, 10]))
+        output = run("send-file", path, str(binary), "--chunk", "2", "--delay-ms", "0", "--json-v2")
+        receive(binary.read_bytes())
+        events = [json.loads(line) for line in output.splitlines()]
+        assert [e["sent"] for e in events[:-1]] == [2, 2, 1]
+        assert events[-1]["completed"] == 3
+        script.write_text(json.dumps(steps[:1]))
+        with spawn(*args_script, "--count", "2") as child:
+            for _ in range(2):
+                receive(b"A\r\n")
+                os.write(master, b"OK\r\n")
+            out, err = child.communicate(timeout=5)
+            events = [json.loads(row) for row in out.splitlines()]
+            assert child.returncode == 0 and len(events) == 3, (out, err)
+            assert [e["iteration"] for e in events[:-1]] == [1, 2]
+            assert all(e["elapsedMs"] >= 0 for e in events[:-1])
+            assert events[-1]["successRate"] == 100 and events[-1]["timeoutRate"] == 0
         # 非法正则在打开串口之前失败。逐条验证半行、失败优先与 UTF-8 分片。
         run("send", path, "BAD", "--expect-regex", "[", status=2)
         for pattern, parts, code in [
@@ -587,6 +758,7 @@ def smoke(source, version=None):
             check_doctor(exe, False)
             check_offline_contract(run, config)
             check_network(run)
+            check_bench(run, spawn, root)
             # 同时覆盖 macOS 应用目录和 Windows 同目录安装。空文件只用于识别宿主。
             windows = root / "Program Files" / "SuperConnectX"
             windows.mkdir(parents=True)

@@ -13,6 +13,8 @@ import {
   onMounted,
   onBeforeUnmount
 } from 'vue'
+import { exportLab, intervalMs } from './lab'
+import { nativeMenu } from './nativeMenu'
 import { createLogEditor } from './logEditor'
 import { editableLog } from './journalEdit'
 import { ansiColor } from './terminalTheme'
@@ -36,6 +38,7 @@ import {
   scrollNeedsReposition,
   wheelFollowTarget,
   planAppend,
+  countUnseen,
   isFocusEvicted
 } from './serialLogViewport'
 import { applySearchHighlight } from './serialLogHighlight'
@@ -56,11 +59,12 @@ const props = defineProps({
   connected: Boolean,
   testing: Boolean
 })
-const emit = defineEmits(['follow', 'filter'])
+const emit = defineEmits(['follow', 'filter','convert'])
 const editorHost = ref(null)
 const editorReady = ref(false)
 let editor
 const useEditor = computed(() => editorReady.value && !editableLog.value && !props.basicFind)
+const unseen = ref(0)
 const output = ref(null),
   lines = shallowRef([])
 let start = 0,
@@ -96,7 +100,50 @@ function selectAll(event) {
 function copy(event) {
   copySelectedText(event, selectedAll, () => lines.value.map(display).join('\n'))
 }
+const marks = ref([]), expanded = ref(false), pair = ref([])
+const delta = computed(() => {
+  const chosen = marks.value.filter(m=>pair.value.includes(m.seq)).sort((a,b)=>a.seq-b.seq)
+  return chosen.length === 2 ? intervalMs(chosen[0].time,chosen[1].time) : null
+})
+function mark(seq) {
+  const row = lines.value[seq-first()]
+  if (!row || row.seq !== seq) return
+  if (!marks.value.some(m=>m.seq===seq)) {
+    if (marks.value.length >= 500) return notify.warning('最多保留 500 个书签')
+    marks.value.push({seq,time:row.time,tx:row.tx,text:row.edited ?? row.text,note:''})
+    pair.value = [...pair.value.slice(-1),seq]
+  }
+  expanded.value = true
+}
+function unmark(seq) {
+  marks.value = marks.value.filter(m=>m.seq!==seq)
+  pair.value = pair.value.filter(id=>id!==seq)
+}
+function markGutter(event) {
+  const node = event.target.closest('[data-seq]')
+  if (node && props.numbered && !editableLog.value && event.clientX - node.getBoundingClientRect().left <= 4 * props.fontSize)
+    mark(Number(node.dataset.seq))
+}
+function conversion(event) {
+  const value = window.getSelection()?.toString()
+  if (!value || editableLog.value) return
+  event.preventDefault()
+  nativeMenu([['copy','复制'],['convert','转换所选数据…']], key => {
+    if (key === 'convert') emit('convert',value.slice(0,49152))
+    else navigator.clipboard.writeText(value).catch(e=>notify.error(String(e)))
+  }, { left:event.clientX,bottom:event.clientY }).catch(e=>notify.error(String(e)))
+}
+async function saveMarks() {
+  try {
+    const path = await exportLab(window.__TAURI__.core.invoke,marks.value)
+    if (path) notify.success('已保存 ' + path)
+  } catch(e) { notify.error(String(e)) }
+}
 function reset() {
+  marks.value = []
+  pair.value = []
+  expanded.value = false
+  unseen.value = 0
   editor?.reset()
   selectedAll = false
   lines.value = []
@@ -266,6 +313,7 @@ function append(batch, oldest) {
   if (props.active && !editor) void loadEditor()
   const plan = planAppend(lines.value, batch, oldest)
   if (plan.reset) reset()
+  unseen.value = countUnseen(unseen.value, batch.length, props.follow, plan.reset)
   const saved = props.follow || useEditor.value ? null : anchor()
   lines.value = plan.rows
   // Rust 同时按字节与行数淘汰。前端使用同一个起始序号，避免多字节文本导致两端分歧。
@@ -365,7 +413,10 @@ watch(
 watch(
   () => props.follow,
   (value) => {
-    if (value) nextTick(bottom)
+    if (value) {
+      unseen.value = 0
+      nextTick(bottom)
+    }
   }
 )
 // 拉动分隔条或从后台恢复时视口高度会变化。使用真实高度补齐行数。
@@ -389,7 +440,7 @@ async function initEditor() {
     await prepareMonaco(i18n.global.locale.value)
     const monaco = await import('@renderer/utils/MonacoJson')
     if (disposed) return
-    editor = createLogEditor(monaco, editorHost.value, props, lines, display, emit)
+    editor = createLogEditor(monaco, editorHost.value, props, lines, display, emit, mark)
     editorReady.value = true
     await nextTick()
   } catch (error) {
@@ -438,6 +489,8 @@ function restoreFocus() {
   returningFromFind = false
 }
 defineExpose({
+  mark,
+  unseen,
   showEditorFind,
   getEditor: () => (useEditor.value ? editor.instance : null),
   restoreFocus,
@@ -466,6 +519,8 @@ defineExpose({
       :class="{ wrap, numbered }"
       :style="{ fontSize: fontSize + 'px' }"
       @wheel="wheel"
+      @dblclick="markGutter"
+      @contextmenu="conversion"
       @scroll="scroll"
       @input="commitEdit"
       @keydown="!editableLog && selectAll($event)"
@@ -475,6 +530,19 @@ defineExpose({
       @copy="copy"
       @focus="!returningFromFind && preferences.autoScrollOnFocus && emit('follow', true)"
     />
+    <aside v-if="marks.length" class="marks">
+      <button class="scx-button" @click="expanded=!expanded">书签 {{ marks.length }} {{ expanded ? '▾' : '▸' }}</button>
+      <template v-if="expanded">
+        <span>　{{ delta === null ? '选择两行测时' : '相差 ' + delta + ' ms' }}　</span>
+        <button class="scx-button" @click="saveMarks">导出</button>
+        <div v-for="m in marks" :key="m.seq">
+          <input v-model="pair" :value="m.seq" type="checkbox" :disabled="pair.length === 2 && !pair.includes(m.seq)" aria-label="选择测时行">
+          <button class="scx-button" :disabled="m.seq < first() || m.seq > last()" :title="m.text" @click="emit('follow',false); locate(m.seq)">#{{ m.seq }} {{ m.time.slice(-12) }}</button>
+          <input v-model="m.note" type="text" maxlength="256" placeholder="备注">
+          <button class="scx-button" aria-label="删除书签" @click="unmark(m.seq)">×</button>
+        </div>
+      </template>
+    </aside>
   </div>
   <LogFilterPanel
     v-if="filter"
@@ -486,6 +554,9 @@ defineExpose({
   />
 </template>
 <style scoped>
+.marks { position:absolute; z-index:4; top:5px; right:24px; max-height:55%; max-width:95%; overflow:auto; background:var(--bg-secondary); color:var(--text-primary); border:1px solid var(--border-primary); padding:5px; font-size:12px; }
+.marks div { display:flex; align-items:center; gap:4px; margin-top:4px; }
+.marks input[type=text] { min-width:45px; width:110px; color:inherit; background:var(--bg-primary); border:1px solid var(--border-primary); }
 .stream {
   grid-area: 1 / 1 / 2 / 2;
   position: relative;
